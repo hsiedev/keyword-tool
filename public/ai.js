@@ -128,7 +128,7 @@
   const dataState = (it,cutoff) => !it.vol&&AI.hasAd===false?'미표시':Brief.volumeState(it.vol,cutoff);
   const statusText = it => it.discovery==='exclude'?'제외 검토':it.discovery==='hold'?'보류':'검증 대기';
   const targetNames = it => (Array.isArray(it.personas)?it.personas:[]).map(t=>t.name).filter(Boolean);
-  const exportFilters = () => [AI.filter,AI.vfilter,Brief.TAIL_LABELS[AI.tailFilter],AI.targetFilter,({candidate:'탐색',volume:'검색량검토',hold:'보류'})[AI.reviewFilter]].filter(x=>x&&x!=='전체').join('_').replace(/[\\/:*?"<>|]/g,'').slice(0,68);
+  const exportFilters = () => [AI.filter,AI.vfilter,Brief.TAIL_LABELS[AI.tailFilter],AI.targetFilter,({candidate:'탐색',volume:'검색량검토',hold:'보류'})[AI.reviewFilter],({core:'핵심',adjacent:'주변',gap:'AI새표현'})[AI.fitFilter]].filter(x=>x&&x!=='전체').join('_').replace(/[\\/:*?"<>|]/g,'').slice(0,68);
   // 부적합 판정 키워드를 탭의 제외 목록에 저장 (다음 생성 때 Gemini에 알려주고, PC에서도 걸러냄)
   // 수동 제외: 체크한 키워드를 판정과 상관없이 제외 목록에 넣고 결과에서 뺌
   async function rejectChecked() {
@@ -412,6 +412,7 @@ ${window.WorkTitle.field('aiTitle')}
             </div>
             <div class="frow"><span class="flabel">중복 검사</span><div class="chips" id="aiFilters"></div></div>
             <div class="frow"><span class="flabel">조건 검증</span><div class="chips" id="aiVFilters"></div></div>
+            <div id="aiFitFilters" class="frow hidden"><span class="flabel">AI 분류</span><div class="chips" id="aiFitChips"></div></div>
             <div id="aiPersonaFilters" class="frow ai-persona-filters hidden" aria-label="페르소나 결과 필터">
               <label>유형 <select class="hsel" id="aiTailFilter"><option value="">전체</option><option value="short">숏테일</option><option value="long">롱테일</option></select></label>
               <label>타깃 <select class="hsel" id="aiTargetFilter"><option value="">전체</option></select></label>
@@ -702,7 +703,7 @@ ${window.WorkTitle.field('aiTitle')}
   // ---------------------------------------------------------------- 탭 (왼쪽 사이드바)
   function openTab(s) {
     AI.cur = s;
-    AI.filter = '전체'; AI.vfilter = '전체'; AI.sort = { key: '', dir: 1 }; AI.tailFilter=AI.targetFilter=AI.reviewFilter=''; AI.fb?.reset();
+    AI.filter = '전체'; AI.vfilter = '전체'; AI.sort = { key: '', dir: 1 }; AI.tailFilter=AI.targetFilter=AI.reviewFilter=''; AI.fitFilter=''; AI.fb?.reset();
     fillForm(s.form);
     $('#aiTitle').value = s.custom ? s.name : '';
     drawPlan();
@@ -1461,6 +1462,7 @@ ${window.WorkTitle.field('aiTitle')}
     return rankPersona(a,minVol)-rankPersona(b,minVol) || (a.fit==='core'?0:1)-(b.fit==='core'?0:1) || intentOrder(a.intent)-intentOrder(b.intent) || (b.vol?.total??-1)-(a.vol?.total??-1);
   }
   // 실제 데이터 우선 방식으로 들어온 키워드: AI 분류(핵심·주변) 또는 AI가 새로 지은 표현
+  const fitOf = it => it.via==='gap' ? 'gap' : it.via==='data' ? (it.fit==='core'?'core':'adjacent') : '';
   const fitChip = it => it.via==='gap' ? ' <span class="chip ai-fit gap" title="실제 데이터에 없어서 AI가 새로 지은 표현이에요. 검색량을 확인하고 넣었어요">AI 새 표현</span>' : it.via==='data' ? ` <span class="chip ai-fit ${it.fit==='core'?'core':'adj'}" title="${it.fit==='core'?'AI 분류: 브리프 타깃이 직접 검색할 표현':'AI 분류: 간접 관련 · 검토 후보'}">${it.fit==='core'?'핵심':'주변'}</span>` : '';
   function personaCell(it) {
     if(!isPersonaItem(it)) return '';
@@ -1478,6 +1480,14 @@ ${window.WorkTitle.field('aiTitle')}
     const vcounts = Object.fromEntries(VGROUPS.map((g) => [g, g === '전체' ? AI.items.length : AI.items.filter((it) => vsum(it).group === g).length]));
     $('#aiVFilters').innerHTML = VGROUPS.map((g) => `<span class="chip click ${AI.vfilter === g ? 'on' : ''}" data-v="${g}">${g} (${vcounts[g]})</span>`).join('');
     $$('#aiVFilters [data-v]').forEach((c) => (c.onclick = () => { AI.vfilter = c.dataset.v; draw(); }));
+    // 실제 데이터 우선 방식 결과가 있을 때만: 핵심 · 주변 · AI 새 표현으로 나눠 보기
+    const fitN = { core: 0, adjacent: 0, gap: 0 };
+    for (const it of AI.items) { const f = fitOf(it); if (f) fitN[f]++; }
+    const hasFit = fitN.core + fitN.adjacent + fitN.gap > 0;
+    if (!hasFit) AI.fitFilter = '';
+    $('#aiFitFilters').classList.toggle('hidden', !hasFit);
+    $('#aiFitChips').innerHTML = hasFit ? [['', '전체', AI.items.length], ['core', '핵심', fitN.core], ['adjacent', '주변', fitN.adjacent], ['gap', 'AI 새 표현', fitN.gap]].filter(([k, , n]) => !k || n).map(([k, name, n]) => `<span class="chip click ${(AI.fitFilter || '') === k ? 'on' : ''}" data-fit="${k}">${name} (${n})</span>`).join('') : '';
+    $$('#aiFitChips [data-fit]').forEach((c) => (c.onclick = () => { AI.fitFilter = c.dataset.fit; draw(); }));
     $('#aiSummary').textContent = AI.items.length ? `후보 ${AI.items.length}개 · 신규 ${counts['신규']}개 · 일관 적합 ${vcounts['일관 적합']}개` : '';
     const rows=viewRows();
     personaFilters(rows);
@@ -1562,7 +1572,7 @@ ${window.WorkTitle.field('aiTitle')}
     const personaMatch=it=>(!AI.tailFilter||it.tail===AI.tailFilter)&&(!AI.targetFilter||targetNames(it).includes(AI.targetFilter))&&(
       !AI.reviewFilter || AI.reviewFilter==='hold'&&isHeld(it) || AI.reviewFilter==='volume'&&isPersonaItem(it)&&!isHeld(it)&&Brief.needsVolumeReview(it.vol,minVol) ||
       AI.reviewFilter==='candidate'&&isPersonaItem(it)&&!isHeld(it)&&!Brief.needsVolumeReview(it.vol,minVol));
-    return AI.items.filter(it=>(AI.filter==='전체'||it.status===AI.filter)&&(AI.vfilter==='전체'||vsum(it).group===AI.vfilter)&&personaMatch(it)&&(!AI.fb||AI.fb.pass(it.keyword,k=>fval(it,k))));
+    return AI.items.filter(it=>(AI.filter==='전체'||it.status===AI.filter)&&(AI.vfilter==='전체'||vsum(it).group===AI.vfilter)&&personaMatch(it)&&(!AI.fitFilter||fitOf(it)===AI.fitFilter)&&(!AI.fb||AI.fb.pass(it.keyword,k=>fval(it,k))));
   }
 
   function exportXlsx() {

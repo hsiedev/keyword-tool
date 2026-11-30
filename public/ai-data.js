@@ -168,7 +168,7 @@
         const f2 = filterPool(pool2.list, filters(skip));
         const send2 = f2.keep.slice(0, Math.round(c.poolMax / 2));
         const before = st.core + st.adjacent + st.hold;
-        st.hop = { seeds: hs, collected: pool2.list.length, sent: send2.length, rest: f2.keep.length - send2.length, added: 0 };
+        st.hop = { seeds: hs, collected: pool2.list.length, fresh: pool2.list.length - f2.removed.seen, sent: send2.length, rest: f2.keep.length - send2.length, added: 0 };
         sum(st.removed, { ...f2.removed, seen: 0 });
         S.dataHops = [...(S.dataHops || []), ...hs].slice(-60);
         await classify(send2, span(0.72, 0.88), '넓힌 키워드 AI 분류');
@@ -228,10 +228,10 @@
     const cut = [r.seen && `이미 분류 ${fmtN(r.seen)}`, r.existing && `기존 키워드 ${fmtN(r.existing)}`, r.rejected && `제외 목록 ${fmtN(r.rejected)}`, r.neg && `Negative·금지어 ${fmtN(r.neg)}`, r.len && `글자 수 ${fmtN(r.len)}`, r.vol && `검색량 ${fmtN(st.minVol)} 미만 ${fmtN(r.vol)}`].filter(Boolean);
     const cutN = Object.values(r).reduce((a, b) => a + (b || 0), 0);
     return [
-      `실제 키워드 ${fmtN(st.collected)}개 모음 (씨앗 ${st.seeds}개)`,
+      `실제 키워드 ${fmtN(st.collected + (st.hop?.fresh || 0))}개 모음 (씨앗 ${st.seeds}개${st.hop ? ` + 넓히기 씨앗 ${st.hop.seeds.length}개` : ''})`,
       cutN ? `규칙으로 ${fmtN(cutN)}개 거름 (${cut.join(' · ')})` : '',
       `AI가 ${fmtN(st.sent + (st.hop?.sent || 0))}개 분류 → 핵심 ${fmtN(st.core)} · 주변 ${fmtN(st.adjacent)} · 관련 없음 ${fmtN(st.no)}${st.hold ? ` · 보류 ${fmtN(st.hold)}` : ''}${st.missing ? ` · 답 없음 ${fmtN(st.missing)}` : ''}${st.failed ? ` · 분류 실패 ${fmtN(st.failed)}` : ''}`,
-      st.hop ? `한 번 더 넓히기(씨앗 ${st.hop.seeds.length}개)로 +${fmtN(st.hop.added)}` : '',
+      st.hop ? `한 번 더 넓혀서 +${fmtN(st.hop.added)}` : '',
       st.gap ? (st.gap.error ? `빈 의도 채우기 실패(${st.gap.error})` : `빈 의도에 AI가 ${fmtN(st.gap.made)}개 지어서 ${fmtN(st.gap.kept)}개 넣음${st.gap.dropped ? ` (검색량 ${fmtN(st.minVol)} 미만 ${fmtN(st.gap.dropped)}개는 버림)` : ''}`) : '',
       st.rest + (st.hop?.rest || 0) ? `아직 분류 안 한 ${fmtN(st.rest + (st.hop?.rest || 0))}개는 [이어서 더 생성]으로 이어서 분류해요` : '',
       `AI 호출 ${st.calls}번 · ${Math.round(st.ms / 1000)}초${st.model ? ` · ${st.model}` : ''}`,
