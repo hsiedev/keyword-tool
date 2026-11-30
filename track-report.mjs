@@ -1,0 +1,155 @@
+// 순위 추적 → '키워드 입찰 조정 현황' 엑셀 (사용자 양식)
+// 열: 일자 · 키워드 · (두 기기면 기기) · 기존 입찰가 · 변경 입찰가 · 기존 순위 · 변경 순위
+// - 입찰가 기록 1건 = 1줄. 기존 입찰가 = 바로 앞 기록 (없으면 최초 입찰가)
+// - 기존 순위 = 바꾸기 직전 마지막 확인 순위 (24시간 안), 변경 순위 = 바꾼 뒤 그날 마지막 확인 순위 (다음 변경 전까지, 그날 없으면 다음 첫 확인)
+// - '바꾸지 않은 키워드도' 켜면: 그날 확인 기록이 있는 키워드는 지금 입찰가 · 그날 마지막 순위를 넣고 변경 칸은 '-'
+// - 서식: 첨부 양식(구글 시트) 그대로 — Arial 10, 제목 15 굵게, 머리글 검정 바탕 흰 글씨, 연회색 얇은 테두리, 눈금선 끔, 필터
+import { zip } from './powerlink-core.mjs';
+
+const DAY = 86400000;
+const pad = (n) => String(n).padStart(2, '0');
+export const dayStart = (ms) => { const d = new Date(ms); d.setHours(0, 0, 0, 0); return d.getTime(); };
+const nextDay = (ms) => { const d = new Date(ms); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() + 1); return d.getTime(); };
+export const ymd = (ms, sep = '-') => { const d = new Date(ms); return [d.getFullYear(), pad(d.getMonth() + 1), pad(d.getDate())].join(sep); };
+export function parseDay(s) {
+  const m = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(String(s || '').trim());
+  if (!m) return null;
+  const d = new Date(+m[1], +m[2] - 1, +m[3]);
+  return Number.isNaN(d.getTime()) || d.getDate() !== +m[3] ? null : d.getTime();
+}
+const serial = (ms) => { const d = new Date(ms); return (Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) - Date.UTC(1899, 11, 30)) / DAY; };
+
+// pa: [[시각, 순위|null]] 시각순. [a, b) 안의 마지막 확인 → 순위(null = 미노출), 없으면 undefined
+function lastIn(pa, a, b) {
+  let lo = 0, hi = pa.length; // 첫 번째로 시각 >= b 인 자리
+  while (lo < hi) { const m = (lo + hi) >> 1; if (pa[m][0] < b) lo = m + 1; else hi = m; }
+  const i = lo - 1;
+  return i >= 0 && pa[i][0] >= a ? pa[i][1] : undefined;
+}
+function firstIn(pa, a, b) {
+  let lo = 0, hi = pa.length; // 첫 번째로 시각 > a 인 자리
+  while (lo < hi) { const m = (lo + hi) >> 1; if (pa[m][0] <= a) lo = m + 1; else hi = m; }
+  return lo < pa.length && pa[lo][0] < b ? pa[lo][1] : undefined;
+}
+
+// t: 추적(tracker.json 형태), pts: [[시각, key, dev, 순위, 광고 수]] (from - 24시간부터), opt: { from, to, all }
+export function bidReport(t, pts, { from, to, all = true } = {}) {
+  const devs = (t.devices || []).filter((d) => d === 'pc' || d === 'mo');
+  const P = new Map();
+  for (const p of pts || []) { const k = p[1] + '|' + p[2]; let a = P.get(k); if (!a) P.set(k, (a = [])); a.push([p[0], p[3] ?? null]); }
+  for (const a of P.values()) a.sort((x, y) => x[0] - y[0]);
+  const B = new Map();
+  for (const b of t.bids || []) {
+    const bid = b.bid == null || b.bid === '' ? NaN : Number(b.bid);
+    if (!Number.isFinite(bid)) continue; // 메모만 있는 기록은 뺌
+    for (const d of b.dev === 'both' ? devs : [b.dev]) {
+      if (!devs.includes(d)) continue;
+      const k = b.key + '|' + d; let a = B.get(k); if (!a) B.set(k, (a = []));
+      a.push({ at: b.at, bid });
+    }
+  }
+  for (const a of B.values()) a.sort((x, y) => x.at - y.at);
+  const items = (t.items || []).map((i) => ({ key: i.key, kw: i.kw, bid0: i.bid0 ?? null }));
+  const known = new Set(items.map((i) => i.key));
+  for (const b of t.bids || []) if (!known.has(b.key) && b.bid != null) { known.add(b.key); items.push({ key: b.key, kw: b.kw || b.key, bid0: null }); } // 키워드 목록에서 빠졌어도 기록은 남김
+
+  const rows = [];
+  for (let d0 = dayStart(from); d0 <= to; d0 = nextDay(d0)) {
+    const d1 = nextDay(d0), lo = Math.max(d0, from), hi = Math.min(d1, to + 1);
+    for (const it of items) for (const dev of devs) {
+      const k = it.key + '|' + dev, pa = P.get(k) || [], ba = B.get(k) || [];
+      let any = false;
+      ba.forEach((c, i) => {
+        if (c.at < lo || c.at >= hi) return;
+        any = true;
+        const nextAt = ba[i + 1]?.at ?? Infinity;
+        let r1 = lastIn(pa, c.at + 1, Math.min(nextAt, d1));
+        if (r1 === undefined) r1 = firstIn(pa, c.at, nextAt);
+        rows.push({ day: d0, kw: it.kw, dev, bid0: i > 0 ? ba[i - 1].bid : it.bid0, bid1: c.bid, r0: lastIn(pa, c.at - DAY, c.at), r1, changed: true });
+      });
+      if (any || !all) continue;
+      const r = lastIn(pa, lo, hi);
+      if (r === undefined) continue; // 그날 이 키워드 확인 기록 없음
+      let bid = it.bid0;
+      for (const c of ba) if (c.at < hi) bid = c.bid; else break;
+      rows.push({ day: d0, kw: it.kw, dev, bid0: bid, bid1: undefined, r0: r, r1: undefined, changed: false });
+    }
+  }
+  return { two: devs.length > 1, rows };
+}
+
+// ---------------------------------------------------------------- 엑셀
+const escX = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '');
+const colName = (i) => { let s = ''; i++; while (i > 0) { const m = (i - 1) % 26; s = String.fromCharCode(65 + m) + s; i = Math.floor((i - 1) / 26); } return s; };
+// 스타일 번호: 0 기본 · 1 제목 · 2 최신화(오른쪽) · 3 머리글 · 4 날짜 · 5 글자 · 6 금액 · 7 숫자
+const STYLES = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">`
+  + `<numFmts count="1"><numFmt numFmtId="164" formatCode="yyyy-mm-dd"/></numFmts>`
+  + `<fonts count="3"><font><sz val="10"/><color rgb="FF000000"/><name val="Arial"/></font><font><b/><sz val="15"/><color rgb="FF000000"/><name val="Arial"/></font><font><b/><sz val="10"/><color rgb="FFFFFFFF"/><name val="Arial"/></font></fonts>`
+  + `<fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF000000"/><bgColor rgb="FF000000"/></patternFill></fill></fills>`
+  + `<borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border>${['left', 'right', 'top', 'bottom'].map((s) => `<${s} style="thin"><color rgb="FFCCCCCC"/></${s}>`).join('')}<diagonal/></border></borders>`
+  + `<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="8">`
+  + `<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>`
+  + `<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/>`
+  + `<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment horizontal="right"/></xf>`
+  + `<xf numFmtId="0" fontId="2" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>`
+  + `<xf numFmtId="164" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>`
+  + `<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>`
+  + `<xf numFmtId="3" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>`
+  + `<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>`
+  + `</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
+
+// 시트 이름: 엑셀이 막는 글자 빼고 31자, 겹치면 (2)
+export function sheetNames(names) {
+  const used = new Set();
+  return names.map((n) => {
+    let base = String(n || '추적').replace(/[\[\]:*?/\\]/g, ' ').replace(/^'+|'+$/g, '').replace(/\s+/g, ' ').trim().slice(0, 31) || '추적', s = base, i = 2;
+    while (used.has(s.toLowerCase())) { const tail = ` (${i++})`; s = base.slice(0, 31 - tail.length) + tail; }
+    used.add(s.toLowerCase());
+    return s;
+  });
+}
+
+// sheets: [{ name, title, two, rows }]  (rows = bidReport().rows)
+export function buildBidXlsx(sheets, { updated = Date.now() } = {}) {
+  const M = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main', R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+  if (!sheets.length) sheets = [{ name: '입찰 조정 현황', title: '키워드 입찰 조정 현황', two: false, rows: [] }];
+  const names = sheetNames(sheets.map((s) => s.name));
+  const files = [], defs = [];
+  sheets.forEach((s, si) => {
+    const head = ['일자', '키워드', ...(s.two ? ['기기'] : []), '기존 입찰가', '변경 입찰가', '기존 순위', '변경 순위'];
+    const last = colName(head.length); // B부터 시작 → 마지막 열
+    const cell = (ci, ri, v, st) => {
+      const ref = colName(ci + 1) + ri;
+      if (typeof v === 'number' && Number.isFinite(v)) return `<c r="${ref}" s="${st}"><v>${v}</v></c>`;
+      if (v == null || v === '') return `<c r="${ref}" s="${st}"/>`;
+      return `<c r="${ref}" s="${st}" t="inlineStr"><is><t xml:space="preserve">${escX(v)}</t></is></c>`;
+    };
+    const rank = (r) => (r === undefined ? '-' : r === null ? '미노출' : r);
+    const money = (v) => (v == null || !Number.isFinite(+v) ? '-' : +v);
+    const out = [];
+    out.push(`<row r="2" ht="24" customHeight="1">${cell(0, 2, s.title || `${s.name} 키워드 입찰 조정 현황`, 1)}</row>`);
+    out.push(`<row r="3">${cell(head.length - 1, 3, `최신화: ${ymd(updated)}`, 2)}</row>`);
+    out.push(`<row r="4">${head.map((h, ci) => cell(ci, 4, h, 3)).join('')}</row>`);
+    let ri = 5;
+    for (const r of s.rows) {
+      const vals = [[serial(r.day), 4], [r.kw, 5], ...(s.two ? [[r.dev === 'pc' ? 'PC' : '모바일', 5]] : []),
+        [money(r.bid0), 6], [r.changed ? money(r.bid1) : '-', 6], [rank(r.r0), 7], [r.changed ? rank(r.r1) : '-', 7]];
+      out.push(`<row r="${ri}">${vals.map(([v, st], ci) => cell(ci, ri, v, st)).join('')}</row>`);
+      ri++;
+    }
+    if (!s.rows.length) { out.push(`<row r="5">${cell(0, 5, '이 기간에 입찰가 기록이나 확인 기록이 없어요', 0)}</row>`); }
+    const endRow = Math.max(4, ri - 1), fr = `$B$4:$${last}$${s.rows.length ? endRow : 4}`;
+    const widths = [4.88, 12.38, 22.38, ...(s.two ? [9] : []), 13, 12.38, 11.25, 11.25];
+    const cols = widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join('');
+    files.push({ name: `xl/worksheets/sheet${si + 1}.xml`, data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="${M}" xmlns:r="${R}"><dimension ref="B2:${last}${Math.max(5, endRow)}"/><sheetViews><sheetView showGridLines="0"${si === 0 ? ' tabSelected="1"' : ''} workbookViewId="0"/></sheetViews><sheetFormatPr defaultColWidth="12.63" defaultRowHeight="15.75"/><cols>${cols}</cols><sheetData>${out.join('')}</sheetData><autoFilter ref="${fr.replace(/\$/g, '')}"/><pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" footer="0.3"/></worksheet>` });
+    defs.push(`<definedName name="_xlnm._FilterDatabase" localSheetId="${si}" hidden="1">'${escX(names[si]).replace(/'/g, "''")}'!${fr}</definedName>`);
+  });
+  files.unshift(
+    { name: '[Content_Types].xml', data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>${sheets.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('')}</Types>` },
+    { name: '_rels/.rels', data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${R}/officeDocument" Target="xl/workbook.xml"/></Relationships>` },
+    { name: 'xl/workbook.xml', data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="${M}" xmlns:r="${R}"><bookViews><workbookView activeTab="0"/></bookViews><sheets>${names.map((n, i) => `<sheet name="${escX(n)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join('')}</sheets><definedNames>${defs.join('')}</definedNames></workbook>` },
+    { name: 'xl/_rels/workbook.xml.rels', data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${sheets.map((_, i) => `<Relationship Id="rId${i + 1}" Type="${R}/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join('')}<Relationship Id="rId${sheets.length + 1}" Type="${R}/styles" Target="styles.xml"/></Relationships>` },
+    { name: 'xl/styles.xml', data: STYLES },
+  );
+  return zip(files);
+}
