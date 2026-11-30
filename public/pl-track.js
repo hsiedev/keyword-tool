@@ -453,36 +453,121 @@
   function openForm(t) {
     const f = t ? {
       id: t.id, name: t.name, urls: t.urls.join('\n'), devices: [...t.devices], interval: t.interval, cap: t.cap,
-      kws: t.items.map((i) => { const pc = i.target?.pc ?? null, mo = i.target?.mo ?? null; return pc == null && mo == null ? i.kw : pc === mo ? `${i.kw}, ${pc}` : `${i.kw}, ${pc ?? '-'}, ${mo ?? '-'}`; }).join('\n'),
+      kws: t.items.map((i) => fmtLine({ kw: i.kw, pc: i.target?.pc ?? '', mo: i.target?.mo ?? '', bid: i.bid0 ?? null })).join('\n'),
       sched: { ...t.sched }, notify: t.notify, on: t.on, bid0: Object.fromEntries(t.items.filter((i) => i.bid0 != null).map((i) => [i.key, i.bid0])),
     } : { bid0: {}, id: '', name: '', urls: localStorage.getItem('plUrls') || '', devices: ['pc', 'mo'], interval: 5, cap: 30, kws: '', sched: { mode: 'always', from: '09:00', to: '24:00', minutes: 60 }, notify: true, on: false };
     S.edit = f; draw();
   }
-  const parseKws = (txt) => String(txt || '').split(/\n/).map((l) => l.trim()).filter(Boolean).map((l) => {
-    const p = l.split(/[,\t]/).map((s) => s.trim());
-    const n = (v) => (v && /^\d{1,2}$/.test(v) ? +v : '');
-    const pc = n(p[1]), mo = p.length > 2 ? n(p[2]) : pc;
-    const key = p[0].replace(/\s+/g, '').toUpperCase(), b0 = S.edit?.bid0?.[key];
-    return { kw: p[0], targetPc: pc, targetMo: mo, bid0: b0 ?? null };
-  }).filter((x) => x.kw);
-  // 키워드 파일·붙여넣은 표 → 키워드 칸 + 최초 입찰가 (노출가능만)
-  function takeRows(rows, from) {
-    const r = S.root, f = S.edit;
-    const on = rows.filter((x) => x.on !== false && x.kw);
-    if (!on.length) { toast(from + ': 노출가능 키워드를 찾지 못했어요', 'warn'); return; }
-    f.bid0 = f.bid0 || {};
-    const lines = $('#pfKws', r).value.split(/\n/).map((l) => l.trim()).filter(Boolean);
-    const have = new Set(lines.map((l) => l.split(/[,\t]/)[0].trim().replace(/\s+/g, '').toUpperCase()));
-    let add = 0, withBid = 0;
-    for (const x of on) {
-      const key = x.kw.replace(/\s+/g, '').toUpperCase();
-      if (x.bid != null) { f.bid0[key] = x.bid; withBid++; }
-      if (!have.has(key)) { have.add(key); lines.push(x.kw); add++; }
+  // 키워드 칸 한 줄 = "키워드, PC목표, 모바일목표, 1200원" (목표 하나면 PC·모바일 같게, 없으면 -). '원'이 붙거나 70 이상인 수는 최초 입찰가
+  const keyOf = (s) => String(s || '').replace(/\s+/g, '').toUpperCase();
+  const won0 = (v) => { if (v == null || v === '') return null; const s = String(v).trim(); if (!/^\d[\d,]*(\.\d+)?\s*원?$/.test(s)) return null; const n = Math.round(Number(s.replace(/[^\d.]/g, ''))); return n >= 0 && n <= 100000 ? n : null; };
+  function lineOf(l) {
+    const p = String(l || '').replace(/(\d{1,3}(?:,\d{3})+)\s*원/g, (m, d) => d.replace(/,/g, '') + '원').split(/[,\t]/).map((s) => s.trim());
+    const kw = p.shift() || '', tg = [];
+    let bid = null;
+    for (const v of p) {
+      if (!v) continue;
+      if (/원$/.test(v)) { const b = won0(v); if (b != null) bid = b; continue; }
+      if (v === '-') { tg.push(''); continue; }
+      if (/^\d+$/.test(v)) { const n = +v; if (n >= 1 && n <= 25) tg.push(n); else if (n >= 70 && n <= 100000) bid = n; }
     }
-    $('#pfKws', r).value = lines.join('\n');
+    return { kw, pc: tg.length ? tg[0] : '', mo: tg.length > 1 ? tg[1] : tg.length ? tg[0] : '', bid };
+  }
+  function fmtLine({ kw, pc, mo, bid }) {
+    const a = pc ?? '', b = mo ?? '', out = [kw];
+    if (a !== '' || b !== '') { if (a === b) out.push(a); else out.push(a === '' ? '-' : a, b === '' ? '-' : b); }
+    if (bid != null) out.push(bid + '원');
+    return out.join(', ');
+  }
+  const parseKws = (txt) => String(txt || '').split(/\n/).map((l) => l.trim()).filter(Boolean).map((l) => {
+    const x = lineOf(l);
+    return { kw: x.kw, targetPc: x.pc, targetMo: x.mo, bid0: x.bid };
+  }).filter((x) => x.kw);
+  // 붙여넣은 표 · 파일 시트 → 줄마다 { kw, bid, on }. 머리글 이름에 덜 기대고 줄 단위로 맞춤
+  // - 머리글이 있으면: 키워드 열 + 입찰가가 들어간 열 (변경·현재·최종 → 그냥 입찰가 → 기존·최초 순, 비어 있거나 '-'면 다음 열) + 상태 열('노출가능'만) + 일자 열(같은 키워드면 최근 날짜)
+  // - 머리글이 없으면: 글자가 가장 많고 서로 다른 값이 많은 열 = 키워드, 줄의 70원 이상 금액 중 마지막 = 입찰가
+  // - 같은 키워드가 여러 줄이면 아래(또는 최근 날짜) 줄
+  const KW_HEAD = /^(키워드|키워드명|등록키워드|검색어|연관키워드|KEYWORDS?|KEYWORDNAME)$/;
+  const BID_HEAD = /입찰가|입찰금액|BID|최대클릭비용/, NOT_BID = /평균|예상|추천|최소|최저|1위|순위별/;
+  const DATE_HEAD = /^(일자|날짜|DATE|기록일|변경일|조정일)$/;
+  const STATE_W = /^(노출가능|노출제한|노출중|비노출|중지|일시중지|사용|사용중지|검토중|ON|OFF)$/;
+  const isDate = (c) => /^\d{4}\s*[-./년]\s*\d{1,2}\s*[-./월]\s*\d{1,2}/.test(c) || /^\d{1,2}[-./]\d{1,2}$/.test(c);
+  const bidOrder = (h) => (/변경|현재|최종|새|조정후|NEW/.test(h) ? 0 : /기존|최초|이전|조정전|OLD/.test(h) ? 2 : 1);
+  function readTable(rows0) {
+    const C = window.PowerlinkColumns, cl = (v) => (C ? C.clean(v) : String(v ?? '').replace(/\s+/g, '').toUpperCase());
+    const rows = (rows0 || []).map((r) => (Array.isArray(r) ? r : []).map((c) => String(c ?? '').trim())).filter((r) => r.some((c) => c !== ''));
+    let at = -1, iK = -1, iS = -1, iD = -1, bids = [];
+    for (let i = 0; i < Math.min(rows.length, 10) && at < 0; i++) {
+      const h = rows[i].map(cl), k = h.findIndex((x) => KW_HEAD.test(x));
+      if (k < 0) continue;
+      at = i; iK = k;
+      iS = h.findIndex((x) => /^(키워드|광고)?상태$|^STATUS$/.test(x));
+      iD = h.findIndex((x) => DATE_HEAD.test(x));
+      bids = h.map((x, j) => [x, j]).filter(([x]) => BID_HEAD.test(x) && !NOT_BID.test(x)).sort((a, b) => bidOrder(a[0]) - bidOrder(b[0])).map(([, j]) => j);
+    }
+    const isText = (c) => !!c && c !== '-' && !/^[-+]?[\d,.]+\s*(%|원|회|위|개)?$/.test(c) && !isDate(c) && !STATE_W.test(cl(c));
+    if (at < 0) { // 머리글 없음 → 키워드 열 고르기
+      const w = Math.max(0, ...rows.map((r) => r.length));
+      let best = -1;
+      for (let j = 0; j < w; j++) { const v = rows.map((r) => r[j]).filter(isText), sc = v.length * 1000 + new Set(v).size; if (v.length && sc > best) { best = sc; iK = j; } }
+      if (iK < 0) return { rows: [], head: false, bidCol: '' };
+    }
+    const out = new Map();
+    let n = 0;
+    for (const r of at >= 0 ? rows.slice(at + 1) : rows) {
+      const kw = r[iK] || '';
+      if (!isText(kw) || KW_HEAD.test(cl(kw)) || /^(합계|총계|소계|전체|총합계|전체합계|TOTALS?|키워드[\d,]+개결과)$/i.test(keyOf(kw))) continue;
+      let bid = null, on = true;
+      if (at >= 0) {
+        for (const j of bids) { const v = won0(r[j]); if (v != null) { bid = v; break; } }
+        if (iS >= 0 && r[iS]) on = cl(r[iS]) === '노출가능';
+      } else {
+        const m = r.map((c, j) => (j !== iK && !isDate(c) ? won0(c) : null)).filter((v) => v != null && v >= 70);
+        if (m.length) bid = m[m.length - 1];
+        const st = r.find((c, j) => j !== iK && STATE_W.test(cl(c)));
+        if (st) on = /^(노출가능|노출중|사용|ON)$/.test(cl(st));
+      }
+      const k = keyOf(kw), day = iD >= 0 ? r[iD] || '' : '', prev = out.get(k);
+      if (prev && day && prev.day && day < prev.day) continue; // 더 이른 날짜 줄
+      out.set(k, { kw, bid: bid ?? prev?.bid ?? null, on, day, n: prev ? prev.n : n++ });
+    }
+    const label = (j) => `'${rows[at][j]}'`;
+    return { rows: [...out.values()].sort((a, b) => a.n - b.n), head: at >= 0,
+      bidCol: at >= 0 && bids.length ? `${label(bids[0])} 열${bids.length > 1 ? `, 비어 있으면 ${label(bids[1])}` : ''}` : '' };
+  }
+  // 키워드 파일·붙여넣은 표 → 키워드 칸 (줄마다 "키워드, 목표, 입찰가원", 노출가능만). 이미 있는 키워드는 그 줄의 입찰가만 바꿈
+  function takeRows(res, from) {
+    const r = S.root;
+    const on = (res.rows || []).filter((x) => x.on !== false && x.kw);
+    if (!on.length) { toast(from + ': 노출가능 키워드를 찾지 못했어요', 'warn'); return; }
+    const box = $('#pfKws', r);
+    const lines = box.value.split(/\n/).map((l) => l.trim()).filter(Boolean);
+    const at = new Map(lines.map((l, i) => [keyOf(lineOf(l).kw), i]));
+    let add = 0, withBid = 0, upd = 0;
+    for (const x of on) {
+      const k = keyOf(x.kw), bid = won0(x.bid);
+      if (bid != null) withBid++;
+      if (at.has(k)) { if (bid != null) { const i = at.get(k); lines[i] = fmtLine({ ...lineOf(lines[i]), bid }); upd++; } continue; }
+      at.set(k, lines.length); lines.push(fmtLine({ kw: x.kw, pc: '', mo: '', bid })); add++;
+    }
+    box.value = lines.join('\n');
     const cap = +$('#pfCap', r).value;
-    toast(`${from}: 키워드 ${add}개 추가 · 최초 입찰가 ${withBid}개${lines.length > cap ? ` · 상한 ${cap}개를 넘으니 추적할 키워드만 남겨 주세요` : ''}`, lines.length > cap ? 'warn' : 'ok', 6000);
+    const how = res.head === false ? ' (머리글이 없어 줄마다 마지막 금액)' : res.bidCol ? ` (${res.bidCol})` : withBid ? '' : ' (입찰가 열 없음)';
+    toast(`${from}: 키워드 ${add}개 추가${upd ? ` · ${upd}개는 입찰가만 바꿈` : ''} · 입찰가 ${withBid}개${how}${lines.length > cap ? ` · 상한 ${cap}개를 넘으니 추적할 키워드만 남겨 주세요` : ''}`, lines.length > cap ? 'warn' : 'ok', 8000);
     estimate();
+  }
+  async function takeFile(f) {
+    if (!window.__PL_ROWS?.sheets) return takeRows({ rows: await window.__PL_ROWS.file(f), head: true, bidCol: '' }, f.name);
+    const sheets = await window.__PL_ROWS.sheets(f);
+    const read = sheets.map((s) => ({ name: s.name, ...readTable(s.rows) })).filter((x) => x.rows.length);
+    if (!read.length) throw new Error('키워드를 찾지 못했어요');
+    let pick = read.some((x) => x.head) ? read.filter((x) => x.head) : read.slice(0, 1);
+    if (pick.length > 1) {
+      const v = await uiChoice(`키워드가 있는 시트가 ${pick.length}개예요. 어느 시트를 읽을까요?`, [...pick.map((x, i) => [String(i), `${x.name} (키워드 ${x.rows.length}개)`]), ['all', '모두']], '0');
+      if (v == null) return;
+      if (v !== 'all') pick = [pick[+v]];
+    }
+    takeRows({ rows: pick.flatMap((x) => x.rows), head: pick.every((x) => x.head), bidCol: pick[0].bidCol }, sheets.length > 1 && pick.length === 1 ? `${f.name} · ${pick[0].name}` : f.name);
   }
   function formHTML() {
     const f = S.edit, s = f.sched;
@@ -496,9 +581,9 @@
           <label class="plt-f">이름 <input class="inp" id="pfName" maxlength="60" placeholder="비우면 첫 키워드로 지어요" value="${e2(f.name)}"></label>
           ${jobs.length ? `<label class="plt-f">분석에서 가져오기 <select class="inp" id="pfJob"><option value="">파워링크 분석 내역에서 URL·기기·키워드 불러오기</option>${jobs.map((m) => `<option value="${e2(m.id)}">${e2(m.name)} (${m.total}개)</option>`).join('')}</select></label>` : ''}
           <label class="plt-f">내 파워링크 URL <span class="muted" style="font-size:12px">한 줄에 하나 · 분석기와 같은 방식으로 찾아요</span><textarea class="inp" id="pfUrls" rows="2" placeholder="https://www.example.com/event">${e2(f.urls)}</textarea></label>
-          <div class="plt-f">키워드 파일 <span class="muted" style="font-size:12px">네이버 광고관리 키워드 다운로드 엑셀을 넣으면 키워드와 <b>최초 입찰가</b>를 읽어요 ('노출가능'만) · DRM으로 못 열면 엑셀 표를 머리글부터 복사해 아래 키워드 칸에 붙여넣기</span>
+          <div class="plt-f">키워드 파일 <span class="muted" style="font-size:12px">광고관리 키워드 다운로드나 입찰 조정 현황 같은 엑셀을 넣으면 줄마다 키워드와 <b>최초 입찰가</b>를 맞춰 읽어요 ('노출가능'만) · DRM으로 못 열면 표를 복사해 아래 키워드 칸에 붙여넣기 (머리글 없어도 돼요)</span>
             <div style="margin-top:4px"><label class="btn sm" style="cursor:pointer">파일 선택<input type="file" id="pfFile" accept=".xlsx,.xlsm,.csv,.txt" hidden multiple></label> <span class="muted" id="pfBidN" style="font-size:12px"></span></div></div>
-          <label class="plt-f">키워드 <span class="muted" style="font-size:12px">한 줄에 하나 · 목표를 같이 쓰려면 "키워드, 3" (PC·모바일 같게) 또는 "키워드, 3, 2" (PC, 모바일 · 없으면 -)</span><textarea class="inp" id="pfKws" rows="7" placeholder="비씨카드발급, 3&#10;비씨바로카드신청, 3, 2&#10;BC카드캐시백이벤트, -, 2&#10;비씨카드온라인발급">${e2(f.kws)}</textarea></label>
+          <label class="plt-f">키워드 <span class="muted" style="font-size:12px">한 줄에 하나 · 목표 "키워드, 3" (PC·모바일 같게) 또는 "키워드, 3, 2" (PC, 모바일 · 없으면 -) · 최초 입찰가 "키워드, 1200원"</span><textarea class="inp" id="pfKws" rows="7" placeholder="비씨카드발급, 3, 1200원&#10;비씨바로카드신청, 3, 2&#10;BC카드캐시백이벤트, -, 2, 800원&#10;비씨카드온라인발급">${e2(f.kws)}</textarea></label>
         </div>
         <div>
           <div class="plt-f">기기 <span><label class="inl"><input type="checkbox" class="no-sw" data-pfdev="pc" ${f.devices.includes('pc') ? 'checked' : ''}> PC</label> <label class="inl"><input type="checkbox" class="no-sw" data-pfdev="mo" ${f.devices.includes('mo') ? 'checked' : ''}> 모바일</label></span></div>
@@ -559,8 +644,7 @@
         $$('[data-pfdev]', r).forEach((c) => (c.checked = (jb.devices || []).includes(c.dataset.pfdev)));
         const rows = (jb.rows || []).filter((x) => x.on !== false);
         const cap = +$('#pfCap', r).value;
-        $('#pfKws', r).value = rows.slice(0, 100).map((x) => x.kw).join('\n');
-        S.edit.bid0 = {}; for (const x of rows) if (x.bid != null) S.edit.bid0[x.kw.replace(/\s+/g, '').toUpperCase()] = x.bid;
+        $('#pfKws', r).value = rows.slice(0, 100).map((x) => fmtLine({ kw: x.kw, pc: '', mo: '', bid: won0(x.bid) })).join('\n');
         if (!$('#pfName', r).value.trim()) $('#pfName', r).value = jb.name || '';
         toast(rows.length > cap ? `키워드 ${rows.length}개를 불러왔어요. 상한 ${cap}개에 맞게 추적할 키워드만 남겨 주세요` : `키워드 ${rows.length}개를 불러왔어요`, rows.length > cap ? 'warn' : 'ok');
       } catch (e) { toast(e.message, 'warn'); }
@@ -569,13 +653,15 @@
     const fileIn = $('#pfFile', r);
     if (fileIn) fileIn.onchange = async () => {
       if (!window.__PL_ROWS) return toast('새로고침한 뒤 다시 해 주세요', 'warn');
-      for (const f of fileIn.files) { try { takeRows(await window.__PL_ROWS.file(f), f.name); } catch (e) { toast(f.name + ': ' + e.message, 'warn'); } }
+      for (const f of fileIn.files) { try { await takeFile(f); } catch (e) { toast(f.name + ': ' + e.message, 'warn'); } }
       fileIn.value = '';
     };
     $('#pfKws', r).addEventListener('paste', (e) => {
-      const rows = window.__PL_ROWS?.clip(e.clipboardData);
-      if (!rows) return; // 머리글 없는 일반 글은 그대로 붙여넣기
-      e.preventDefault(); takeRows(rows, '붙여넣은 표');
+      const rows = window.XlsxLite?.clipRows(e.clipboardData);
+      if (!rows || !rows.length) return; // 엑셀 표가 아닌 글(한 줄에 키워드 하나 등)은 그대로 붙여넣기
+      const res = readTable(rows);
+      if (!res.rows.length || (!res.head && !rows.some((x) => x.filter((c) => c !== '').length > 1))) return;
+      e.preventDefault(); takeRows(res, '붙여넣은 표');
     });
     $('#pfCancel', r).onclick = () => { S.edit = null; draw(); };
     const save = async (start) => {
@@ -656,5 +742,6 @@
     mount(el) { S.root = el; draw(); refresh(true); },
     summary: () => ({ on: S.onCount }),
     open,
+    _rows: { lineOf, fmtLine, parseKws, readTable },
   };
 })();
