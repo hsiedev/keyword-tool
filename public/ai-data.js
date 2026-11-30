@@ -116,8 +116,10 @@
       let todo = rows, done = 0;
       c.P.stage(at[0], at[1], rows.length, label);
       for (let round = 0; round < 2 && todo.length && !aborted(); round++) {
+        // 3개가 한 번에 끝나게 고르게 나눔 (대화형은 답이 길어서 한 묶음 120개까지)
+        const size = Math.min(x.guided ? 120 : BATCH, Math.max(60, Math.ceil(todo.length / PAR)));
         const parts = [];
-        for (let i = 0; i < todo.length; i += BATCH) parts.push(todo.slice(i, i + BATCH));
+        for (let i = 0; i < todo.length; i += size) parts.push(todo.slice(i, i + size));
         const missed = [];
         if (round) c.P.phase(`답이 빠진 ${fmtN(todo.length)}개를 한 번 더 분류하는 중`, undefined, true);
         await parallel(parts, PAR, async (part) => {
