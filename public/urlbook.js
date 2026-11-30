@@ -55,6 +55,7 @@
   function anchor() {
     if (pop._el.isConnected && pop._btn.isConnected) return true;
     const el = document.querySelector(pop._sel);
+    if (el && !el._ub) enhance(el);
     if (!el?._ubBtn) return false;
     pop._el = el; pop._btn = el._ubBtn; pop._btn.classList.add('on');
     return true;
