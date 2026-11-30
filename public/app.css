@@ -1010,6 +1010,14 @@ table.rel.plt tbody tr.sel td{background:color-mix(in oklab,var(--accent) 9%,tra
 .plt-foot{font-size:12px;margin-top:4px}
 .plt-fgrid{gap:18px}
 .plt-f{display:block;margin-bottom:12px;font-size:13px;font-weight:600}
+.plt-rp{display:flex;gap:10px;align-items:flex-start;padding:9px 12px;margin-top:8px;border:1px solid var(--border);border-radius:10px;font-size:13px;line-height:1.5;cursor:pointer}
+.plt-rp:has(input:checked){border-color:var(--accent);background:color-mix(in oklab,var(--accent) 6%,transparent)}
+.plt-rp input{margin-top:3px}
+.plt-rp-opts{margin-top:14px}
+.plt-rp-opts.off{opacity:.4;pointer-events:none}
+.plt-rp-d{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:4px;font-weight:400}
+.plt-rp-d .inp{width:auto;padding:5px 8px}
+.plt-rp-note{font-size:12px;margin-top:8px;line-height:1.55}
 .plt-f>.inp,.plt-f>textarea,.plt-f>select{margin-top:4px;font-weight:400}
 .plt-f>span{font-weight:400}
 .plt-f select.inp{padding:5px 8px}

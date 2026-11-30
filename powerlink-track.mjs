@@ -10,6 +10,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { buildXlsx } from './powerlink-core.mjs';
+import { bidReport, buildBidXlsx, parseDay, dayStart, ymd } from './track-report.mjs';
 
 const MAXN = { pc: 10, mo: 5 };
 const DEVN = { pc: 'PC', mo: '모바일' };
@@ -360,6 +361,22 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
         const t = get(u.searchParams.get('id'));
         const buf = xlsx(t, u.searchParams.get('range') || '7d');
         res.writeHead(200, { 'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent('순위추적_' + t.name.replace(/[\\/:*?"<>|]/g, '_') + '.xlsx')}`, 'Cache-Control': 'no-store' });
+        return res.end(buf);
+      }
+      if (p === '/api/pl/track/report') {
+        // 입찰 조정 현황 엑셀 (사용자 양식). id=all 이면 추적마다 시트
+        const idq = u.searchParams.get('id') || '', now = Date.now();
+        const list = idq === 'all' ? [...T.values()].sort((a, b) => b.createdAt - a.createdAt) : [get(idq)];
+        const f0 = parseDay(u.searchParams.get('from')), t0 = parseDay(u.searchParams.get('to'));
+        const to = t0 == null ? now : Math.min(now, t0 + 86400000 - 1), all = u.searchParams.get('all') !== '0';
+        const sheets = list.map((t) => {
+          const from = f0 ?? dayStart(Math.min(t.createdAt || now, ...(t.bids || []).map((b) => b.at)));
+          const pts = from <= to ? readPoints(t.id, from - 86400000, to) : [];
+          return { name: t.name, title: `${t.name} 키워드 입찰 조정 현황`, ...bidReport(t, pts, { from, to, all }) };
+        });
+        const buf = buildBidXlsx(sheets, { updated: now });
+        const nm = idq === 'all' ? '전체' : list[0].name.replace(/[\\/:*?"<>|]/g, '_');
+        res.writeHead(200, { 'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent('입찰조정현황_' + nm + '_' + ymd(now, '') + '.xlsx')}`, 'Cache-Control': 'no-store' });
         return res.end(buf);
       }
       if (req.method !== 'POST') return send(res, 405, { error: 'POST로 보내주세요' });

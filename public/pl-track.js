@@ -102,7 +102,7 @@
         <label class="inl" title="목표 순위 도달·이탈, 미노출일 때 화면 알림과 윈도 알림"><input type="checkbox" id="pltNotify" ${t.notify ? 'checked' : ''}> 알림</label>
         <button class="btn" id="pltNow" ${t.on && !t.waiting ? '' : 'disabled'} title="다음 확인을 기다리지 않고 지금 한 바퀴 확인">지금 확인</button>
         <button class="btn" id="pltEdit">설정</button>
-        <button class="btn" id="pltXlsx" title="확인 기록을 엑셀로 (그래프 아래 기간 기준)">엑셀</button>
+        <button class="btn" id="pltXlsx" title="입찰 조정 현황(일자 · 기존/변경 입찰가 · 기존/변경 순위) 또는 확인 기록 전체를 엑셀로">엑셀</button>
         <button class="btn" id="pltDel">삭제</button>
         <button class="btn ${t.on ? '' : 'pri'}" id="pltOn">${t.on ? '멈춤' : '시작'}</button>
       </div></div>`;
@@ -276,7 +276,7 @@
     const now = $('#pltNow', S.root);
     if (now) now.onclick = async () => { try { const j = await api('/api/pl/track/now', { id: t.id }); toast(j.inRound ? '지금 확인 중이에요' : '지금 확인할게요', 'ok'); } catch (e) { toast(e.message, 'warn'); } setTimeout(() => refresh(true), 1500); };
     const ed = $('#pltEdit', S.root); if (ed) ed.onclick = () => openForm(t);
-    const xl = $('#pltXlsx', S.root); if (xl) xl.onclick = () => { location.href = `/api/pl/track/xlsx?id=${encodeURIComponent(t.id)}&range=${S.range}`; };
+    const xl = $('#pltXlsx', S.root); if (xl) xl.onclick = () => xlsxDialog(t);
     const del = $('#pltDel', S.root);
     if (del) del.onclick = async () => {
       if (!(await uiConfirm(`'${t.name}' 추적을 지울까요?\n확인 기록과 입찰가 기록도 같이 지워져요.`))) return;
@@ -368,6 +368,55 @@
       $('#pbkOff', bar).onclick = () => bulk(t, { on: false }, (j) => `${S.pick.size}개 키워드 추적을 껐어요`);
     }
     $$('[data-bid]', S.root).forEach((b) => (b.onclick = () => bidDialog(t, b.dataset.bid, b.dataset.dev)));
+  }
+  // 엑셀 내려받기: 입찰 조정 현황(사용자 양식) / 확인 기록 전체
+  function xlsxDialog(t) {
+    let O = {}; try { O = JSON.parse(localStorage.getItem('pltRep') || '{}') || {}; } catch {}
+    const ymdL = (ms) => { const d = new Date(ms); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
+    const today = ymdL(Date.now()), many = S.list.length > 1;
+    const firstOf = (who) => ymdL(Math.min(...(who === 'all' ? S.list : [t]).map((x) => x.createdAt || Date.now())));
+    const rangeName = (RANGES.find((r) => r[0] === S.range) || [0, '오늘'])[1];
+    const bg = document.createElement('div');
+    bg.className = 'cfm-bg';
+    bg.innerHTML = `<div class="cfm" role="dialog" aria-modal="true" style="width:min(500px,94vw)">
+      <div class="cfm-msg"><b>엑셀 내려받기</b></div>
+      <label class="plt-rp"><input type="radio" name="prKind" value="rep" ${O.kind !== 'raw' ? 'checked' : ''}><span><b>입찰 조정 현황</b><br><span class="muted">일자 · 키워드 · 기존/변경 입찰가 · 기존/변경 순위</span></span></label>
+      <label class="plt-rp"><input type="radio" name="prKind" value="raw" ${O.kind === 'raw' ? 'checked' : ''}><span><b>확인 기록 전체</b><br><span class="muted">확인할 때마다 한 줄 · 그래프 기간(${e2(rangeName)}) 기준</span></span></label>
+      <div id="prOpts" class="plt-rp-opts">
+        ${many ? `<label class="plt-f">추적 <select class="inp" id="prWho" style="width:auto"><option value="one">이 추적만 (${e2(t.name)})</option><option value="all" ${O.who === 'all' ? 'selected' : ''}>모든 추적 ${S.list.length}개 · 추적마다 시트</option></select></label>` : ''}
+        <div class="plt-f">기간 <div class="plt-rp-d"><input type="date" class="inp" id="prFrom" max="${today}"> ~ <input type="date" class="inp" id="prTo" value="${today}" max="${today}">
+          <button type="button" class="btn sm" data-q="today">오늘</button><button type="button" class="btn sm" data-q="7">최근 7일</button><button type="button" class="btn sm" data-q="all">처음부터</button></div></div>
+        <label class="inl"><input type="checkbox" id="prAll" ${O.all === false ? '' : 'checked'}> 바꾸지 않은 키워드도 넣기 <span class="muted">(그날 입찰가 · 순위만, 변경 칸은 '-')</span></label>
+        <div class="muted plt-rp-note">입찰가 기록 1건 = 1줄 · 기존 순위는 바꾸기 직전 확인 순위, 변경 순위는 바꾼 뒤 그날 마지막 확인 순위예요. 순위 확인 기록은 30일까지 남아요.</div>
+      </div>
+      <div class="cfm-btns"><button type="button" class="btn" data-v="0">취소</button><button type="button" class="btn pri" data-v="1">내려받기</button></div></div>`;
+    document.body.appendChild(bg);
+    const who = () => $('#prWho', bg)?.value || 'one';
+    const from = $('#prFrom', bg), to = $('#prTo', bg);
+    from.value = firstOf(who());
+    const sync = () => $('#prOpts', bg).classList.toggle('off', $('input[name=prKind]:checked', bg).value === 'raw');
+    $$('input[name=prKind]', bg).forEach((r) => (r.onchange = sync)); sync();
+    const w = $('#prWho', bg); if (w) w.onchange = () => { from.value = firstOf(who()); };
+    $$('[data-q]', bg).forEach((b) => (b.onclick = () => {
+      const q = b.dataset.q; to.value = today;
+      from.value = q === 'today' ? today : q === '7' ? ymdL(Date.now() - 6 * 86400000) : firstOf(who());
+    }));
+    const close = () => { document.removeEventListener('keydown', onKey, true); bg.remove(); };
+    const ok = () => {
+      const kind = $('input[name=prKind]:checked', bg).value, all = $('#prAll', bg).checked;
+      if (kind === 'raw') location.href = `/api/pl/track/xlsx?id=${encodeURIComponent(t.id)}&range=${S.range}`;
+      else {
+        if (from.value && to.value && from.value > to.value) { toast('기간 시작이 끝보다 늦어요', 'warn'); return; }
+        location.href = `/api/pl/track/report?id=${who() === 'all' ? 'all' : encodeURIComponent(t.id)}&from=${from.value}&to=${to.value}&all=${all ? 1 : 0}`;
+      }
+      localStorage.setItem('pltRep', JSON.stringify({ kind, who: who(), all }));
+      close(); toast('엑셀을 내려받아요', 'ok');
+    };
+    const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); close(); } };
+    document.addEventListener('keydown', onKey, true);
+    bg.querySelector('[data-v="0"]').onclick = close;
+    bg.querySelector('[data-v="1"]').onclick = ok;
+    bg.addEventListener('mousedown', (e) => { if (e.target === bg) close(); });
   }
   function bidDialog(t, key, dev) {
     const it = t.items.find((i) => i.key === key);
