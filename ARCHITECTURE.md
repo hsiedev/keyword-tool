@@ -149,6 +149,16 @@ start.bat → server.mjs (127.0.0.1:8787)
 
 `rootOk`: 맨 위 폴더는 `.mjs .bat .cmd .ps1`, README · CHANGELOG · ARCHITECTURE · AGENTS(.md), .gitignore만. `RISKY`(secret · token · credential · password · api key · backup · 백업 · 복사본 · 사본 · "(2)")가 이름에 있으면 어디서든 뺀다. `safeFiles`는 올리기 전에 config.json의 키 값(12자 이상)과 GitHub 토큰, `KEY_RE`(ghp_ · github_pat_ · AIza · sk-) 를 내용에서 찾아 그 파일을 `held`로 빼고, 상태 `error`에 "키가 들어 있어 올리지 않은 파일"을 남긴다. 저장소에서 지울 목록도 올리는 목록 기준이라 키가 든 파일은 다음 커밋에서 빠진다.
 
+### 숫자 통일 · 정리 (C)
+
+- `public/vol.js` (`window.Vol`): `known(r)`(PC · 모바일 값 또는 '<10' 표시가 둘 다 있음), `lo(r)`(아래쪽 값, '<10' = 0, 서버가 5로 준 값도 0으로), `label` · `html(r, na)`(합계 · "100~109" · "<20"), `out(r)`(내려받기: 범위면 글자, 아니면 숫자). index.html `<head>`에서 먼저 불러온다. 서버 `mapAd`의 `total`(5 계산)은 포화 지수 · 등급 계산에만 남는다.
+- 순위 추적 `kickPos`: 키워드 · 기기마다 배열이 없으면(없음 · 실패) 다시 받을 대상. `posTry`로 10분에 한 번, `fetchPos`(force 아님)는 배열 없는 키워드만 요청한다.
+- 저장 공간: index.html `pushHist` · google.js `addHist`는 `setItem` 실패를 삼키고, ai.js `persist`는 실패할 때마다(1분 간격) 토스트.
+- 임베딩: `embLoad`는 `Buffer`의 `byteOffset`/`byteLength`로 잘라 읽고 길이가 `EMB_DIM * 4`가 아닌 값은 버린다(공용 버퍼 전체가 읽히던 버그). 저장도 같은 범위로. ai.js의 호출처 없던 `semanticCheck` · `groupKeywords`는 지웠다(서버 `/api/ai/embed-near` · `/api/ai/group`은 남김).
+- 설정: settings.js 숫자 칸은 빈 값이면 무시, `min`/`max`로 맞춤. index.html `SET_LOADED`(설정 창을 열 때 값)와 비교해 비운 키는 `null`로 보내 지우고(묻기), 새 키면 저장 뒤 `testSettings`.
+- 입찰 검토 내역(bid.js): 목록은 localStorage `bidCases`(id · 이름 · 시각 · CPA)를 읽고, 없을 때만 IndexedDB `getAll`로 한 번 만든다. 저장 · 삭제 때 `touchMeta`로 같이 고친다.
+- test.bat: `tests\*.mjs`를 모두 실행하고 실패한 파일 수를 센다.
+
 ### 화면 불편 정리 (B)
 
 - 파워링크 분석기 `poll` → `refreshRunning`: 같은 분석이면 `/api/pl/job`만 다시 받아 `draw()`하고 `keepScroll`(표 · 조상 스크롤 · 문서 스크롤)로 되돌린다. 입력칸 · select에 포커스가 있으면 그 회차는 건너뛴다. `openJob`은 다른 분석을 열 때만 `S.page = 1`.
