@@ -30,7 +30,7 @@ start.bat → server.mjs (127.0.0.1:8787)
 | 섹션·검색 결과 | `index.html`, `/api/sections`, `sections.mjs` | 로그아웃 상태 PC·모바일 HTML에서 섹션 배치, AI 브리핑 인용, 웹문서를 읽는다. HTML이 바뀌면 파서를 확인한다. |
 | 키워드 도구 | `public/kt.js`, `/api/kt/query`, `/api/kt/channels` | `server.mjs`의 `ktQuery`가 검색광고 `/keywordstool`을 힌트(최대 5개) 함께 1회 + 힌트별 1회 조회해 합치고 `from`(찾은 기준)을 붙인다. 시즌 월(`month`) · 시즌 테마(`event`, 네이버 공식 코드표를 화면에 내장) · 비즈채널(`siteId`, `GET /ncc/channels`의 SITE만). 12시간 캐시. 최근 조회 조건은 브라우저(`ktHistory`)에만 저장한다. 업종(`biztpId`)은 코드표를 일반 API로 받을 수 없어 넣지 않았다. |
 | 후보 발굴 | `index.html`, `/api/suggest` | 네이버·구글 자동완성과 네이버 관련 검색어를 모아 출처를 표시하고 중복을 제거한다. 넓게 수집은 한글 자음을 붙여 추가 조회한다. 대량 분석이나 AI 생성 예시로 넘긴다. |
-| AI 키워드 | `public/ai.js`, `/api/ai/*`, `/api/volumes`, `ai-cli.mjs` | 주제·예시·조건으로 생성하고, 필요할 때 유사/의미 중복 검사, 검색량 붙이기, 조건 재검증과 판정 기록을 제공한다. Gemini 키 또는 로그인형 agy·Claude Code·Codex를 사용한다. 주제별 작업은 브라우저에 저장한다. |
+| AI 키워드 | `public/ai.js`, `public/ai-data.js`, `/api/ai/*`, `/api/volumes`, `ai-cli.mjs`, `ai-data.mjs` | 생성 방식은 두 가지: AI가 목록 작성(기존) · 실제 데이터 우선(실제 키워드를 전부 모아 규칙으로 거른 뒤 AI는 분류만). 주제·예시·조건으로 생성하고, 필요할 때 유사/의미 중복 검사, 검색량 붙이기, 조건 재검증과 판정 기록을 제공한다. Gemini 키 또는 로그인형 agy·Claude Code·Codex를 사용한다. 주제별 작업은 브라우저에 저장한다. |
 | 키워드 중복 검사 | `public/dedup.js`, `public/ai.js`, `/api/sources` | TXT·CSV·XLSX에서 열을 선택하고, 정규화·어순·포함 관계·한 글자 차이를 옵션에 따라 검사한다. 남긴 키워드를 내보내거나 대량 분석으로 보낸다. 기존 목록은 서버에도 저장할 수 있다. |
 | 대량 분석 | `public/bulk.js`, `/api/bulk-stream`, `/api/bulk-history` | 파일·붙여넣기 → 공백 제거·대소문자 무시 중복 제거 → 회차별 조회 → 한 내역 탭에 합산. 검색량은 5개씩, 입찰가는 선택적으로 묶어서, 블로그는 선택적으로 키워드별 조회. 정렬·필터·AI 재검증, XLSX·CSV·TXT 내보내기를 제공한다. |
 | Google 모드 | `public/google.js`, `google-core.mjs`, `/api/google/*` | Google·YouTube 자동완성, 비공식 Google Trends, 키워드 플래너·트렌드 CSV 가져오기. Google Ads API 연동이 아니고, 비공식 조회 실패 시 가져온 데이터를 활용한다. |
@@ -148,6 +148,15 @@ start.bat → server.mjs (127.0.0.1:8787)
 ### GitHub 백업 파일 고르기 (github-sync.mjs)
 
 `rootOk`: 맨 위 폴더는 `.mjs .bat .cmd .ps1`, README · CHANGELOG · ARCHITECTURE · AGENTS(.md), .gitignore만. `RISKY`(secret · token · credential · password · api key · backup · 백업 · 복사본 · 사본 · "(2)")가 이름에 있으면 어디서든 뺀다. `safeFiles`는 올리기 전에 config.json의 키 값(12자 이상)과 GitHub 토큰, `KEY_RE`(ghp_ · github_pat_ · AIza · sk-) 를 내용에서 찾아 그 파일을 `held`로 빼고, 상태 `error`에 "키가 들어 있어 올리지 않은 파일"을 남긴다. 저장소에서 지울 목록도 올리는 목록 기준이라 키가 든 파일은 다음 커밋에서 빠진다.
+
+### AI 키워드 생성기 · 실제 데이터 우선 방식 (ai-data.mjs · public/ai-data.js)
+
+- 탭 `form.method`: `'ai'`(기존, AI가 목록 작성) · `'data'`(실제 데이터 우선). 새 탭 기본은 localStorage `aiMethod`(마지막 선택). `form.poolMax`(AI 분류 최대 300·600·1000) · `dataHop`(한 번 더 넓히기) · `dataGap`(빈 의도 채우기).
+- `ai.js` `generate()`의 탐색 계획 단계 뒤 `form.method==='data'` 분기에서 `AiData.run()`을 부른다. ① `/api/ai/pool-stream`(`aiPoolStream`): 씨앗(최대 30)마다 `keywordTool` 결과 전부 + 앞 10개 씨앗 `suggest`, `mergePool`이 씨앗을 번갈아 합친다(관련도 순서 유지, 자동완성 표현이 키워드 도구에 있으면 그 검색량). 자동완성에만 있는 표현은 `volumes`로 확인(`known`). ② 화면 `filterPool`: 이미 분류(`dataSeen`) · 기존(`IDX.exact`, 참고 키워드) · 제외 목록 · Negative/금지어 · 글자 수 · 최소 검색량(위쪽 값 기준 `belowCut`, 조회 실패는 남김). ③ `/api/ai/classify-stream`(`aiClassifyStream` → `classifyRequest` · `normalizeClassified`): 보낸 키워드만 받고(지어낸 것은 버림), 답이 빠진 키워드는 `missing`으로 돌려줘 한 번 더 보낸다. 3개 동시, 묶음 = 남은 수 ÷ 3 (60~200, 대화형 120까지). 검색량은 요청문에 넣지 않는다. ④ `hopSeeds`: 이번에 핵심으로 들어온 키워드 중 검색량 큰 15자 이하 8개로 다시 모아(sugN 0) 앞에서 모은 것은 빼고 `poolMax/2`까지 분류. ⑤ `gaps`: 직접 입력은 의도별 3개 미만, 대화형은 타깃×의도별 2개 미만인 칸만 `/api/ai/generate-stream`에 `gap`으로 보낸다(`generateRequest` · `personaGenerateRequest`의 빈 의도 문구, 개수 채우기 문구 없음). 받은 표현은 `/api/volumes`로 확인해 `belowCut`이면 버린다.
+- 표 키워드: `via:'data'`(분류, `fit` core/adjacent) · `via:'gap'`(AI 새 표현). 직접 입력은 기존 모양(`source` 검색데이터/자동완성), 대화형은 `toItem`이 `tail` · `seed`(찾은 씨앗) · `personas` · `discovery`(조건 단정 표현은 hold, 브리프 제외 의도는 exclude)를 채워 기존 페르소나 표와 같은 모양. 새 키워드는 끝에 핵심 → 주변 → AI 새 표현, 그 안에서 검색량 큰 순. `fitChip` · AI 분류 필터(`AI.fitFilter`, `fitOf`) · 엑셀 '실제 데이터 우선 분류' 열.
+- 탭 저장: `dataSeen`(분류한 키워드, 3,000개까지, [이어서 더 생성]이 건너뜀) · `dataHops`(넓히기에 쓴 씨앗) · `dataRuns`(최근 5번: 모은 수 · 거른 이유별 수 · 분류 결과 · 넓히기 · 빈칸 · AI 호출 수 · 시간).
+- 대화형 브리프는 `shortSeeds`로 상품 이름 · 참고 키워드 · 씨앗끼리 겹치는 앞부분(4자 이상)을 씨앗 앞에 더한다 (긴 씨앗은 키워드 도구가 자기 자신만 돌려줌).
+- 교체 확인 · 실패/중지 때 기존 결과 유지 · 의견 반영(더 찾기는 `dataSeen` 유지, 다시 만들기는 처음부터 분류)은 기존 흐름과 같다. 첫 분류 결과가 들어올 때 한 번만 기존 결과를 바꾼다(`onFirst`). 자동 재검증을 켜 둔 탭은 새 키워드를 이어서 재검증한다.
 
 ### 숫자 통일 · 정리 (C)
 
