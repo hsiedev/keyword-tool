@@ -66,6 +66,21 @@
       .sort((a, b) => lb(b.vol) - lb(a.vol)).slice(0, n).map((it) => ns(it.keyword));
   }
 
+  // 짧은 씨앗: 대화형 계획의 씨앗이 '카카오페이체크카드발급조건'처럼 길면 키워드 도구가 연관 키워드를 거의 주지 않아요.
+  // 상품 이름(붙여 쓴 것 · 띄어쓰기 단위) · 참고 키워드 · 씨앗끼리 겹치는 앞부분(4자 이상, 많이 겹치는 것부터)을 씨앗 앞에 더해요.
+  function shortSeeds(seeds, product = '', refs = [], max = 8) {
+    const w = [...new Set((seeds || []).map(ns).filter(Boolean))];
+    const pre = new Map();
+    for (let i = 0; i < w.length; i++) for (let j = i + 1; j < w.length; j++) {
+      let k = 0;
+      while (k < w[i].length && k < w[j].length && w[i][k] === w[j][k]) k++;
+      if (k >= 4) { const p = w[i].slice(0, k); if (p !== w[i] || p !== w[j]) pre.set(p, (pre.get(p) || 0) + 1); }
+    }
+    const prod = String(product || '').split(/[\s,/()·]+/).map(ns).filter((x) => x.length >= 2);
+    const out = [...(prod.length > 1 ? [ns(product)] : []), ...prod, ...(refs || []).map(ns), ...[...pre.entries()].sort((a, b) => b[1] - a[1] || a[0].length - b[0].length).map(([p]) => p)];
+    return [...new Set(out.filter((x) => x.length >= 2 && x.length <= 20 && x !== '미정'))].filter((x) => !w.includes(x)).slice(0, max);
+  }
+
   async function parallel(list, par, fn) {
     let i = 0;
     const worker = async () => { while (i < list.length) { const j = i++; await fn(list[j], j); } };
@@ -234,9 +249,9 @@
       st.hop ? `한 번 더 넓혀서 +${fmtN(st.hop.added)}` : '',
       st.gap ? (st.gap.error ? `빈 의도 채우기 실패(${st.gap.error})` : `빈 의도에 AI가 ${fmtN(st.gap.made)}개 지어서 ${fmtN(st.gap.kept)}개 넣음${st.gap.dropped ? ` (검색량 ${fmtN(st.minVol)} 미만 ${fmtN(st.gap.dropped)}개는 버림)` : ''}`) : '',
       st.rest + (st.hop?.rest || 0) ? `아직 분류 안 한 ${fmtN(st.rest + (st.hop?.rest || 0))}개는 [이어서 더 생성]으로 이어서 분류해요` : '',
-      `AI 호출 ${st.calls}번 · ${Math.round(st.ms / 1000)}초${st.model ? ` · ${st.model}` : ''}`,
+      `AI 호출 ${st.calls}번(탐색 계획 빼고) · ${Math.round(st.ms / 1000)}초${st.model ? ` · ${st.model}` : ''}`,
     ].filter(Boolean).join(' · ');
   }
 
-  window.AiData = { INTENTS, run, summary, filterPool, toItem, gaps, hopSeeds, belowCut, volOf };
+  window.AiData = { INTENTS, run, summary, filterPool, toItem, gaps, hopSeeds, shortSeeds, belowCut, volOf };
 })();

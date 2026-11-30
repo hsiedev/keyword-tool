@@ -986,6 +986,7 @@ ${window.WorkTitle.field('aiTitle')}
       if (form.method === 'data') {
         if (!AI.hasAd) throw new Error('실제 데이터 우선 방식은 네이버 검색광고 API 키가 있어야 해요 (설정 › API 설정)');
         const seedWords=plan?.seeds?.length ? [...new Set([...plan.seeds,...(plan.webTerms||[]).slice(0,5)])].slice(0,25) : guided ? guidedSeeds(state,refs) : [...new Set([...topic.split(/[\s,./]+/).filter(w=>w.length>=2),...refs])].slice(0,15);
+        const seeds1=guided?[...new Set([...window.AiData.shortSeeds(seedWords,Brief.payload(state).product,refs),...seedWords])].slice(0,30):seedWords;
         const rejIdx0=buildIndex(rejected.map(r=>r.keyword)), exN0=new Set(refs.map(norm));
         const negW0=[...splitList(form.neg).map(norm).filter(w=>w&&w.length<=15&&!/\s/.test(w)),...bannedList(form).filter(w=>!isQuoted(w)).map(norm).filter(Boolean)];
         const banExact0=new Set(bannedList(form).filter(isQuoted).map(w=>norm(unQ(w))).filter(Boolean));
@@ -994,7 +995,7 @@ ${window.WorkTitle.field('aiTitle')}
         const volumes=async keys=>{const out={};for(let i=0;i<keys.length;i+=25){const j=await postJson('/api/volumes',{keywords:keys.slice(i,i+25),persona:guided},ctrl.signal);Object.assign(out,j.volumes||{});}return out;};
         const st=await window.AiData.run({
           session, guided, Brief, intents:guided?Brief.INTENTS:window.AiData.INTENTS, plan:plan0, excluded:guided?Brief.payload(state).excludeIntents.map(Brief.key):[],
-          seeds:seedWords, refs, common, genBody:{...common,existing,rejected,minLen:form.minLen,maxLen:form.maxLen},
+          seeds:seeds1, refs, common, genBody:{...common,existing,rejected,minLen:form.minLen,maxLen:form.maxLen},
           more:more&&!redo, keepKeys:(more?session.items:keep).map(it=>it.keyword), poolMax:Math.max(100,Number(form.poolMax)||600), hop:form.dataHop!==false, gap:form.dataGap!==false,
           minVol:form.minVol, minLen:form.minLen, maxLen:form.maxLen, charLen,
           isExisting:k=>IDX.exact.has(norm(k))||exN0.has(norm(k)), isRejected:k=>isRejected(k,rejIdx0), isNeg:k=>{const n=norm(k);return banExact0.has(n)||negW0.some(w=>n.includes(w));},
