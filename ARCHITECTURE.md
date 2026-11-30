@@ -149,6 +149,15 @@ start.bat → server.mjs (127.0.0.1:8787)
 
 `rootOk`: 맨 위 폴더는 `.mjs .bat .cmd .ps1`, README · CHANGELOG · ARCHITECTURE · AGENTS(.md), .gitignore만. `RISKY`(secret · token · credential · password · api key · backup · 백업 · 복사본 · 사본 · "(2)")가 이름에 있으면 어디서든 뺀다. `safeFiles`는 올리기 전에 config.json의 키 값(12자 이상)과 GitHub 토큰, `KEY_RE`(ghp_ · github_pat_ · AIza · sk-) 를 내용에서 찾아 그 파일을 `held`로 빼고, 상태 `error`에 "키가 들어 있어 올리지 않은 파일"을 남긴다. 저장소에서 지울 목록도 올리는 목록 기준이라 키가 든 파일은 다음 커밋에서 빠진다.
 
+### 화면 불편 정리 (B)
+
+- 파워링크 분석기 `poll` → `refreshRunning`: 같은 분석이면 `/api/pl/job`만 다시 받아 `draw()`하고 `keepScroll`(표 · 조상 스크롤 · 문서 스크롤)로 되돌린다. 입력칸 · select에 포커스가 있으면 그 회차는 건너뛴다. `openJob`은 다른 분석을 열 때만 `S.page = 1`.
+- 순위 추적 화면: `refresh` 실패가 두 번 이어지면(`S.down`) `statusHTML`이 "서버와 연결이 끊겼어요"를 돌려주고, `patch`가 상태 줄만 바꾼다.
+- 순위 추적 서버: `focusDue`가 모든 추적의 만료된 집중 확인을 처리하고, `tick`은 시작할 때와 바퀴 안에서 키워드 하나마다 `focusDue`를 먼저 부른다(`focusing`으로 겹치지 않게). tracker.json · bids.json은 `writeSafe`(임시 파일 → rename, 윈도에서 잠기면 40ms 쉬고 두 번 더, 그래도 안 되면 바로 쓰기).
+- AI 생성기: `verify`는 생성에 이어 부른 경우가 아니면 `AI.busy`일 때 막고, `lockBrief`가 `aiVerify` · `aiVReset`도 잠근다. `beforeunload`: `AI.busy` · `B.busy` · `B.vbusy` · `C.busy`이면 `preventDefault`.
+- 확인창(dialogs.js): `btnOf`(포커스된 `[data-v]` 버튼)로 Enter 처리, `trapTab`으로 Tab을 창 안에 가둠, `uiConfirm`은 `danger`면 [취소]에 먼저 포커스.
+- 카피 `generate`: 예전 후보(`drop`)를 `existing` · 중복 검사에서 빼고 요청한 뒤, 새 후보가 1개 이상 붙으면 그때 아직 'cand'이고 고정 안 된 것만 지운다.
+
 ### 저장한 URL (urlbook.js · /api/url-book)
 
 `public/urlbook.js`가 MutationObserver로 URL 칸(`#plUrls`, `#pfUrls` = multi · 브리프 `input[data-ab-field=official|landing]` = full · `input[data-b=url]`, `input[data-f=dispUrl]` = host · `[data-urlbook]`)을 찾아 바로 뒤에 `.ub-bar`(버튼 하나)를 붙인다. 화면 코드는 고치지 않고, 값을 넣은 뒤 `input`/`change` 이벤트를 보내 각 화면의 원래 저장 처리를 탄다. 넣는 값: multi = 줄마다 하나(더하기는 중복 빼고 뒤에), full = 첫 URL에 https:// 보장, host = 도메인만. 고르기 창(`.ub-pop`, fixed)은 칸이 다시 그려지면 같은 선택자로 새 칸에 다시 붙는다. 서버 `urlBookOp`: save(같은 이름이면 URL 교체, 같은 URL 묶음이 다른 이름으로 있으면 `dup`) · rename · del · use(`usedAt`, 목록은 최근 쓴 순). 최근 쓴 URL은 `/api/pl/jobs`(meta에 `urls`)와 `/api/pl/track?lite=1&urls=1`(`urlSets`)에서 저장 안 한 묶음만 6개.

@@ -593,7 +593,8 @@ ${window.WorkTitle.field('cpTitle')}
         D().items.push({ id: uid(), format: done.format, angle: x.angle || '기타', f: x.f, why: x.why, status: 'cand', pin: false, checks: [], at: Date.now(), model: done.model });
         added++;
       }
-      if (added && drop.length) D().items = D().items.filter((x) => !drop.includes(x));
+      // 생성하는 동안 확정 · 고정한 후보는 남김
+      if (added && drop.length) D().items = D().items.filter((x) => !(drop.includes(x) && x.status === 'cand' && !x.pin));
       P.end();
       checkAll();
       const nErr = D().items.filter((x) => x._lv === 'err' && x.format === done.format).length;
