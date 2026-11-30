@@ -181,14 +181,14 @@
       if (f.hideHint && r.hint) return false;
       if (inc.length && !inc.some((w) => k.includes(w))) return false;
       if (exc.some((w) => k.includes(w))) return false;
-      if (min != null && r.total < min) return false;
-      if (max != null && r.total > max) return false;
+      if (min != null && Vol.lo(r) < min) return false;
+      if (max != null && Vol.lo(r) > max) return false;
       if (f.comp && r.comp !== f.comp) return false;
       if (f.from && !(r.from || []).includes(f.from)) return false;
       return true;
     });
     const { key, dir } = S.sort;
-    const val = (r) => (key === 'comp' ? COMP[r.comp] || 0 : key === 'keyword' ? r.keyword : key === 'from' ? (r.from || []).join(',') : Number(r[key]) || 0);
+    const val = (r) => (key === 'comp' ? COMP[r.comp] || 0 : key === 'keyword' ? r.keyword : key === 'from' ? (r.from || []).join(',') : key === 'total' ? Vol.lo(r) : Number(r[key]) || 0);
     list = list.slice().sort((a, b) => (b.hint - a.hint) || (typeof val(a) === 'string' ? val(a).localeCompare(val(b), 'ko') * dir : (val(a) - val(b)) * dir));
     return list;
   }
@@ -231,9 +231,9 @@
         <div class="tbl-wrap kt-tbl"><table class="rel" id="ktTbl">
           <thead><tr class="kt-grp"><th rowspan="2" class="ck"><input type="checkbox" id="ktAll" title="보이는 키워드 전체 선택 · 다시 누르면 해제"></th><th rowspan="2">#</th><th rowspan="2" class="l s" data-s="keyword">키워드${arrow('keyword')}</th>${hints.length > 1 && S.res.q.split ? `<th rowspan="2" class="l s" data-s="from">찾은 기준${arrow('from')}</th>` : ''}<th colspan="3">월간 검색량</th><th colspan="2">월평균 클릭수</th><th colspan="2">월평균 클릭률</th><th rowspan="2" class="s" data-s="comp">경쟁${arrow('comp')}</th><th rowspan="2" class="s" data-s="adDepth" title="월평균 노출 광고 수">노출 광고${arrow('adDepth')}</th></tr>
           <tr>${['pc', 'mo', 'total', 'pcClk', 'moClk', 'pcCtr', 'moCtr'].map((k) => `<th class="s" data-s="${k}">${COLS.find((c) => c[0] === k)[1]}${arrow(k)}</th>`).join('')}</tr></thead>
-          <tbody>${shown.map((r, i) => `<tr class="${r.hint ? 'kt-hint' : ''}${S.checked.has(r.keyword) ? ' sel' : ''}"><td class="ck"><input type="checkbox" data-k="${esc(r.keyword)}" ${S.checked.has(r.keyword) ? 'checked' : ''}></td><td class="muted">${i + 1}</td><td class="l kwc"><a href="#" data-go="${esc(r.keyword)}">${esc(r.keyword)}</a>${r.hint ? ' <span class="kt-badge">입력</span>' : ''}</td>${hints.length > 1 && S.res.q.split ? `<td class="l kt-from">${(r.from || []).length ? r.from.map((h) => `<span class="chip">${esc(h)}</span>`).join(' ') : '<span class="muted">함께</span>'}</td>` : ''}<td>${lowTxt(r.pc, r.pcLow)}</td><td>${lowTxt(r.mo, r.moLow)}</td><td><b>${num(r.total)}</b></td><td>${r.pcClk}</td><td>${r.moClk}</td><td>${r.pcCtr}%</td><td>${r.moCtr}%</td><td><span class="comp c${COMP[r.comp] || 0}">${esc(r.comp)}</span></td><td>${r.adDepth}</td></tr>`).join('') || `<tr><td colspan="14" class="muted" style="padding:28px">필터에 맞는 키워드가 없어요</td></tr>`}</tbody></table></div>
+          <tbody>${shown.map((r, i) => `<tr class="${r.hint ? 'kt-hint' : ''}${S.checked.has(r.keyword) ? ' sel' : ''}"><td class="ck"><input type="checkbox" data-k="${esc(r.keyword)}" ${S.checked.has(r.keyword) ? 'checked' : ''}></td><td class="muted">${i + 1}</td><td class="l kwc"><a href="#" data-go="${esc(r.keyword)}">${esc(r.keyword)}</a>${r.hint ? ' <span class="kt-badge">입력</span>' : ''}</td>${hints.length > 1 && S.res.q.split ? `<td class="l kt-from">${(r.from || []).length ? r.from.map((h) => `<span class="chip">${esc(h)}</span>`).join(' ') : '<span class="muted">함께</span>'}</td>` : ''}<td>${lowTxt(r.pc, r.pcLow)}</td><td>${lowTxt(r.mo, r.moLow)}</td><td><b>${Vol.html(r)}</b></td><td>${r.pcClk}</td><td>${r.moClk}</td><td>${r.pcCtr}%</td><td>${r.moCtr}%</td><td><span class="comp c${COMP[r.comp] || 0}">${esc(r.comp)}</span></td><td>${r.adDepth}</td></tr>`).join('') || `<tr><td colspan="14" class="muted" style="padding:28px">필터에 맞는 키워드가 없어요</td></tr>`}</tbody></table></div>
         ${list.length > shown.length ? `<div class="kt-more"><button class="btn" id="ktMore">${num(Math.min(200, list.length - shown.length))}개 더 보기</button> <span class="muted">${num(shown.length)} / ${num(list.length)}개 표시</span></div>` : ''}
-        <p class="muted kt-note">검색량은 네이버 키워드 도구의 최근 30일 값이에요. '&lt; 10'은 10회 미만(합계는 5로 계산). 클릭수·클릭률은 광고 기준 평균이에요. 키워드를 누르면 키워드 분석으로 열려요.</p>
+        <p class="muted kt-note">검색량은 네이버 키워드 도구의 최근 30일 값이에요. '&lt; 10'은 10회 미만이라, 합계는 그쪽을 0~9로 보고 범위로 보여줘요(예: 100~109, 둘 다면 &lt;20). 클릭수·클릭률은 광고 기준 평균이에요. 키워드를 누르면 키워드 분석으로 열려요.</p>
       </div>`;
     bindRes(list);
   }
@@ -274,7 +274,7 @@
     $('#ktXlsx').onclick = () => {
       const keys = new Set(pick()), src = list.filter((r) => keys.has(r.keyword));
       const head = ['키워드', '찾은 기준', 'PC 검색량', '모바일 검색량', '합계', 'PC 클릭수', '모바일 클릭수', 'PC 클릭률(%)', '모바일 클릭률(%)', '경쟁', '노출 광고 수'];
-      const data = src.map((r) => [r.keyword, (r.from || []).join(', ') || (r.hint ? '입력' : ''), r.pcLow ? '< 10' : r.pc, r.moLow ? '< 10' : r.mo, r.total, r.pcClk, r.moClk, r.pcCtr, r.moCtr, r.comp, r.adDepth]);
+      const data = src.map((r) => [r.keyword, (r.from || []).join(', ') || (r.hint ? '입력' : ''), r.pcLow ? '< 10' : r.pc, r.moLow ? '< 10' : r.mo, Vol.out(r), r.pcClk, r.moClk, r.pcCtr, r.moCtr, r.comp, r.adDepth]);
       dl(window.XlsxLite.writeXlsx([{ name: '키워드 도구', rows: [head, ...data], widths: [26, 18, 11, 11, 11, 10, 10, 10, 10, 8, 10] }]), 'xlsx');
     };
   }

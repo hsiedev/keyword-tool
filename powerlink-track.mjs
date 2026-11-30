@@ -353,10 +353,10 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
     } catch (e) { t.pos = { at: t.pos?.at || null, data: t.pos?.data || {}, err: String(e.message).slice(0, 160) }; }
     finally { fetching.delete(t.id); }
   }
-  // 화면이 읽을 때: 오래됐거나 없는 추적만 (실패했으면 10분 뒤 다시)
+  // 화면이 읽을 때: 오래됐거나 없는 추적, 일부 키워드만 실패한 추적도 (10분 뒤 실패한 키워드만 다시 받음)
   function kickPos() {
     for (const t of T.values()) {
-      const old = !t.pos?.at || Date.now() - t.pos.at > POS_TTL || t.items.some((i) => t.devices.some((d) => !t.pos?.data?.[i.key]?.[d] && !t.pos?.data?.[i.key]?.[d + 'Err']));
+      const old = !t.pos?.at || Date.now() - t.pos.at > POS_TTL || t.items.some((i) => t.devices.some((d) => !Array.isArray(t.pos?.data?.[i.key]?.[d])));
       if (old && Date.now() - (t.posTry || 0) > 10 * 60000) fetchPos(t).catch(() => {});
     }
   }

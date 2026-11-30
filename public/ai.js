@@ -54,13 +54,14 @@
       }
     } catch {}
   }
-  let warned = false;
+  let warnedAt = 0;
   function persist() {
     const strip = (k, v) => (k === '_sel' ? undefined : v);
     try {
       localStorage.setItem('aiSessions', JSON.stringify(AI.sessions, strip));
     } catch {
-      if (!warned) { warned = true; alert('브라우저 저장 공간이 가득 찼어요. 왼쪽에서 오래된 탭을 우클릭해서 삭제해 주세요.'); }
+      // 저장이 안 될 때마다 알림 (1분에 한 번)
+      if (Date.now() - warnedAt > 60000) { warnedAt = Date.now(); toast('브라우저 저장 공간이 가득 차서 AI 탭을 저장하지 못했어요. 왼쪽에서 오래된 탭을 우클릭해서 삭제해 주세요. 지금 결과는 새로고침하면 사라져요', 'err', 12000); }
     }
   }
   const autoName = (s) => ((s.form.briefMode==='guided' && (s.form.briefV1?.product?.trim() || Brief.topicName(s.form.briefV1 || Brief.blank()))) || s.form.topic || '').trim().split('\n')[0].slice(0, 30) || splitList(s.form.examples)[0] || (s.form.extra || '').trim().replace(/\s+/g, ' ').slice(0, 24) || '새 탭';
@@ -1354,67 +1355,6 @@ ${window.WorkTitle.field('aiTitle')}
     return fail;
   }
 
-  async function semanticCheck() {
-    if (!activeSources().length) return alert('이 탭에서 켜 둔 ② 기존 키워드 목록이 없어요. 목록을 불러오거나 체크를 켜 주세요.');
-    const pool = AI.items.filter((it) => it.status === '신규' || it.status === '유사');
-    if (!pool.length) return alert('검사할 후보(신규·유사)가 없어요.');
-    const btn = $('#aiSem'); btn.disabled = true;
-    // 1) 임베딩(Gemini API 키가 있을 때): 글자가 달라도 뜻이 가까운 기존 키워드를 후보마다 최대 5개 찾음 (유사도 0.82 이상)
-    let embInfo = '';
-    btn.textContent = '뜻이 가까운 기존 키워드 찾는 중...';
-    try {
-      const ej = await (await fetch('/api/ai/embed-near', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ candidates: pool.map((t) => t.keyword), existing: existingList() }) })).json();
-      if (ej.error) throw new Error(ej.error);
-      let added = 0;
-      for (const it of pool) { const nr = (ej.near?.[it.keyword] || []).map((x) => x[0]); const extra = nr.filter((k) => !(it.sim || []).some((s) => norm(s) === norm(k))); added += extra.length; it.semNear = nr; }
-      embInfo = ` (임베딩으로 뜻이 가까운 기존 키워드 ${added}개를 더 찾음${ej.pending ? ` · 한도 때문에 ${ej.pending}개는 아직 못 비교, 다시 누르면 이어서` : '}${ej.note ? ` · ${ej.note}` : '})`;
-    } catch (e) { embInfo = ` (임베딩 못 씀: ${e.message} → 글자가 비슷한 것만 비교)`; pool.forEach((it) => (it.semNear = [])); }
-    const listOf = (it) => [...new Set([...(it.semNear || []), ...(it.sim || [])])];
-    const targets = pool.filter((it) => listOf(it).length);
-    if (!targets.length) { btn.disabled = false; btn.textContent = '의미 중복 검사'; return alert('비교할 만큼 가까운 기존 키워드가 있는 후보가 없어요.' + embInfo); }
-    const sent = new Set(targets.flatMap((t) => listOf(t).slice(0, 5)));
-    if (!await uiConfirm(`후보 ${targets.length}개와, 각 후보와 가까운 기존 키워드 ${sent.size}개만 AI로 보내 의미가 같은지 판단해요${embInfo}. 진행할까요?`, { ok: '진행', danger: false })) { btn.disabled = false; btn.textContent = '의미 중복 검사'; return; }
-    try {
-      for (let i = 0; i < targets.length; i += 100) {
-        btn.textContent = `AI 판단 중 ${i}/${targets.length}`;
-        const part = targets.slice(i, i + 100);
-        const j = await (await fetch('/api/ai/semantic', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pairs: part.map((t) => ({ candidate: t.keyword, existing: listOf(t).slice(0, 5) })) }) })).json();
-        if (j.error) throw new Error(j.error);
-        for (const r of j.results) {
-          const it = part.find((t) => norm(t.keyword) === norm(r.candidate));
-          if (!it) continue;
-          const dup = r.duplicateOf && listOf(it).find((s) => norm(s) === norm(r.duplicateOf));
-          it.sem = { checked: true, dup: dup || '', reason: r.reason };
-          if (dup) { it.status = '의미 중복'; it.kind = 'AI 판단: ' + (r.reason || '의미가 같음'); it.match = dup; }
-        }
-        draw();
-      }
-      save();
-    } catch (e) { alert(e.message); }
-    finally { btn.disabled = false; btn.textContent = '의미 중복 검사'; }
-  }
-
-  // 광고그룹 묶기: 체크한 것(없으면 표에 보이는 것) → AI → it.adGroup
-  async function groupKeywords() {
-    const sel = AI.items.filter((it) => it._sel);
-    const targets = sel.length ? sel : viewRows();
-    if (targets.length < 2) return vmsg('묶을 키워드가 2개 이상 있어야 해요', true);
-    if (targets.length > 400) return vmsg('한 번에 400개까지 묶을 수 있어요. 체크해서 나눠 주세요', true);
-    const size = await window.uiChoice?.('광고그룹 크기를 골라 주세요', [['small', '작게 (2~10개)'], ['mid', '보통 (3~20개)'], ['large', '크게 (5~40개)']], 'mid');
-    if (!size) return;
-    const btn = $('#aiGroup'); btn.disabled = true; btn.textContent = `묶는 중... (${targets.length}개)`;
-    try {
-      const j = await (await fetch('/api/ai/group', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ topic: effectiveTopic(readForm()), size, keywords: targets.map((it) => ({ keyword: it.keyword, total: it.vol && !it.vol.error ? volLB(it.vol) : 0 })) }) })).json();
-      if (j.error) throw new Error(j.error);
-      const by = new Map(); j.groups.forEach((g) => g.keywords.forEach((k) => by.set(norm(k), g.group)));
-      targets.forEach((it) => { const g = by.get(norm(it.keyword)); if (g) it.adGroup = g; });
-      AI.sort = { key: 'adGroup', dir: 1 };
-      save(); draw();
-      vmsg(`${targets.length}개를 광고그룹 ${j.groups.length}개로 묶었어요${j.missing ? ` (AI가 빠뜨린 ${j.missing}개는 "기타")` : ''} · ${j.model || ''}. 표의 '광고그룹' 열로 정렬해 뒀고, 엑셀에도 들어가요.`);
-    } catch (e) { vmsg('광고그룹 묶기 실패: ' + e.message, true); }
-    finally { btn.disabled = false; btn.textContent = '광고그룹 묶기'; }
-  }
-
   function actCount() {
     const el = $('#aiActCnt'); if (!el) return;
     const n = AI.items.filter((it) => it._sel).length;
@@ -1573,7 +1513,7 @@ ${window.WorkTitle.field('aiTitle')}
     const guided=AI.items.some(isPersonaItem), minVol=readForm().minVol;
     const extra=guided?['유형','부모 시드','페르소나','발굴 상태','검색량 상태','발견일','검색량 조회일','PC 검색 결과 확인','모바일 검색 결과 확인']:[];
     const head = ['키워드', '글자 수', '중복 상태', '구분', '겹치는 기존 키워드', '조건 검증', '적합 횟수', '검증 횟수', '마지막 판정 사유', '의도', '이유', '출처', '월간 검색량', 'PC', 'Mobile', '경쟁 정도', ...extra];
-    const num=(it,k)=>it.vol&&!it.vol.error&&!it.vol.notFound?(it.vol[k+'Low']?'<10':isPersonaItem(it)&&k==='total'&&(it.vol.pcLow||it.vol.moLow)&&dataState(it,minVol)!=='일부 미확인'?volLabel(it.vol):it.vol[k]??''):'';
+    const num=(it,k)=>it.vol&&!it.vol.error&&!it.vol.notFound?(k==='total'?Vol.out(it.vol):it.vol[k+'Low']?'<10':it.vol[k]??''):'';
     const data = [head, ...rows.map((it) => {
       const v = vsum(it), cs = it.checks || [];
       return [it.keyword, charLen(it.keyword), it.status, it.kind || '', it.match || '', v.label, v.p, v.n, cs.length ? cs[cs.length - 1].reason : '', it.intent || '', it.reason || '', it.source || '', num(it, 'total'), num(it, 'pc'), num(it, 'mo'), it.vol?.comp&&!it.vol.notFound?it.vol.comp:'', ...(guided?(isPersonaItem(it)?[Brief.TAIL_LABELS[it.tail],it.seed||'',(it.personas||[]).map(p=>p.name+(p.source===Brief.SOURCE.ai?' (가설)':'')).join(' · '),statusText(it),dataState(it,minVol),it.foundAt||'',it.vol?.checkedAt||'','미확인','미확인']:extra.map(()=>'')):[])];

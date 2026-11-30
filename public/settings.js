@@ -137,7 +137,8 @@
     $$('[data-p]', pane).forEach((el) => {
       el.oninput = el.onchange = () => {
         let v = el.dataset.t === 'bool' ? el.checked : el.value;
-        if (el.dataset.t === 'num') { v = Number(v); if (!isFinite(v)) return; }
+        // 숫자 칸: 비우면 예전 값 그대로, 칸의 최솟값~최댓값 안으로 맞춤
+        if (el.dataset.t === 'num') { if (String(el.value).trim() === '') return; v = Number(v); if (!isFinite(v)) return; if (el.min !== '' && v < +el.min) v = +el.min; if (el.max !== '' && v > +el.max) v = +el.max; }
         setP(DRAFT, el.dataset.p, v);
         dirty = true;
         if (el.dataset.p === 'ui.accent' || el.dataset.p === 'ui.zoom' || el.dataset.p === 'ui.density') preview();

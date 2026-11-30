@@ -1387,11 +1387,11 @@ let embLoaded = false, embDirty = false;
 const embSent = []; // 최근 1분 동안 보낸 텍스트 수 기록 [시각, 개수]
 function embLoad() {
   if (embLoaded) return; embLoaded = true;
-  try { const j = JSON.parse(fs.readFileSync(EMB_PATH, 'utf8')); if (j.model === EMB_MODEL && j.dim === EMB_DIM) for (const [t, b64] of Object.entries(j.v || {})) EMB.set(t, new Float32Array(Buffer.from(b64, 'base64').buffer.slice(0))); } catch {}
+  try { const j = JSON.parse(fs.readFileSync(EMB_PATH, 'utf8')); if (j.model === EMB_MODEL && j.dim === EMB_DIM) for (const [t, b64] of Object.entries(j.v || {})) { const b = Buffer.from(b64, 'base64'); if (b.byteLength === EMB_DIM * 4) EMB.set(t, new Float32Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength))); } } catch {}
 }
 function embSave() {
   if (!embDirty) return; embDirty = false;
-  const v = {}; for (const [t, f] of EMB) v[t] = Buffer.from(f.buffer).toString('base64');
+  const v = {}; for (const [t, f] of EMB) v[t] = Buffer.from(f.buffer, f.byteOffset, f.byteLength).toString('base64');
   const tmp = EMB_PATH + '.tmp';
   fs.writeFileSync(tmp, JSON.stringify({ model: EMB_MODEL, dim: EMB_DIM, v })); fs.renameSync(tmp, EMB_PATH);
 }

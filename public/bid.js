@@ -66,12 +66,19 @@
   function openDB(){return new Promise((ok,no)=>{const r=indexedDB.open('kt-bid-review',1);r.onupgradeneeded=()=>r.result.createObjectStore('cases',{keyPath:'id'});r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error);});}
   async function dbCall(mode,fn){const db=await openDB();try{return await new Promise((ok,no)=>{const tx=db.transaction('cases',mode);const r=fn(tx.objectStore('cases'));tx.oncomplete=()=>ok(r.result);tx.onerror=()=>no(tx.error);tx.onabort=()=>no(tx.error);});}finally{db.close();}}
   const title=d=>window.WorkTitle.clean(d.title)||d.settings.group||'입찰가 조정';
-  async function listCases(){list=(await dbCall('readonly',s=>s.getAll())).map(d=>({id:d.id,name:title(d),at:d.at,cpa:d.settings.cpa})).sort((a,b)=>b.at-a.at);paintSide();}
+  // 목록은 이름·시각만 따로(localStorage 'bidCases') 둬서, 앱을 켤 때마다 저장된 검토 전체(파일 행까지)를 읽지 않음. 없으면 한 번만 전체에서 만듦
+  const META='bidCases';
+  const readMeta=()=>{try{const m=JSON.parse(localStorage.getItem(META)||'null');return Array.isArray(m)?m:null;}catch{return null;}};
+  const writeMeta=m=>{try{localStorage.setItem(META,JSON.stringify(m));}catch{}};
+  const metaOf=d=>({id:d.id,name:title(d),at:d.at,cpa:d.settings.cpa});
+  async function allMeta(){let m=readMeta();if(!m){m=(await dbCall('readonly',s=>s.getAll())).map(metaOf);writeMeta(m);}return m;}
+  async function touchMeta(fn){writeMeta(fn(await allMeta()));}
+  async function listCases(){list=(await allMeta()).slice().sort((a,b)=>b.at-a.at);paintSide();}
   function paintSide(){
     $('bidSide').innerHTML='<button type="button" class="btn pri newbtn" id="bidNew">+ 새 입찰 검토</button><div class="side-h">입찰 검토 내역</div>'+(list.length?list.map(x=>'<div class="bid-history"><button type="button" class="sit '+(x.id===doc.id?'on':'')+'" data-case="'+esc(x.id)+'"><span class="sn">'+esc(x.name)+'</span><span class="sm">'+(x.cpa?'목표 CPA '+won(+x.cpa):'목표 CPA 미입력')+'</span></button><button type="button" class="btn sm bid-del" data-case-del="'+esc(x.id)+'" aria-label="'+esc(x.name)+' 삭제">삭제</button></div>').join(''):'<p class="muted as-empty">분석한 작업이 브라우저에 저장돼요.</p>');
     $('bidNew').onclick=()=>{reset();$('bidTitle').focus();};
     $('bidSide').querySelectorAll('[data-case]').forEach(b=>b.onclick=async()=>{ const token=++opening; try{const saved=await dbCall('readonly',s=>s.get(b.dataset.case));if(saved&&token===opening){showTrack(false);useDoc(saved);run(false);}}catch{say('검토 내역을 열지 못했어요.');}});
-    $('bidSide').querySelectorAll('[data-case-del]').forEach(b=>b.onclick=async()=>{if(!await window.uiConfirm('이 입찰 검토 내역을 이 브라우저에서 삭제할까요?'))return;try{const id=b.dataset.caseDel;await dbCall('readwrite',s=>s.delete(id));if(doc.id===id)reset();await listCases();}catch{say('검토 내역을 삭제하지 못했어요.');}});
+    $('bidSide').querySelectorAll('[data-case-del]').forEach(b=>b.onclick=async()=>{if(!await window.uiConfirm('이 입찰 검토 내역을 이 브라우저에서 삭제할까요?'))return;try{const id=b.dataset.caseDel;await dbCall('readwrite',s=>s.delete(id));await touchMeta(m=>m.filter(x=>x.id!==id));if(doc.id===id)reset();await listCases();}catch{say('검토 내역을 삭제하지 못했어요.');}});
   }
   function useDoc(d){doc=d;loads={};invalidate();writeForm();paintPeriod();for(const k in labels){node('Paste',k).value='';paintFile(k);} $('bidOptional').open=!!(doc.files.previous||doc.settings.pFrom||doc.settings.pTo); filt='';query='';holdFilter='';sortCol='';sortDir=1;$('bidFilter').value='';$('bidSearch').value='';say('');paintSide();}
   function reset(){opening++;showTrack(false);useDoc(fresh());return '새 입찰 검토를 열었어요. 저장한 내역은 그대로 있어요.';}
@@ -79,7 +86,7 @@
   function run(save=true){
     readForm(); if(!get('daily').length||!get('naver').length){say('데일리리포트와 네이버 키워드 파일을 모두 넣어 주세요.');return;}
     invalidate(); result=R.evaluate({daily:get('daily'),naver:get('naver'),previous:get('previous'),settings:doc.settings}); say(''); paint();
-    if(save){doc.at=Date.now(); const saved=doc, rev=serial; dbCall('readwrite',s=>s.put(saved)).then(listCases).catch(()=>{if(rev===serial)say('이 브라우저에 내역을 저장하지 못했어요. 이번 결과는 계속 사용할 수 있어요.');});}
+    if(save){doc.at=Date.now(); const saved=doc, rev=serial; dbCall('readwrite',s=>s.put(saved)).then(()=>touchMeta(m=>[metaOf(saved),...m.filter(x=>x.id!==saved.id)])).then(listCases).catch(()=>{if(rev===serial)say('이 브라우저에 내역을 저장하지 못했어요. 이번 결과는 계속 사용할 수 있어요.');});}
   }
   $('bidRun').onclick=()=>run();
   const draft=r=>edits.has(r.n?.id)?edits.get(r.n.id):String(r.bid??'');

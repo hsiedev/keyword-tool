@@ -685,7 +685,7 @@ ${window.WorkTitle.field('bTitle')}
     const hasChecks = rows.some((r) => (r.checks || []).length);
     if (hasChecks) head.splice(1, 0, 'AI 판정', '적합/판정 횟수', '최근 판정 근거');
     const data = rows.map((r) => [
-      r.keyword, r.pcLow && r.moLow ? '<20' : v(lb(r)), r.pcLow ? '<10' : v(r.pc), r.moLow ? '<10' : v(r.mo), v(r.pcClk), v(r.moClk), v(r.pcCtr), v(r.moCtr), v(r.comp), v(r.adDepth),
+      r.keyword, r.notFound || r.error || r.pending || r.skipped ? '' : v(Vol.out(r)), r.pcLow ? '<10' : v(r.pc), r.moLow ? '<10' : v(r.mo), v(r.pcClk), v(r.moClk), v(r.pcCtr), v(r.moCtr), v(r.comp), v(r.adDepth),
       ...[1, 2, 3, 4, 5].map((p) => v(bidAt(r, 'pc', p))), ...[1, 2, 3, 4, 5].map((p) => v(bidAt(r, 'mobile', p))),
       v(r.blog), v(sat(r)), r.notFound ? '검색광고 데이터 없음' : r.error ? '조회 실패' : r.skipped ? '중지로 미조회' : '',
     ]);

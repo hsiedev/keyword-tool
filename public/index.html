@@ -7,6 +7,7 @@
 <!-- 테마: 화면이 그려지기 전에 다크 모드 적용 (깜빡임 방지) -->
 <script>(function(){try{var t=localStorage.getItem('theme')||'light';if(t==='dark'||(t==='system'&&matchMedia('(prefers-color-scheme: dark)').matches))document.documentElement.classList.add('dark');}catch(e){}})();</script>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
+<script src="vol.js"></script>
 <link rel="stylesheet" href="app.css">
 <link rel="stylesheet" href="ai-brief.css">
 <link rel="stylesheet" href="copy.css">
@@ -271,8 +272,9 @@ function donut(pcVal, moVal, size = 120) {
 let rt; addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => charts.forEach((c) => document.body.contains(c.el) && c.fn()), 150); });
 
 /* ---------------------------------------------------------------- 검색 기록 */
-const hist = () => JSON.parse(localStorage.getItem('kwHistory') || '[]');
-function pushHist(kw) { const h = hist().filter((x) => x.kw !== kw); h.unshift({ kw, at: Date.now() }); localStorage.setItem('kwHistory', JSON.stringify(h.slice(0, 40))); renderHist(); }
+// 브라우저 저장 공간이 가득 차도 분석은 계속되게 (검색 기록만 못 남김)
+const hist = () => { try { return JSON.parse(localStorage.getItem('kwHistory') || '[]'); } catch { return []; } };
+function pushHist(kw) { const h = hist().filter((x) => x.kw !== kw); h.unshift({ kw, at: Date.now() }); try { localStorage.setItem('kwHistory', JSON.stringify(h.slice(0, 40))); } catch {} renderHist(); }
 function renderHist() {
   const h = hist(); $('#histCount').textContent = h.length;
   $('#histPanel').innerHTML = h.length
@@ -290,6 +292,9 @@ document.addEventListener('click', (e) => {
 
 /* ---------------------------------------------------------------- 설정 */
 const CFG = ['adApiKey', 'adSecret', 'adCustomerId', 'clientId', 'clientSecret', 'geminiKey'];
+const KEY_NAME = { adApiKey: '검색광고 API Key', adSecret: '검색광고 Secret Key', adCustomerId: 'CUSTOMER_ID', clientId: '검색 Client ID', clientSecret: '검색 Client Secret', geminiKey: 'Gemini API 키' };
+// 설정 창을 열 때 칸에 있던 값 (비우고 저장하면 지울지 묻기 · 새 키면 저장 뒤 연결 확인)
+let SET_LOADED = {};
 
 /* AI 제공사·모델 드롭다운 (설정 창 + AI 생성기 화면에서 같이 사용) */
 const PROV = {
@@ -560,6 +565,7 @@ async function openSettings(tab) {
   syncAISelects();
   $('#st_gemini').innerHTML = AICFG.has.gemini ? '<span style="color:#16a34a">· 저장됨</span>' : '· 미입력';
   $('#modelOut').textContent = '';
+  SET_LOADED = Object.fromEntries(CFG.map((k) => [k, c[k] || '']));
   drawCli();
   if (tab === 'ai' || !CLI_ST) refreshCli();
   if (AICFG.has[AICFG.provider] && !MODEL_LISTS[AICFG.provider]) loadModels().then(syncAISelects).catch(() => {});
@@ -573,11 +579,16 @@ $('#setBtn').onclick = () => openSettings();
 const closeSettings = () => $('#modalBg').classList.add('hidden');
 const saveSettings = async () => {
   const body = { openProvider: $('#c_openProvider').value };
-  CFG.forEach((k) => (body[k] = $('#c_' + k).value));
+  // 칸을 비우고 저장하면 그 키를 지움 (한 번 묻기). 새로 넣은 키는 저장 뒤 바로 연결 확인
+  const cleared = [];
+  CFG.forEach((k) => { const v = $('#c_' + k).value; if (!v.trim() && String(SET_LOADED[k] || '').trim()) { body[k] = null; cleared.push(k); } else body[k] = v; });
+  if (cleared.length && !(await uiConfirm(`비운 칸의 키를 지울까요?\n${cleared.map((k) => KEY_NAME[k] || k).join(', ')}`))) return;
+  const changed = CFG.some((k) => typeof body[k] === 'string' && body[k].trim() && body[k] !== SET_LOADED[k] && !body[k].includes('••••'));
   const r = await postCfg(body);
   const c = await (await fetch('/api/config')).json();
   applyCfg(c);
   CFG.forEach((k) => ($('#c_' + k).value = c[k] || ''));
+  SET_LOADED = Object.fromEntries(CFG.map((k) => [k, c[k] || '']));
   syncAISelects();
   $('#st_gemini').innerHTML = AICFG.has.gemini ? '<span style="color:#16a34a">· 저장됨</span>' : '· 미입력';
   drawCli();
@@ -586,6 +597,7 @@ const saveSettings = async () => {
   $('#testOut').innerHTML = `저장했어요. 검색광고 ${yn(r.hasAd)} · 검색·트렌드 ${yn(r.hasOpen)} · Gemini API ${yn(c.hasGemini)} · 로그인형 설치: <b>${logins.length ? esc(logins.join(', ')) : '없음'}</b> · 사용 중인 AI: <b>${PROV[AICFG.provider].name}</b>`;
   window.__AI?.refreshModel?.();
   if (STATE && $('#aiView')?.classList.contains('hidden')) run(STATE.keyword, false);
+  if (changed) setTimeout(testSettings, 300);
 };
 const testSettings = async () => {
   $('#testOut').innerHTML = '<span class="muted">테스트 중...</span>';
@@ -714,7 +726,7 @@ function renderBasic(d) {
     </div>
     <div class="grid g3">
       <div class="card"><h3>월간 검색량 <span class="muted">최근 30일</span></h3>
-        <div class="stat3"><div><div class="v pc">${low(v.pcLow, v.pc)}</div><div class="l">PC</div></div><div><div class="v mo">${low(v.moLow, v.mo)}</div><div class="l">Mobile</div></div><div><div class="v">${fmt(v.total)}</div><div class="l">Total</div></div></div>
+        <div class="stat3"><div><div class="v pc">${low(v.pcLow, v.pc)}</div><div class="l">PC</div></div><div><div class="v mo">${low(v.moLow, v.mo)}</div><div class="l">Mobile</div></div><div><div class="v">${Vol.html(v, NA)}</div><div class="l">Total</div></div></div>
       </div>
       <div class="card"><h3>월간 콘텐츠 발행량 <span class="muted">누적 문서 수</span></h3>
         <div class="stat3"><div><div class="v">${fmtK(c?.blog)}</div><div class="l">블로그</div></div><div><div class="v">${fmtK(c?.cafe)}</div><div class="l">카페</div></div><div><div class="v">${fmtK(c?.total)}</div><div class="l">전체</div></div></div>
@@ -791,13 +803,15 @@ function relRows() {
   const incs = f.inc.split(/[,\s]+/).filter(Boolean), excs = f.exc.split(/[,\s]+/).filter(Boolean);
   if (incs.length) rows = rows.filter((r) => incs.every((w) => r.keyword.includes(w)));
   if (excs.length) rows = rows.filter((r) => !excs.some((w) => r.keyword.includes(w)));
-  if (f.min !== '') rows = rows.filter((r) => r.total >= +f.min);
-  if (f.max !== '') rows = rows.filter((r) => r.total <= +f.max);
+  if (f.min !== '') rows = rows.filter((r) => Vol.lo(r) >= +f.min);
+  if (f.max !== '') rows = rows.filter((r) => Vol.lo(r) <= +f.max);
   if (f.comp) rows = rows.filter((r) => r.comp === f.comp);
   const { key, dir } = REL.sort;
   rows.sort((a, b) => {
     const CR = { 높음: 3, 중간: 2, 낮음: 1 }; // 경쟁은 가나다가 아니라 정도 순으로
-    const x = key === 'comp' ? CR[a.comp] ?? 0 : a[key], y = key === 'comp' ? CR[b.comp] ?? 0 : b[key];
+    // 검색량은 아래쪽 값으로 (<10 = 0, 모든 화면 같은 규칙)
+    const pick = (r) => (key === 'comp' ? CR[r.comp] ?? 0 : key === 'total' ? Vol.lo(r) : r[key]);
+    const x = pick(a), y = pick(b);
     if (typeof x === 'string') return x.localeCompare(y, 'ko') * dir;
     return ((x ?? -1) - (y ?? -1)) * dir;
   });
@@ -867,7 +881,7 @@ function drawRelTable() {
   <tbody>${view.map((r) => `<tr>
     <td class="l"><input type="checkbox" data-sel="${esc(r.keyword)}" ${REL.selected.has(r.keyword) ? 'checked' : ''}></td>
     <td class="l kwc"><a href="?keyword=${encodeURIComponent(r.keyword)}" data-run="${esc(r.keyword)}">${esc(r.keyword)}</a></td>
-    <td><b>${fmt(r.total)}</b></td><td class="pc">${r.pcLow ? '&lt;10' : fmt(r.pc)}</td><td class="mo">${r.moLow ? '&lt;10' : fmt(r.mo)}</td>
+    <td><b>${Vol.html(r, NA)}</b></td><td class="pc">${r.pcLow ? '&lt;10' : fmt(r.pc)}</td><td class="mo">${r.moLow ? '&lt;10' : fmt(r.mo)}</td>
     <td>${fmt(r.clk)}</td><td>${r.ctr}%</td><td><span class="comp ${esc(r.comp)}">${esc(r.comp)}</span></td><td>${r.adDepth}</td>
     <td>${r.blog == null ? '<span class="muted">-</span>' : fmt(r.blog)}</td><td>${r.sat == null ? '<span class="muted">-</span>' : fmt(r.sat) + '%'}</td><td>${gradeOf(r)}</td>
   </tr>`).join('') || `<tr><td colspan="12" class="l muted" style="padding:20px">${STATE.missing?.ad ? '미표시: 검색광고 API 키를 넣으면 연관 키워드가 표시돼요.' : '조건에 맞는 키워드가 없어요'}</td></tr>`}</tbody>`;
@@ -912,7 +926,7 @@ function downloadTxt(keywords, name) {
 function downloadCsv() {
   const rows = relRows();
   const head = ['키워드', '월간검색량(합계)', 'PC', '모바일', 'PC월평균클릭', '모바일월평균클릭', 'PC클릭률(%)', '모바일클릭률(%)', '경쟁정도', '월평균노출광고수', '블로그누적발행량', '포화지수(%)'];
-  const lines = [head, ...rows.map((r) => [r.keyword, r.total, r.pcLow ? '<10' : r.pc, r.moLow ? '<10' : r.mo, r.pcClk, r.moClk, r.pcCtr, r.moCtr, r.comp, r.adDepth, r.blog ?? '', r.sat == null ? '' : Math.round(r.sat)])];
+  const lines = [head, ...rows.map((r) => [r.keyword, Vol.out(r), r.pcLow ? '<10' : r.pc, r.moLow ? '<10' : r.mo, r.pcClk, r.moClk, r.pcCtr, r.moCtr, r.comp, r.adDepth, r.blog ?? '', r.sat == null ? '' : Math.round(r.sat)])];
   const csv = '\ufeff' + lines.map((l) => l.map((x) => `"${String(x).replace(/^([=+\-@\t\r])(?![\d.,]+$)/, "'$1").replace(/"/g, '""')}"`).join(',')).join('\r\n');
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
@@ -982,7 +996,7 @@ async function runCompare() {
     <div class="chart" id="ch-cmp"></div>
     <div class="legend">${j.keywords.map((k, i) => `<span><i style="background:${PAL[i]}"></i>${esc(k)}</span>`).join('')}</div>
     <table class="mini" style="margin-top:12px"><tr><th>키워드</th><th>PC</th><th>Mobile</th><th>월간 검색량</th><th>경쟁 정도</th></tr>
-    ${j.volumes.map((v, i) => `<tr><td><span style="color:${PAL[i]}">●</span> ${esc(v.keyword)}</td><td>${fmt(v.pc)}</td><td>${fmt(v.mo)}</td><td><b>${fmt(v.total)}</b></td><td>${esc(v.comp || '-')}</td></tr>`).join('')}</table>
+    ${j.volumes.map((v, i) => `<tr><td><span style="color:${PAL[i]}">●</span> ${esc(v.keyword)}</td><td>${v.pcLow ? '&lt;10' : fmt(v.pc)}</td><td>${v.moLow ? '&lt;10' : fmt(v.mo)}</td><td><b>${Vol.html(v, NA)}</b></td><td>${esc(v.comp || '-')}</td></tr>`).join('')}</table>
     ${j.missing?.open ? '<div class="muted" style="margin-top:6px">추이 차트는 검색어 트렌드 API 키를 넣으면 표시돼요.</div>' : `<div class="muted" style="margin-top:6px">${j.scaled ? '월 검색량은 데이터랩 상대지수를 키워드별 검색광고 월간 검색량에 맞춰 환산한 추정치예요 (이번 달은 진행 중이라 작게 보여요).' : '데이터랩 상대지수(최고점=100)예요. 검색광고 API 키가 있으면 월 검색량으로 환산돼요.'}${j.warn ? ' <b style="color:#b45309">' + esc(j.warn) + '</b>' : ''}</div>`}`;
   if (j.series.length) lineChart($('#ch-cmp'), {
     labels: j.series[0].data.map((x) => x.month.replace('-', '.')),
@@ -1124,7 +1138,7 @@ async function reportHtml() {
   const rel = body.querySelector('#relTbl');
   if (rel && typeof relRows === 'function') {
     const rows = relRows().slice(0, 100);
-    rel.innerHTML = `<thead><tr><th class="l">키워드</th><th>월간 검색량</th><th>PC</th><th>모바일</th><th>경쟁</th><th>광고수</th><th>블로그 누적</th></tr></thead><tbody>${rows.map((r) => `<tr><td class="l">${esc(r.keyword)}</td><td>${fmt(r.total)}</td><td>${r.pcLow ? '&lt;10' : fmt(r.pc)}</td><td>${r.moLow ? '&lt;10' : fmt(r.mo)}</td><td>${esc(r.comp || '')}</td><td>${r.adDepth ?? ''}</td><td>${r.blog == null ? '-' : fmt(r.blog)}</td></tr>`).join('')}</tbody>`;
+    rel.innerHTML = `<thead><tr><th class="l">키워드</th><th>월간 검색량</th><th>PC</th><th>모바일</th><th>경쟁</th><th>광고수</th><th>블로그 누적</th></tr></thead><tbody>${rows.map((r) => `<tr><td class="l">${esc(r.keyword)}</td><td>${Vol.html(r, NA)}</td><td>${r.pcLow ? '&lt;10' : fmt(r.pc)}</td><td>${r.moLow ? '&lt;10' : fmt(r.mo)}</td><td>${esc(r.comp || '')}</td><td>${r.adDepth ?? ''}</td><td>${r.blog == null ? '-' : fmt(r.blog)}</td></tr>`).join('')}</tbody>`;
   }
   const when = new Date().toLocaleString('ko-KR');
   const html = `<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>'${esc(STATE.keyword)}' 키워드 분석 보고서</title><style>${css}

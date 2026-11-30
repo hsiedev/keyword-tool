@@ -38,9 +38,16 @@ chcp 65001 >nul
 echo  Node: "%NODE_EXE%"
 echo  자동 테스트를 실행해요 (실제 설정·데이터는 건드리지 않아요)
 set "NODE_OPTIONS="
-"%NODE_EXE%" tests\run.mjs
+rem tests 폴더의 시험 파일을 모두 차례로 실행
+set "FAILN=0"
+for %%f in (tests\*.mjs) do (
+  echo.
+  echo  === %%~nxf
+  "%NODE_EXE%" "%%f"
+  if errorlevel 1 set /a FAILN+=1
+)
 echo.
-if errorlevel 1 (echo  실패한 테스트가 있어요. 위 내용을 확인해 주세요.) else (echo  모두 통과했어요.)
+if %FAILN% GTR 0 (echo  실패한 시험 파일이 %FAILN%개 있어요. 위 내용을 확인해 주세요.) else (echo  모두 통과했어요.)
 pause
 exit /b
 

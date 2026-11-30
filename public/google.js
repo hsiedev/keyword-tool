@@ -55,7 +55,7 @@
   const hist = () => { try { return JSON.parse(localStorage.getItem('gHistory') || '[]'); } catch { return []; } };
   function addHist(kw) {
     const h = [{ kw, at: Date.now() }, ...hist().filter((x) => x.kw !== kw)].slice(0, 50);
-    localStorage.setItem('gHistory', JSON.stringify(h));
+    try { localStorage.setItem('gHistory', JSON.stringify(h)); } catch {}
   }
 
   // ---------------------------------------------------------------- 실행
@@ -121,7 +121,8 @@
         ${ranged(hit.avg) ? '<div class="g-note">광고비를 쓰지 않는 계정은 범위로 나와요. 옆의 네이버 검색량으로 크기를 가늠해 보세요.</div>' : ''}`
       : `<div class="g-big">${NA}</div><div class="muted">키워드 플래너 CSV를 가져오면 보여요</div><button class="btn sm" data-go="g-kp" style="margin-top:8px">CSV 가져오기 ↓</button>`;
     const n = !nv ? loading : nv.error ? `<div class="g-big">${NA}</div><div class="muted">${esc(/검색광고 API 키/.test(nv.error) ? '검색광고 API 키가 있으면 보여요' : nv.error)}</div>`
-      : `<div class="g-big">${n0(nv.total)}</div><div class="muted">월간 검색량 (최근 30일) · 네이버 검색광고</div><div class="g-kv"><span>PC</span><b>${n0(nv.pc)}</b><span>모바일</span><b>${n0(nv.mo)}</b></div>`;
+      : nv.notFound ? `<div class="g-big">${NA}</div><div class="muted">네이버 검색광고에 데이터가 없는 키워드예요</div>`
+      : `<div class="g-big">${Vol.html(nv, NA)}</div><div class="muted">월간 검색량 (최근 30일) · 네이버 검색광고</div><div class="g-kv"><span>PC</span><b>${nv.pcLow ? '&lt;10' : n0(nv.pc)}</b><span>모바일</span><b>${nv.moLow ? '&lt;10' : n0(nv.mo)}</b></div>`;
     const ts = trendSummary(tr?.timeline);
     const t = !tr ? loading : ts
       ? `<div class="g-big">${ts.chg == null ? '-' : (ts.chg > 0 ? '+' : '') + ts.chg + '%'}</div><div class="muted">최근 4주 관심도, 그 전 4주와 비교 (구글 트렌드)</div><div class="g-kv"><span>12개월 최고</span><b>${esc(ts.peak.label)}</b><span>지역 1위</span><b>${esc(tr.regions?.[0]?.name || '-')}</b></div>`
@@ -152,7 +153,7 @@
         <button class="btn sm" data-a="deep" ${ac?.deep ? 'disabled' : ''} title="키워드 뒤에 ㄱ~ㅎ을 붙여 한 번 더 모아요 (10초쯤)">넓게 수집 (ㄱ~ㅎ)</button>
         <button class="btn sm" data-a="nv-ac">네이버 검색량 붙이기</button><button class="btn sm" data-a="txt-ac">TXT</button><button class="btn sm" data-a="copy-ac">복사</button></span></h3>${body}</div></section>`;
   }
-  const nvCell = (k) => { const x = S.nv[k]; return !x ? '<span class="muted">-</span>' : x.error ? '<span class="muted">오류</span>' : x.notFound ? '<span class="muted">없음</span>' : n0(x.total); };
+  const nvCell = (k) => { const x = S.nv[k]; return !x ? '<span class="muted">-</span>' : x.error ? '<span class="muted">오류</span>' : x.notFound ? '<span class="muted">없음</span>' : Vol.html(x); };
 
   function secTr() {
     const tr = S.d.tr;
