@@ -16,8 +16,8 @@
   Object.defineProperty(AI, 'items', { get: () => AI.cur.items, set: (v) => (AI.cur.items = v) });
 
   // ---------------------------------------------------------------- 저장 (브라우저 localStorage)
-  const DEFAULT_FORM = { topic: '', examples: '', count: '50', extra: '', refMode: 'ref', pos: '', neg: '', minLen: 2, maxLen: 30, minVol: 30, autoVerify: false };
-  const newDraft = () => ({ id: 's' + Date.now() + Math.floor(Math.random() * 1000), name: '새 탭', custom: false, pinned: false, createdAt: Date.now(), updatedAt: Date.now(), form: { ...DEFAULT_FORM, briefMode:'guided', briefV1:Brief.blankAdaptive(), minVol: RULES().verify?.defaultMinVol ?? DEFAULT_FORM.minVol }, items: [], rejected: [], draft: true });
+  const DEFAULT_FORM = { topic: '', examples: '', count: '50', extra: '', refMode: 'ref', pos: '', neg: '', minLen: 2, maxLen: 30, minVol: 30, autoVerify: false, method: 'ai', poolMax: '600', dataHop: true, dataGap: true };
+  const newDraft = () => ({ id: 's' + Date.now() + Math.floor(Math.random() * 1000), name: '새 탭', custom: false, pinned: false, createdAt: Date.now(), updatedAt: Date.now(), form: { ...DEFAULT_FORM, briefMode:'guided', briefV1:Brief.blankAdaptive(), minVol: RULES().verify?.defaultMinVol ?? DEFAULT_FORM.minVol, method: localStorage.getItem('aiMethod') === 'data' ? 'data' : 'ai' }, items: [], rejected: [], draft: true });
   function load() {
     try { AI.sessions = JSON.parse(localStorage.getItem('aiSessions') || '[]'); } catch { AI.sessions = []; }
     const legacyAutoVerify = localStorage.getItem('aiAutoVerify') === '1';
@@ -358,8 +358,10 @@ ${window.WorkTitle.field('aiTitle')}
               </details>
               <div id="aiGuideSendNote" class="muted hidden">생성을 누르면 브리프가 선택한 AI로 전송돼요. 광고 등록·입찰 변경은 하지 않아요.</div>
               <div id="aiModel" class="ai-model-row"></div>
+              <div class="ai-gen-method"><label class="ai-gen-count" for="aiMethod" title="AI가 목록 작성: 지금까지 쓰던 방식이에요 (AI가 실제 데이터를 참고해 목록을 직접 써요). 실제 데이터 우선: 네이버에서 실제 키워드를 전부 모아 규칙으로 거른 뒤, AI는 브리프에 맞는지 분류만 해요">생성 방식 <select id="aiMethod" class="inp"><option value="ai">AI가 목록 작성</option><option value="data">실제 데이터 우선 (새)</option></select></label><label class="ai-gen-count hidden" for="aiPoolMax" id="aiPoolWrap">AI 분류 최대 <select id="aiPoolMax" class="inp" aria-describedby="aiCountHint">${[300, 600, 1000].map((n) => `<option value="${n}">${n.toLocaleString('ko-KR')}개</option>`).join('')}</select></label></div>
+              <div id="aiDataOpts" class="ai-data-opts hidden"><label class="inl"><input type="checkbox" id="aiDataHop"> 핵심 키워드로 한 번 더 넓히기</label><label class="inl"><input type="checkbox" id="aiDataGap"> 빈 의도는 AI가 새로 짓기 <span class="muted">(검색량이 최소 기준을 넘는 것만 넣어요)</span></label></div>
               <div class="ai-gen-actions">
-                <label class="ai-gen-count" for="aiCount">생성 개수 <select id="aiCount" class="inp" aria-describedby="aiCountHint">${[30, 50, 80, 100, 150].map((n) => `<option value="${n}">${n}개</option>`).join('')}</select></label>
+                <label class="ai-gen-count" for="aiCount" id="aiCountWrap">생성 개수 <select id="aiCount" class="inp" aria-describedby="aiCountHint">${[30, 50, 80, 100, 150].map((n) => `<option value="${n}">${n}개</option>`).join('')}</select></label>
                 <button class="btn pri" id="aiGen">키워드 생성</button>
                 <button class="btn" id="aiMore">이어서 더 생성</button>
                 <button class="btn hidden" id="aiStop">중지</button>
@@ -490,6 +492,8 @@ ${window.WorkTitle.field('aiTitle')}
     for (const [id,key] of [['aiTailFilter','tailFilter'],['aiTargetFilter','targetFilter'],['aiReviewFilter','reviewFilter']]) $('#'+id).onchange = e => { AI[key]=e.target.value; draw(); };
     $('#aiGen').onclick = () => generate(false);
     $('#aiMore').onclick = () => generate(true);
+    $('#aiMethod').onchange = () => { localStorage.setItem('aiMethod', $('#aiMethod').value); setMethod(); saveNow(); };
+    ['aiPoolMax', 'aiDataHop', 'aiDataGap'].forEach((id) => { $('#' + id).onchange = saveNow; });
     $('#aiFile').onchange = (e) => handleFiles([...e.target.files]);
     const drop = $('#aiDrop');
     drop.ondragover = (e) => { e.preventDefault(); drop.classList.add('over'); };
@@ -622,10 +626,26 @@ ${window.WorkTitle.field('aiTitle')}
     $('#aiLenMax').value = f.maxLen;
     $('#aiMinVol').value = f.minVol; $('#aiMinVol2').value = f.minVol;
     $('#aiAutoVerify').checked = f.autoVerify === true;
+    $('#aiMethod').value = f.method === 'data' ? 'data' : 'ai';
+    $('#aiPoolMax').value = ['300', '600', '1000'].includes(String(f.poolMax)) ? String(f.poolMax) : '600';
+    $('#aiDataHop').checked = f.dataHop !== false;
+    $('#aiDataGap').checked = f.dataGap !== false;
+    setMethod();
     $('#aiMinVol2').closest('.av-mv').classList.toggle('off', !$('#aiAutoVerify').checked);
     AI.guide.load(f.briefV1);
     setBriefMode(f.briefMode==='guided'?'guided':'direct');
     lenUI();
+  }
+  // 생성 방식: AI가 목록 작성(기존) · 실제 데이터 우선(ai-data.js)
+  const COUNT_HINT = { ai: '후보 목표 개수예요. 중복·제외 조건에 따라 적게 나올 수 있어요.', data: '네이버에서 모은 실제 키워드를 기존 키워드 · 제외 목록 · 금지어 · 최소 월간 검색량으로 먼저 거른 뒤, 이 개수까지 AI가 브리프에 맞는지 분류해요. 맞는 키워드는 개수 제한 없이 다 넣어요.' };
+  function setMethod() {
+    const data = $('#aiMethod').value === 'data';
+    $('#aiCountWrap').classList.toggle('hidden', data);
+    $('#aiPoolWrap').classList.toggle('hidden', !data);
+    $('#aiDataOpts').classList.toggle('hidden', !data);
+    $('#aiSeed').closest('label').classList.toggle('hidden', data);
+    $('#aiCountHint').textContent = COUNT_HINT[data ? 'data' : 'ai'];
+    $('#aiMore').title = data ? '아직 분류하지 않은 실제 키워드를 이어서 분류하고, 다른 핵심 키워드로 더 넓혀요' : '';
   }
   function syncGuidePreferences() {
     const guided=AI.briefMode==='guided';
@@ -654,7 +674,7 @@ ${window.WorkTitle.field('aiTitle')}
   }
   function lockBrief(on) {
     AI.guide.setBusy(on);
-    for (const id of ['aiModeGuided','aiModeDirect','aiTopic','aiExamples','aiRefMode','aiPos','aiNeg','aiCount','aiLenMin','aiLenMax','aiBanN','aiBanG','aiSendExisting','aiAutoVerify','aiMinVol','aiMinVol2','aiVerify','aiVReset']) { const el = $('#'+id); if (el) el.disabled = on; }
+    for (const id of ['aiModeGuided','aiModeDirect','aiTopic','aiExamples','aiRefMode','aiPos','aiNeg','aiCount','aiLenMin','aiLenMax','aiBanN','aiBanG','aiSendExisting','aiAutoVerify','aiMinVol','aiMinVol2','aiVerify','aiVReset','aiMethod','aiPoolMax','aiDataHop','aiDataGap']) { const el = $('#'+id); if (el) el.disabled = on; }
   }
   // 설정의 금지 키워드 (켠 것만)
   function bannedList(f) {
@@ -676,7 +696,7 @@ ${window.WorkTitle.field('aiTitle')}
   window.__AI_banCount = () => { try { banCount(); } catch {} };
   function readForm() {
     const briefV1=AI.guide.read();
-    return { briefMode:AI.briefMode, ...(AI.briefMode==='guided'||Brief.hasContent(briefV1) ? {briefV1} : {}), topic: $('#aiTopic').value, examples: $('#aiExamples').value, count: $('#aiCount').value, extra: '', refMode: $('#aiRefMode').value, pos: $('#aiPos').value, neg: $('#aiNeg').value, banN: $('#aiBanN').checked, banG: $('#aiBanG').checked, minLen: +$('#aiLenMin').value, maxLen: +$('#aiLenMax').value, autoVerify: $('#aiAutoVerify').checked, minVol: Math.max(0, Math.round(+$('#aiMinVol').value || 0)) };
+    return { briefMode:AI.briefMode, ...(AI.briefMode==='guided'||Brief.hasContent(briefV1) ? {briefV1} : {}), topic: $('#aiTopic').value, examples: $('#aiExamples').value, count: $('#aiCount').value, extra: '', refMode: $('#aiRefMode').value, pos: $('#aiPos').value, neg: $('#aiNeg').value, banN: $('#aiBanN').checked, banG: $('#aiBanG').checked, minLen: +$('#aiLenMin').value, maxLen: +$('#aiLenMax').value, autoVerify: $('#aiAutoVerify').checked, minVol: Math.max(0, Math.round(+$('#aiMinVol').value || 0)), method: $('#aiMethod').value === 'data' ? 'data' : 'ai', poolMax: $('#aiPoolMax').value, dataHop: $('#aiDataHop').checked, dataGap: $('#aiDataGap').checked };
   }
 
   // ---------------------------------------------------------------- 탭 (왼쪽 사이드바)
@@ -960,6 +980,42 @@ ${window.WorkTitle.field('aiTitle')}
           planFail=e.message;
           if (guided) plan={personas:Brief.people(state),seeds:guidedSeeds(state,refs),angles:[],avoid:[],webFindings:web?.findings||[]};
         }
+      }
+      // 실제 데이터 우선 방식 (ai-data.js): 실제 키워드 전부 모으기 → 규칙으로 거르기 → AI는 분류만 → 한 번 더 넓히기 → 빈 의도만 AI가 새로
+      if (form.method === 'data') {
+        if (!AI.hasAd) throw new Error('실제 데이터 우선 방식은 네이버 검색광고 API 키가 있어야 해요 (설정 › API 설정)');
+        const seedWords=plan?.seeds?.length ? [...new Set([...plan.seeds,...(plan.webTerms||[]).slice(0,5)])].slice(0,25) : guided ? guidedSeeds(state,refs) : [...new Set([...topic.split(/[\s,./]+/).filter(w=>w.length>=2),...refs])].slice(0,15);
+        const rejIdx0=buildIndex(rejected.map(r=>r.keyword)), exN0=new Set(refs.map(norm));
+        const negW0=[...splitList(form.neg).map(norm).filter(w=>w&&w.length<=15&&!/\s/.test(w)),...bannedList(form).filter(w=>!isQuoted(w)).map(norm).filter(Boolean)];
+        const banExact0=new Set(bannedList(form).filter(isQuoted).map(w=>norm(unQ(w))).filter(Boolean));
+        const plan0=plan ? {intent:plan.intent,audience:plan.audience,angles:plan.angles,avoid:plan.avoid,web:plan.webFindings||[],...(guided?{personas:plan.personas}:{})} : null;
+        const common={topic,examples:refs,refMode,pos,neg,plan:plan0,feedback:fbList,liked,...(guided?{briefV1:state}:{})};
+        const volumes=async keys=>{const out={};for(let i=0;i<keys.length;i+=25){const j=await postJson('/api/volumes',{keywords:keys.slice(i,i+25),persona:guided},ctrl.signal);Object.assign(out,j.volumes||{});}return out;};
+        const st=await window.AiData.run({
+          session, guided, Brief, intents:guided?Brief.INTENTS:window.AiData.INTENTS, plan:plan0, excluded:guided?Brief.payload(state).excludeIntents.map(Brief.key):[],
+          seeds:seedWords, refs, common, genBody:{...common,existing,rejected,minLen:form.minLen,maxLen:form.maxLen},
+          more:more&&!redo, keepKeys:(more?session.items:keep).map(it=>it.keyword), poolMax:Math.max(100,Number(form.poolMax)||600), hop:form.dataHop!==false, gap:form.dataGap!==false,
+          minVol:form.minVol, minLen:form.minLen, maxLen:form.maxLen, charLen,
+          isExisting:k=>IDX.exact.has(norm(k))||exN0.has(norm(k)), isRejected:k=>isRejected(k,rejIdx0), isNeg:k=>{const n=norm(k);return banExact0.has(n)||negW0.some(w=>n.includes(w));},
+          addItems, items:()=>AI.items, volumes, streamPost, P, signal:ctrl.signal, holder, span:[useWeb?22:10, auto?66:97],
+          onFirst:()=>{if(replacing){const ks=new Set(keep);rejectItems(session.items.filter(x=>!ks.has(x)));session.items=keep;AI.tailFilter=AI.targetFilter=AI.reviewFilter='';}},
+          onAdded:n=>{savedCandidates=`${n}개 추가`;},
+        });
+        save(); draw();
+        const added0=st.keys?session.items.slice(-st.keys):[];
+        let volFail='', vr=null;
+        const needVol=added0.filter(it=>!it.vol).map(it=>it.keyword);
+        if (needVol.length&&!stopped) { P.stage(auto?66:97, auto?72:99, needVol.length, '검색량 조회'); volFail=await attachVolumes(needVol,P,ctrl.signal); }
+        const forCheck=added0.filter(it=>!isHeld(it));
+        if (auto&&forCheck.length&&!stopped) { P.stage(72,100,forCheck.length,'조건 재검증'); AI.busy='조건 재검증'; vr=await verify({items:forCheck,P,stop}); }
+        const interrupted=stopped||vr?.stopped;
+        const head0=[webFail?`웹 조사 실패(${webFail}) → 웹 없이 진행`:web?`${web.by}가 웹 조사 (사실 ${web.findings.length}개 · 표현 ${web.terms.length}개)`:'',planFail?`브리프 해석 실패(${planFail}) → 브리프 단어로 진행`:''].filter(Boolean).join(' · ');
+        const text=(head0?head0+' · ':'')+window.AiData.summary(st)+(volFail?` · 검색량 조회 실패: ${volFail}`:'')+(vr?(vr.error?` · 조건 재검증 실패: ${vr.error}`:vr.stopped?' · 조건 재검증은 중지했어요':` · 조건 재검증: 적합 ${vr.pass} · 부적합 ${vr.fail}`):'');
+        if (turn) turn.result=`${st.added}개 추가${interrupted?' · 중지':''}`;
+        if (!st.added&&replacing) { P.finish('조건에 맞는 새 후보 없음'); msg('조건에 맞는 새 후보가 없어 기존 결과를 그대로 뒀어요 · '+text); return; }
+        P.finish(interrupted?'중지했어요 · 받은 후보는 저장했어요':`완료 · ${st.added}개 추가 (핵심 ${st.core} · 주변 ${st.adjacent}${st.gap?.kept?` · AI 새 표현 ${st.gap.kept}`:''})${vr&&!vr.error?` · 재검증 적합 ${vr.pass} · 부적합 ${vr.fail}`:''}`, interrupted?'stop':undefined);
+        msg(text);
+        return;
       }
       // ② 실제 검색 데이터 서칭
       let data = null, dataFail = '';
@@ -1404,6 +1460,8 @@ ${window.WorkTitle.field('aiTitle')}
   function sortPersona(a,b,minVol) {
     return rankPersona(a,minVol)-rankPersona(b,minVol) || (a.fit==='core'?0:1)-(b.fit==='core'?0:1) || intentOrder(a.intent)-intentOrder(b.intent) || (b.vol?.total??-1)-(a.vol?.total??-1);
   }
+  // 실제 데이터 우선 방식으로 들어온 키워드: AI 분류(핵심·주변) 또는 AI가 새로 지은 표현
+  const fitChip = it => it.via==='gap' ? ' <span class="chip ai-fit gap" title="실제 데이터에 없어서 AI가 새로 지은 표현이에요. 검색량을 확인하고 넣었어요">AI 새 표현</span>' : it.via==='data' ? ` <span class="chip ai-fit ${it.fit==='core'?'core':'adj'}" title="${it.fit==='core'?'AI 분류: 브리프 타깃이 직접 검색할 표현':'AI 분류: 간접 관련 · 검토 후보'}">${it.fit==='core'?'핵심':'주변'}</span>` : '';
   function personaCell(it) {
     if(!isPersonaItem(it)) return '';
     const targets=it.personas||[];
@@ -1449,7 +1507,7 @@ ${window.WorkTitle.field('aiTitle')}
     $('#aiTbl').innerHTML = `<thead><tr><th class="l" style="width:30px"><input type="checkbox" id="aiAll" title="표에 보이는 키워드 전체 체크 / 다시 누르면 전체 해제"></th>${COLS.map(([k, n, c]) => `<th data-k="${k}" class="${c || ''} ${key === k ? 'sorted' : ''}">${n}<span class="ar">${key === k ? (dir < 0 ? '▼' : '▲') : '↕'}</span></th>`).join('')}<th></th></tr></thead>
       <tbody>${rows.map((it) => `<tr>
         <td class="l"><input type="checkbox" data-sel="${esc(it.keyword)}" ${it._sel ? 'checked' : ''}></td>
-        <td class="l kwc"><a href="#" data-go="${esc(it.keyword)}">${esc(it.keyword)}</a>${it.source && it.source !== 'AI' ? ` <span class="muted" title="${it.source === '검색데이터' ? '네이버 키워드 도구에 실제로 있는 키워드' : it.source === '자동완성' ? '네이버·구글 자동완성/관련 검색어에 실제로 나온 키워드' : ''}">(${esc(it.source)})</span>` : ''}${personaCell(it)}</td>
+        <td class="l kwc"><a href="#" data-go="${esc(it.keyword)}">${esc(it.keyword)}</a>${it.source && it.source !== 'AI' ? ` <span class="muted" title="${it.source === '검색데이터' ? '네이버 키워드 도구에 실제로 있는 키워드' : it.source === '자동완성' ? '네이버·구글 자동완성/관련 검색어에 실제로 나온 키워드' : ''}">(${esc(it.source)})</span>` : ''}${fitChip(it)}${personaCell(it)}</td>
         <td class="l"><span class="st" data-s="${esc(it.status)}">${esc(it.status)}</span>${it.kind ? `<div class="muted" style="font-size:11px">${esc(it.kind)}</div>` : ''}</td>
         <td class="l" style="min-width:150px">${isHeld(it)?`<span class="muted">${statusText(it)}</span>`:verifyCell(it,form)}</td>
         <td class="l">${esc(it.match || '')}</td>
@@ -1512,13 +1570,14 @@ ${window.WorkTitle.field('aiTitle')}
     const rows = viewRows();
     const guided=AI.items.some(isPersonaItem), minVol=readForm().minVol;
     const extra=guided?['유형','부모 시드','페르소나','발굴 상태','검색량 상태','발견일','검색량 조회일','PC 검색 결과 확인','모바일 검색 결과 확인']:[];
-    const head = ['키워드', '글자 수', '중복 상태', '구분', '겹치는 기존 키워드', '조건 검증', '적합 횟수', '검증 횟수', '마지막 판정 사유', '의도', '이유', '출처', '월간 검색량', 'PC', 'Mobile', '경쟁 정도', ...extra];
+    const dataCol=AI.items.some(it=>it.via);
+    const head = ['키워드', '글자 수', '중복 상태', '구분', '겹치는 기존 키워드', '조건 검증', '적합 횟수', '검증 횟수', '마지막 판정 사유', '의도', '이유', '출처', '월간 검색량', 'PC', 'Mobile', '경쟁 정도', ...extra, ...(dataCol?['실제 데이터 우선 분류']:[])];
     const num=(it,k)=>it.vol&&!it.vol.error&&!it.vol.notFound?(k==='total'?Vol.out(it.vol):it.vol[k+'Low']?'<10':it.vol[k]??''):'';
     const data = [head, ...rows.map((it) => {
       const v = vsum(it), cs = it.checks || [];
-      return [it.keyword, charLen(it.keyword), it.status, it.kind || '', it.match || '', v.label, v.p, v.n, cs.length ? cs[cs.length - 1].reason : '', it.intent || '', it.reason || '', it.source || '', num(it, 'total'), num(it, 'pc'), num(it, 'mo'), it.vol?.comp&&!it.vol.notFound?it.vol.comp:'', ...(guided?(isPersonaItem(it)?[Brief.TAIL_LABELS[it.tail],it.seed||'',(it.personas||[]).map(p=>p.name+(p.source===Brief.SOURCE.ai?' (가설)':'')).join(' · '),statusText(it),dataState(it,minVol),it.foundAt||'',it.vol?.checkedAt||'','미확인','미확인']:extra.map(()=>'')):[])];
+      return [it.keyword, charLen(it.keyword), it.status, it.kind || '', it.match || '', v.label, v.p, v.n, cs.length ? cs[cs.length - 1].reason : '', it.intent || '', it.reason || '', it.source || '', num(it, 'total'), num(it, 'pc'), num(it, 'mo'), it.vol?.comp&&!it.vol.notFound?it.vol.comp:'', ...(guided?(isPersonaItem(it)?[Brief.TAIL_LABELS[it.tail],it.seed||'',(it.personas||[]).map(p=>p.name+(p.source===Brief.SOURCE.ai?' (가설)':'')).join(' · '),statusText(it),dataState(it,minVol),it.foundAt||'',it.vol?.checkedAt||'','미확인','미확인']:extra.map(()=>'')):[]), ...(dataCol?[it.via==='gap'?'AI 새 표현':it.via==='data'?(it.fit==='core'?'핵심':'주변'):'']:[])];
     })];
-    const blob = XlsxLite.writeXlsx([{ name: 'AI 키워드', rows: data, widths: [28,8,10,22,22,12,9,9,22,10,22,15,12,10,10,10,...(guided?[10,24,25,14,14,24,24,18,18]:[])] }]);
+    const blob = XlsxLite.writeXlsx([{ name: 'AI 키워드', rows: data, widths: [28,8,10,22,22,12,9,9,22,10,22,15,12,10,10,10,...(guided?[10,24,25,14,14,24,24,18,18]:[]),...(dataCol?[16]:[])] }]);
     const a = document.createElement('a');
     const name = (AI.cur.name || 'AI키워드').replace(/[\\/:*?"<>|]/g, '').slice(0, 30);
     const tag=exportFilters();

@@ -93,6 +93,7 @@ export function personaGenerateRequest(state, plan, b) {
     phase('이미 확보 또는 제외한 키워드', distinct([...arr(b.avoid).slice(-600), ...arr(b.rejected).slice(-150).map(x=>x?.keyword), ...arr(b.existing).slice(0,2000)], 2750, 40)),
     phase('네이버 키워드 도구의 표현', seeds), phase('자동완성·관련검색에서 관측된 표현', suggest),
     feedbackLines(b),
+    arr(b.gap).length ? `- [빈 칸 채우기] 실제 검색 데이터로 이미 찾은 키워드는 '이미 확보 또는 제외한 키워드'에 있다. 이번에는 다음 타깃·의도 칸만, 그 목록과 겹치지 않는 새 표현으로 채운다: ${distinct(b.gap, 16, 60).join(' / ')}. 지어낸 조합은 만들지 않고, 맞는 것이 없으면 적게 반환한다.` : '',
     ...Brief.INSTRUCTIONS.map(x => '- ' + x),
     `- ${mix} 페르소나×의도별로 관련 후보를 확보한 후 부족한 곳만 발굴한다. 한 타깃·같은 의도·참고 표현에 몰리지 말 것. 후보는 최대 ${n}개. 적합 후보가 적으면 적게 반환한다. 글자 수 필터는 ${lo}~${hi}자이며 숏테일·롱테일 분류 기준이 아니다.`,
     '- 종류: kind=candidate(후보), hold(조건·랜딩·상품 불일치가 우려되는 검증 보류), exclude(제외 검토 표현). hold/exclude는 합하여 최대 8개, 근거 필수. 의도상 미지원 기능이나 기존 고객 업무·다른 상품은 적합 후보로 추천하지 않는다.',

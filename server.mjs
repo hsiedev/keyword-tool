@@ -27,6 +27,7 @@ function tfetch(url, opt = {}, ms = 30000) {
 import { createPowerlink } from './powerlink-core.mjs';
 import { createTracker } from './powerlink-track.mjs';
 import { requireBrief, personaPlanRequest, planForGeneration, personaGenerateRequest, normalizePersonaItems, feedbackLines } from './ai-persona.mjs';
+import { mergePool, classifyRequest, normalizeClassified, GUIDED_INTENTS } from './ai-data.mjs';
 import { parsePowerlinks, copyGenerateRequest, cleanCopyItems, copyVerifyRequest, cleanVerifyItems, createStore, copyMeta, mockMeta } from './copy-core.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -1115,7 +1116,7 @@ function withPN(brief, pos, neg) {
     N.length ? `\n[제외할 것 · Negative] 이 단어가 들어가거나 이 방향·대상·의도에 해당하면 절대 안 된다 (어기면 부적합):\n${N.map((x) => '- ' + x).join('\n')}` : '',
   ].filter(Boolean).join('\n');
 }
-function generateRequest({ topic = '', examples = [], count = 50, extra = '', avoid = [], existing = [], rejected = [], minLen = 2, maxLen = 30, seeds = [], refMode = 'ref', plan = null, suggest = [], pos = [], neg = [], feedback = [], liked = [] }) {
+function generateRequest({ topic = '', examples = [], count = 50, extra = '', avoid = [], existing = [], rejected = [], minLen = 2, maxLen = 30, seeds = [], refMode = 'ref', plan = null, suggest = [], pos = [], neg = [], feedback = [], liked = [], gap = [] }) {
   const brief = withPN(String(topic || '').trim() + (extra ? '\n' + String(extra).trim() : ''), pos, neg);
   const sug = (Array.isArray(suggest) ? suggest : []).map((x) => ({ keyword: String(x?.keyword ?? x ?? '').replace(/\s+/g, ''), total: x?.total })).filter((x) => x.keyword).slice(0, 200);
   const pl = plan && typeof plan === 'object' ? plan : null;
@@ -1124,6 +1125,8 @@ function generateRequest({ topic = '', examples = [], count = 50, extra = '', av
   const ex = (Array.isArray(existing) ? existing : []).map((k) => String(k).replace(/\s+/g, '')).filter(Boolean).slice(0, 2000);
   const rej = (Array.isArray(rejected) ? rejected : []).filter((r) => r && r.keyword).slice(-150);
   const n = Math.max(10, Math.min(150, Number(count) || 50));
+  // 실제 데이터 우선 방식의 빈 의도 채우기: 이 의도에서만 새 표현을 만듦
+  const gp = (Array.isArray(gap) ? gap : []).map((x) => String(x || '').trim().slice(0, 40)).filter(Boolean).slice(0, 12);
   const lo = Math.max(2, Math.min(30, Number(minLen) || 2));
   const hi = Math.max(lo, Math.min(30, Number(maxLen) || 30));
   const lenRule = lo === 2 && hi === 30 ? '' : `- 각 키워드는 띄어쓰기를 뺀 글자 수가 반드시 ${lo}자 이상 ${hi}자 이하 (예: "운전자 보험"은 5자). 범위를 벗어나면 버려진다`;
@@ -1142,7 +1145,9 @@ function generateRequest({ topic = '', examples = [], count = 50, extra = '', av
       : `\n[참고 키워드] 사용자가 참고로 준 것 (방향만 참고. 이 단어 조합 안에서만 맴돌지 말고, 브리프에 맞으면 전혀 다른 단어로도 발굴할 것): ${examples.join(', ')}`) : '',
     feedbackLines({ feedback, liked }) ? '\n' + feedbackLines({ feedback, liked }) : '',
     '',
-    `위 브리프${(feedback || []).length ? '와 사용자 의견' : ''}에 맞는 검색 키워드를 ${n}개 발굴해줘.`,
+    gp.length
+      ? `위 브리프${(feedback || []).length ? '와 사용자 의견' : ''}에 맞는 새 검색 키워드를 최대 ${n}개 제안해줘.\n[빈 의도 채우기] 실제 검색 데이터로 이미 찾은 키워드는 아래 제외 목록에 있다. 다음 의도에서만, 제외 목록과 겹치지 않는 새 표현을 만든다: ${gp.join(', ')}. 사람들이 실제로 검색창에 칠 짧은 표현(2~3개 단어)만 쓰고, 주제어+수식어를 기계적으로 붙인 조합이나 꾸민 표현은 만들지 않는다. 맞는 것이 적으면 적게 반환한다.`
+      : `위 브리프${(feedback || []).length ? '와 사용자 의견' : ''}에 맞는 검색 키워드를 ${n}개 발굴해줘.`,
     sd.length || sug.length ? [
       '발굴 순서 (반드시 지킬 것):',
       '1) 먼저 [실제 검색 데이터]에서 브리프의 목적·타깃에 맞는 키워드를 빠짐없이 고른다. 글자 그대로 쓴다. 검색량이 큰 것부터 우선한다',
@@ -1553,6 +1558,62 @@ async function research({ seeds = [], refs = [], persona = false }, signal) {
 }
 const aiPersonaResearchStream = (b, _emit, signal) => research({...b,persona:true},signal);
 
+// 실제 데이터 우선 방식 ①: 씨앗마다 키워드 도구 결과 전부 + 자동완성·관련 검색어 (관련도 순서 유지)
+// 거르기와 개수 제한은 화면이 한다 (기존 키워드 · 제외 목록 · 금지어 · 최소 검색량은 화면에 있음)
+async function aiPoolStream({ seeds = [], refs = [], persona = false, sugN = 10 }, emit, signal) {
+  if (!hasAd()) throw new Error('실제 데이터 우선 방식은 네이버 검색광고 API 키가 있어야 해요 (설정 › API 설정)');
+  const stop = () => { if (signal?.aborted) throw Object.assign(new Error('중지됨'), { name: 'AbortError' }); };
+  const ns = (x) => String(x || '').replace(/\s+/g, '');
+  const sd = [...new Set([...(Array.isArray(seeds) ? seeds : []), ...(Array.isArray(refs) ? refs : []).slice(0, 5)].map(ns).filter((x) => x.length >= 2 && x.length <= 30))].slice(0, 30);
+  if (!sd.length) throw new Error('씨앗 단어가 없어요');
+  const typed = persona === true;
+  const nSug = Math.min(sd.length, Math.max(0, Math.min(30, Number.isFinite(Number(sugN)) ? Number(sugN) : 10)));
+  const total = sd.length + nSug, kt = new Map(), sug = new Map(), errors = [];
+  let done = 0;
+  emit('start', { total });
+  for (const h of sd) {
+    stop();
+    try { kt.set(h, await keywordTool([h], typed)); } catch (e) { errors.push(`키워드 도구(${h}): ${e.message}`); }
+    emit('progress', { count: ++done, total });
+    await sleep(120);
+  }
+  for (const h of sd.slice(0, nSug)) {
+    stop();
+    try {
+      const j = await suggest(h, false, typed);
+      if (typed) errors.push(...(j.errors || []).map((e) => `${h}: ${e}`));
+      sug.set(h, (j.all || []).map((x) => ({ keyword: x.keyword, src: x.src, foundAt: j.fetchedAt })));
+    } catch (e) { errors.push(`자동완성(${h}): ${e.message}`); }
+    emit('progress', { count: ++done, total });
+  }
+  const list = mergePool(sd, kt, sug, foundVolume);
+  // 자동완성에만 나온 표현은 검색량을 따로 확인 (키워드 도구에 5개씩)
+  const need = list.filter((x) => !x.known);
+  for (let i = 0; i < need.length; i += 300) {
+    stop();
+    const part = need.slice(i, i + 300);
+    emit('status', { text: `자동완성 표현 검색량 확인 중 (${Math.min(i + 300, need.length)}/${need.length}개)` });
+    try {
+      const v = await volumes(part.map((x) => x.keyword), typed, signal);
+      for (const x of part) { const o = v[x.keyword]; if (o && !o.error) Object.assign(x, foundVolume(o), { known: true }, o.notFound ? { notFound: true } : {}); }
+    } catch (e) { if (e.name === 'AbortError') throw e; errors.push('자동완성 검색량: ' + e.message); }
+  }
+  stop();
+  return { seeds: sd, list, errors: errors.slice(0, 20), counts: { kt: list.filter((x) => x.src === 'kt').length, sug: list.filter((x) => x.src === 'sug').length } };
+}
+// 실제 데이터 우선 방식 ③: 보낸 실제 키워드마다 브리프에 맞는지 분류만 (새 키워드를 만들지 않음)
+async function aiClassifyStream(b, emit, signal) {
+  const guided = b.briefV1 != null;
+  let state = null, plan = b.plan;
+  if (guided) { state = requireBrief(b.briefV1); plan = planForGeneration(state, b.plan); }
+  const intents = guided ? GUIDED_INTENTS : INTENTS;
+  const req = classifyRequest(b, { intents, guided, state, plan, brief: guided ? '' : withPN(String(b.topic || ''), b.pos, b.neg) });
+  if (!req.list.length) return { results: [], missing: [] };
+  const system = '너는 한국 네이버 검색광고 키워드 검수자다. 주어진 실제 검색어를 브리프 기준으로 분류만 하고 새 키워드를 만들지 않는다. 생각(추론) 과정도 한국어로 쓰고, 최종 답은 JSON만 출력한다.';
+  const { arr, model, fallback } = await llmStream({ system, prompt: req.prompt, schema: req.schema, temperature: 0.2 }, emit, signal, { total: req.list.length, label: '분류 작성 중' });
+  return { ...normalizeClassified(arr, req.list, { guided, intents, personaIds: guided ? plan.personas.map((p) => p.id) : [] }), model, fallback, provider: provider() };
+}
+
 // 광고그룹 묶기: 같은 광고 문구·랜딩으로 대응할 수 있는 키워드끼리 AI가 묶음 (지금 고른 AI 한 번 호출)
 async function aiGroup({ keywords = [], topic = '', size = '' }) {
   const list = [];
@@ -1652,7 +1713,7 @@ function guard(req, u) {
 }
 
 // ---------------------------------------------------------------- 버전: 서버 코드가 바뀌었는지 (다시 시작 필요 여부)
-const SERVER_FILES = ['server.mjs', 'ad-guard.mjs', 'powerlink-track.mjs', 'track-report.mjs', 'bid-tracking.mjs', 'bid-diagnosis.mjs', 'public/bid-track-rules.js', 'ai-cli.mjs', 'github-sync.mjs', 'sections.mjs', 'settings-defaults.mjs', 'copy-core.mjs', 'public/copy-spec.js', 'google-core.mjs', 'powerlink-core.mjs', 'powerlink-compare.mjs', 'public/pl-columns.js', 'ai-persona.mjs', 'public/ai-brief.js'];
+const SERVER_FILES = ['server.mjs', 'ad-guard.mjs', 'powerlink-track.mjs', 'track-report.mjs', 'bid-tracking.mjs', 'bid-diagnosis.mjs', 'public/bid-track-rules.js', 'ai-cli.mjs', 'github-sync.mjs', 'sections.mjs', 'settings-defaults.mjs', 'copy-core.mjs', 'public/copy-spec.js', 'google-core.mjs', 'powerlink-core.mjs', 'powerlink-compare.mjs', 'public/pl-columns.js', 'ai-persona.mjs', 'ai-data.mjs', 'public/ai-brief.js'];
 const codeHash = () => {
   const h = crypto.createHash('sha1');
   for (const f of SERVER_FILES) { try { h.update(fs.readFileSync(path.join(__dirname, f))); } catch {} }
@@ -1954,7 +2015,7 @@ const server = http.createServer(async (req, res) => {
         if (u.pathname === '/api/ai/models') { const p = PROVIDERS[u.searchParams.get('provider')] ? u.searchParams.get('provider') : provider(); return send(res, 200, { provider: p, models: await providerModels(p), current: PROVIDERS[p].model() }); }
         const b = req.method === 'POST' ? await readBody(req) : {};
         if (u.pathname === '/api/ai/generate') return send(res, 200, await aiGenerate(b));
-        const streamFn = { '/api/ai/generate-stream': aiGenerateStream, '/api/ai/persona-plan-stream': aiPersonaPlanStream, '/api/ai/persona-research-stream': aiPersonaResearchStream, '/api/ai/verify-stream': aiVerifyStream, '/api/bulk-stream': bulkStream, '/api/copy/generate-stream': copyGenerateStream, '/api/copy/verify-stream': copyVerifyStream }[u.pathname];
+        const streamFn = { '/api/ai/generate-stream': aiGenerateStream, '/api/ai/persona-plan-stream': aiPersonaPlanStream, '/api/ai/persona-research-stream': aiPersonaResearchStream, '/api/ai/verify-stream': aiVerifyStream, '/api/ai/pool-stream': aiPoolStream, '/api/ai/classify-stream': aiClassifyStream, '/api/bulk-stream': bulkStream, '/api/copy/generate-stream': copyGenerateStream, '/api/copy/verify-stream': copyVerifyStream }[u.pathname];
         if (streamFn) {
           res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store', Connection: 'keep-alive' });
           // 브라우저에서 [중지]하면 Gemini 요청도 같이 끊음
