@@ -563,7 +563,7 @@
     let rows = j.rows.filter((r) => r.on !== false);
     const band = (BANDS[dev][S.band] || BANDS[dev][0])[0];
     if (band) rows = rows.filter((r) => inBand(r.res?.[dev], band));
-    if (S.onlyMiss) rows = rows.filter((r) => r.res?.[dev] && !r.res[dev].seen);
+    if (S.onlyMiss) rows = rows.filter((r) => r.res?.[dev]?.n && !r.res[dev].seen);
     const val = (r) => {
       const x = r.res?.[dev] || {};
       switch (S.sort.key) {
@@ -742,7 +742,7 @@
         const pv = S.prev?.ranks?.[r.key]?.[dev];
         const chg = !x || !x.n || pv == null ? '' : !x.seen && pv ? '<span class="pl-chg dn">빠짐</span>' : x.seen && !pv ? '<span class="pl-chg up">새로 노출</span>' : x.seen && pv ? (Math.abs(pv - x.avg) < 0.05 ? '<span class="pl-chg">변화 없음</span>' : `<span class="pl-chg ${x.avg < pv ? 'up' : 'dn'}">${x.avg < pv ? '▲' : '▼'}${Math.round(Math.abs(pv - x.avg) * 10) / 10}</span>`) : '';
         const rank = !x ? `<span class="muted">${run ? '대기' : '-'}</span>` : x.seen ? `<b class="pl-rk ${x.avg <= 3 ? 'pl-top' : ''}">${x.avg}위</b><div class="muted" style="font-size:11px">${x.min === x.max ? '' : `${x.min}~${x.max}위 · `}${x.seen}/${x.n}회 노출${x.avg > (x.mainCount ?? MAXN[dev]) ? ' · 통합검색 밖' : ''}</div>${x.match && x.match.score < 3 ? `<div class="pl-warn" title="${e2(x.match.display)}">${x.match.score === 1 ? '도메인만 일치' : '경로 다름'}</div>` : ''}`
-          : `<span class="pl-miss">미노출</span><div class="muted" style="font-size:11px">${x.n}회 모두 · 광고 ${x.total || 0}개 중</div>`;
+          : !x.n ? '<span class="muted" title="광고가 하나도 안 읽혔어요. 이 키워드에 광고가 없거나 네이버 화면 문제일 수 있어요. 재분석하면 다시 확인해요">확인 실패</span><div class="muted" style="font-size:11px">광고가 하나도 안 읽힘</div>' : `<span class="pl-miss">미노출</span><div class="muted" style="font-size:11px">${x.n}회 모두 · 광고 ${x.total || 0}개 중</div>`;
         const cap = x?.cap && j.purged ? '<span class="muted" style="font-size:12px">캡처 지움</span>' : x?.cap ? `<img class="pl-th" loading="lazy" src="/api/pl/img?id=${e2(j.id)}&f=${e2(x.cap.focus || x.cap.thumb)}" data-full="/api/pl/img?id=${e2(j.id)}&f=${e2(x.cap.file)}" data-t="${e2(r.kw)} · ${DEVN[dev]} · 캡처 당시 ${x.cap.rank ? x.cap.rank + '위' : '미노출'}${x.cap.where === 'more' ? ' (광고 더보기)' : ''}" alt=""><div class="muted" style="font-size:11px">캡처 당시 ${x.cap.rank ? x.cap.rank + '위' : '미노출'}${x.cap.where === 'more' ? ' · 더보기' : ''}</div>` : x?.capErr ? `<span class="muted" title="${e2(x.capErr)}">캡처 실패</span>` : '';
         const diff = r.bid != null && nb != null ? nb - r.bid : null;
         const cells = {

@@ -366,17 +366,20 @@ export function createPowerlink({ dataDir, adRequest, hasAd, getRules }) {
     if (RUN) RUN.note = `네이버 검색 제한 → ${sec}초 쉬었다 이어가요`;
   }
   async function getHtml(url, ua, stop) {
+    let bad = '';
     for (let a = 0; a < 6; a++) {
       await gate(stop);
       let r, h;
       try { r = await fetch(url, { signal: AbortSignal.timeout(20000), headers: { 'User-Agent': ua, 'Accept-Language': 'ko-KR,ko;q=0.9', Accept: 'text/html,application/xhtml+xml', Referer: 'https://www.naver.com/' } }); h = await r.text(); }
       catch (e) { if (a === 5) throw e; await sleep(2000); continue; }
       if (isBlocked(r.status, h)) { blocked(); continue; }
+      // 네이버 오류 페이지(5xx 등)는 광고 0개로 읽혀 '미노출'로 잘못 남으므로 잠깐 쉬고 다시
+      if (!r.ok) { bad = `네이버가 오류 페이지를 줬어요 (${r.status})`; await sleep(3000); continue; }
       if (blockN && RUN) RUN.note = '';
       blockN = 0;
       return h;
     }
-    throw new Error('네이버 검색 제한이 계속돼요');
+    throw new Error(bad || '네이버 검색 제한이 계속돼요');
   }
 
   // 순위별 평균 입찰가 (PC 1~10위, 모바일 1~5위), 키워드 여러 개를 한 번에
@@ -441,15 +444,19 @@ export function createPowerlink({ dataDir, adRequest, hasAd, getRules }) {
     const q = encodeURIComponent(row.kw), D = DEV[dev], runs = Math.min(5, Math.max(1, j.runs || 4));
     const res = (row.res = row.res || {})[dev] = { ranks: [], tops: [] };
     for (let k = 0; k < runs; k++) {
-      const ads = parseAds(await getHtml(D.more(q), D.ua));
+      let ads = parseAds(await getHtml(D.more(q), D.ua));
+      // 광고가 하나도 안 읽히면 네이버 화면 문제일 수 있어 한 번 더 보고, 그래도 0개면 이 회차는 세지 않음 ('미노출'로 잘못 남지 않게)
+      if (!ads.length) ads = parseAds(await getHtml(D.more(q), D.ua));
+      if (!ads.length) { res.blank = (res.blank || 0) + 1; continue; }
       const me = findMine(ads, j.urls);
       res.ranks.push(me ? me.rank : null);
       res.total = Math.max(res.total || 0, ads.length);
       if (me && (!res.match || me.score > res.match.score)) res.match = { score: me.score, display: me.display };
-      if (k === 0) res.tops = ads.slice(0, 3).map((a) => a.display);
+      if (!res.tops.length) res.tops = ads.slice(0, 3).map((a) => a.display);
     }
     const seen = res.ranks.filter((x) => x != null);
-    res.seen = seen.length; res.n = runs;
+    res.n = res.ranks.length;
+    if (res.n) res.seen = seen.length;
     if (seen.length) { res.avg = Math.round((seen.reduce((a, b) => a + b, 0) / seen.length) * 10) / 10; res.min = Math.min(...seen); res.max = Math.max(...seen); }
     // 캡처: 통합검색 화면에서 내 광고가 보이면 그 영역, 아니면 광고 더보기
     if (R().capture === true) { try { res.cap = await capture(j, row, dev); } catch (e) { if (e.message === 'STOP') throw e; res.capErr = String(e.message).slice(0, 140); } }

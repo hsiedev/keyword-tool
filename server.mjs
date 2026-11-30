@@ -33,6 +33,28 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 8787);
 const CONFIG_PATH = path.join(__dirname, 'config.json');
 const CACHE_PATH = path.join(__dirname, 'cache.json');
+// 파일을 끝까지 쓴 뒤 바꿔 끼움 (쓰는 도중 꺼져도 예전 파일이 그대로 남음)
+function writeAtomic(file, text) {
+  const tmp = `${file}.${process.pid}-${Date.now()}.tmp`;
+  fs.writeFileSync(tmp, text);
+  try { fs.renameSync(tmp, file); } catch { try { fs.rmSync(tmp, { force: true }); } catch {} fs.writeFileSync(file, text); }
+}
+// 서버 기록: data\server.log (켜진 시각 · 예상 못 한 오류). 2MB가 넘으면 server.log.1로 넘김
+const LOG_PATH = path.join(__dirname, 'data', 'server.log');
+function logLine(text) {
+  try {
+    fs.mkdirSync(path.dirname(LOG_PATH), { recursive: true });
+    try { if (fs.statSync(LOG_PATH).size > 2e6) fs.renameSync(LOG_PATH, LOG_PATH + '.1'); } catch {}
+    fs.appendFileSync(LOG_PATH, `[${new Date().toLocaleString('ko-KR')}] ${text}\n`);
+  } catch {}
+}
+function logErr(where, e) {
+  console.error('  ' + where + ': ' + (e?.message || e));
+  logLine(where + ': ' + (e?.stack || e));
+}
+// 예상 못 한 오류가 나도 서버를 끄지 않음 (순위 추적 등이 멈추지 않게). 내용은 data\server.log에
+process.on('uncaughtException', (e) => logErr('예상 못 한 오류', e));
+process.on('unhandledRejection', (e) => logErr('처리 안 된 오류', e));
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const SOURCES_PATH = path.join(__dirname, 'data', 'existing-keywords.json');
 const writeSources = (sources) => {
@@ -99,14 +121,14 @@ const words = (s) => String(s || '').split(/[,\n]+/).map((w) => w.trim()).filter
 
 // ---------------------------------------------------------------- 설정
 let config = {};
-try { config = JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8')); } catch {}
+try { config = JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8')); } catch (e) { if (e.code !== 'ENOENT') { try { fs.copyFileSync(CONFIG_PATH, CONFIG_PATH + '.broken'); } catch {} logErr('config.json을 읽지 못했어요 (깨진 파일은 config.json.broken으로 남겨 둠)', e); } }
 // Claude·GPT는 API(유료) 대신 로그인형 CLI로 바뀜 → 예전 API 키는 설정 파일에서 지움
 if (config.claudeKey || config.openaiKey) {
   delete config.claudeKey; delete config.openaiKey;
   if (/^claude-/.test(config.claudeModel || '')) delete config.claudeModel;
   delete config.openaiModel;
   if (config.aiProvider === 'openai') config.aiProvider = 'codex';
-  try { fs.writeFileSync(CONFIG_PATH, JSON.stringify(config, null, 2)); } catch {}
+  try { writeAtomic(CONFIG_PATH, JSON.stringify(config, null, 2)); } catch {}
 }
 const hasAd = () => !!(config.adApiKey && config.adSecret && config.adCustomerId);
 // 파워링크 분석기 (크롤링: 순위·캡처, 검색광고 API: 순위별 입찰가·예상 실적) — data\powerlink\ 에 저장
@@ -126,7 +148,8 @@ function saveCache() {
   saveTimer = setTimeout(() => {
     const now = Date.now();
     for (const k of Object.keys(cache)) if (cache[k].exp < now) delete cache[k];
-    fs.writeFile(CACHE_PATH, JSON.stringify(cache), () => {});
+    const tmp = `${CACHE_PATH}.${process.pid}-${Date.now()}.tmp`;
+    fs.writeFile(tmp, JSON.stringify(cache), (e) => { if (e) return; fs.rename(tmp, CACHE_PATH, (e2) => { if (e2) fs.rm(tmp, { force: true }, () => {}); }); });
   }, 1000);
 }
 async function cached(key, ttl, fn) {
@@ -1620,8 +1643,8 @@ function guard(req, u) {
   if (u.pathname.startsWith('/api/') && req.method !== 'GET' && req.method !== 'HEAD') {
     const origin = String(req.headers.origin || '');
     if (origin && origin !== 'null') {
-      let oh = ''; try { oh = new URL(origin).host; } catch {}
-      if (!/^https?:$/.test(new URL(origin).protocol) || !LOCAL_RE.test(oh)) return '다른 사이트에서 온 요청이라 막았어요';
+      let oh = '', op = ''; try { const o = new URL(origin); oh = o.host; op = o.protocol; } catch {}
+      if (!/^https?:$/.test(op) || !LOCAL_RE.test(oh)) return '다른 사이트에서 온 요청이라 막았어요';
     }
     if (req.headers['sec-fetch-site'] === 'cross-site') return '다른 사이트에서 온 요청이라 막았어요';
   }
@@ -1629,7 +1652,7 @@ function guard(req, u) {
 }
 
 // ---------------------------------------------------------------- 버전: 서버 코드가 바뀌었는지 (다시 시작 필요 여부)
-const SERVER_FILES = ['server.mjs', 'powerlink-track.mjs', 'track-report.mjs', 'bid-tracking.mjs', 'bid-diagnosis.mjs', 'public/bid-track-rules.js', 'ai-cli.mjs', 'github-sync.mjs', 'sections.mjs', 'settings-defaults.mjs', 'copy-core.mjs', 'public/copy-spec.js', 'google-core.mjs', 'powerlink-core.mjs', 'powerlink-compare.mjs', 'public/pl-columns.js', 'ai-persona.mjs', 'public/ai-brief.js'];
+const SERVER_FILES = ['server.mjs', 'ad-guard.mjs', 'powerlink-track.mjs', 'track-report.mjs', 'bid-tracking.mjs', 'bid-diagnosis.mjs', 'public/bid-track-rules.js', 'ai-cli.mjs', 'github-sync.mjs', 'sections.mjs', 'settings-defaults.mjs', 'copy-core.mjs', 'public/copy-spec.js', 'google-core.mjs', 'powerlink-core.mjs', 'powerlink-compare.mjs', 'public/pl-columns.js', 'ai-persona.mjs', 'public/ai-brief.js'];
 const codeHash = () => {
   const h = crypto.createHash('sha1');
   for (const f of SERVER_FILES) { try { h.update(fs.readFileSync(path.join(__dirname, f))); } catch {} }
@@ -1641,8 +1664,11 @@ let streamingWork = 0;
 const mask = (s) => (s ? String(s).slice(0, 4) + '••••' : '');
 
 const server = http.createServer(async (req, res) => {
-  const u = new URL(req.url, 'http://localhost');
-  const blocked = guard(req, u);
+  // 주소가 이상하면(예: //) 서버가 꺼지지 않게 여기서 막음
+  let u;
+  try { u = new URL(req.url, 'http://localhost'); } catch { res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' }); return res.end('잘못된 주소예요'); }
+  let blocked = '';
+  try { blocked = guard(req, u); } catch { blocked = '요청 형식이 이상해서 막았어요'; }
   if (blocked) { console.log('  차단: ' + req.method + ' ' + u.pathname + ' (' + (req.headers.origin || req.headers.host || '') + ')'); return send(res, 403, { error: blocked }); }
   try {
     if (u.pathname === '/api/version') {
@@ -1655,7 +1681,7 @@ const server = http.createServer(async (req, res) => {
       if (process.env.KT_LOOP !== '1') return send(res, 200, { ok: false, error: '이번에는 start.bat 창을 닫고 다시 실행해 주세요. 그다음부터는 이 버튼으로 다시 시작돼요.' });
       send(res, 200, { ok: true });
       console.log('  화면에서 다시 시작을 요청했어요. 서버를 다시 켜요...');
-      try { fs.writeFileSync(CACHE_PATH, JSON.stringify(cache)); } catch {}
+      try { writeAtomic(CACHE_PATH, JSON.stringify(cache)); } catch {}
       setTimeout(() => process.exit(99), 300); // start.bat이 코드 99를 받으면 다시 실행
       return;
     }
@@ -1718,7 +1744,7 @@ const server = http.createServer(async (req, res) => {
       if (['hub', 'legacy'].includes(b.openProvider)) config.openProvider = b.openProvider;
       if (typeof b.geminiPin === 'boolean') config.geminiPin = b.geminiPin;
       if (provId(b.aiProvider)) config.aiProvider = provId(b.aiProvider);
-      fs.writeFileSync(CONFIG_PATH, JSON.stringify(config, null, 2));
+      writeAtomic(CONFIG_PATH, JSON.stringify(config, null, 2));
       // 네이버 키가 바뀐 경우에만 캐시 초기화 (Gemini 모델만 바꿔도 분석 캐시는 유지)
       if (before !== JSON.stringify([config.adApiKey, config.adSecret, config.adCustomerId, config.clientId, config.clientSecret, config.openProvider])) { cache = {}; saveCache(); }
       return send(res, 200, { ok: true, hasAd: hasAd(), hasOpen: hasOpen() });
@@ -1965,13 +1991,16 @@ const server = http.createServer(async (req, res) => {
     if (u.pathname === '/api/blogcounts' && req.method === 'POST') return send(res, 200, { counts: await blogCounts((await readBody(req)).keywords || []), missing: !hasOpen() });
 
     // 정적 파일
-    let p = u.pathname === '/' ? '/index.html' : decodeURIComponent(u.pathname);
+    let p;
+    try { p = u.pathname === '/' ? '/index.html' : decodeURIComponent(u.pathname); } catch { res.writeHead(400); return res.end('Bad request'); }
     const fp = path.join(PUBLIC_DIR, path.normalize(p).replace(/^([/\\])+/, ''));
-    if (!fp.startsWith(PUBLIC_DIR) || !fs.existsSync(fp)) { res.writeHead(404); return res.end('Not found'); }
+    // 폴더나 없는 파일은 404 (폴더를 읽으려다 서버가 꺼지던 문제). 읽다가 실패해도 서버는 그대로
+    let st = null; try { st = fs.statSync(fp); } catch {}
+    if (!fp.startsWith(PUBLIC_DIR + path.sep) || !st?.isFile()) { res.writeHead(404); return res.end('Not found'); }
     res.writeHead(200, { 'Content-Type': MIME[path.extname(fp)] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
-    fs.createReadStream(fp).pipe(res);
+    fs.createReadStream(fp).on('error', () => { try { res.destroy(); } catch {} }).pipe(res);
   } catch (e) {
-    if (!e.status) console.error(e);
+    if (!e.status) logErr('요청 처리 ' + u.pathname, e);
     if (!res.headersSent) send(res, e.status || 500, { error: e.message });
   }
 });
@@ -1987,7 +2016,9 @@ server.on('error', (e) => {
   if (e.code === 'EADDRINUSE') {
     console.log(`\n  ${PORT}번 포트가 이미 사용 중이에요. 분석기가 이미 켜져 있다면 브라우저에서 http://localhost:${PORT} 를 여세요.\n`);
     openBrowser();
-  } else console.error(e);
+    // start.bat: 종료 코드 3 = 이미 켜져 있음 → 다시 켜지 않음
+    setTimeout(() => process.exit(3), 1500);
+  } else logErr('서버 오류', e);
 });
 
 const GIT = createGitSync(__dirname);
@@ -1999,6 +2030,7 @@ server.listen(PORT, '127.0.0.1', () => {
   console.log('  GitHub 자동 백업: ' + (gs.configured ? gs.url + ' (파일이 바뀌면 30초 뒤 자동으로 올려요)' : '미설정'));
   console.log('  종료하려면 이 창을 닫거나 Ctrl+C');
   console.log('');
+  logLine('서버 시작 · 포트 ' + PORT + (process.env.KT_LOOP === '1' ? ' (start.bat)' : ''));
   openBrowser();
   GIT.start();
 });

@@ -29,6 +29,9 @@ const clock = (t) => { const d = new Date(t); return `${pad(d.getHours())}:${pad
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const won = (v) => { if (v == null || v === '') return null; const n = Math.round(Number(String(v).replace(/[^\d.]/g, ''))); return Number.isFinite(n) && n >= 0 && n <= 100000 ? n : null; };
 const POS_TTL = 6 * 3600000;
+// 입찰가 기록 보관 개수 (bids.json), 이상할 때 알림 간격
+const BIDS_MAX = 20000;
+const WARN_GAP = 3600000;
 
 // 추적 설정 검사 (화면에서 받은 값 → 저장할 값)
 export function cleanTracker(b, old) {
@@ -82,6 +85,7 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
 
   // ---------------------------------------------------------------- 저장
   const timers = new Map();
+  // 저장: tracker.json(설정 · 최근 상태)과 bids.json(입찰가 기록)을 나눠 씀. 연달아 저장 요청이 와도 30초 안에 한 번은 씀
   function save(t, now = false) {
     t.updatedAt = Date.now();
     const w = () => {
@@ -89,13 +93,21 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
       if (!T.has(t.id)) return;
       try {
         fs.mkdirSync(dirOf(t.id), { recursive: true });
+        if (t._bidsDirty) {
+          const fb = path.join(dirOf(t.id), 'bids.json');
+          fs.writeFileSync(fb + '.tmp', JSON.stringify(t.bids || [])); fs.renameSync(fb + '.tmp', fb);
+          t._bidsDirty = false;
+        }
+        const { bids, _bidsDirty, ...rest } = t;
         const f = path.join(dirOf(t.id), 'tracker.json');
-        fs.writeFileSync(f + '.tmp', JSON.stringify(t)); fs.renameSync(f + '.tmp', f);
+        fs.writeFileSync(f + '.tmp', JSON.stringify(rest)); fs.renameSync(f + '.tmp', f);
         t.saveErr = '';
       } catch (e) { t.saveErr = e.message; console.error('[순위 추적] 저장 실패: ' + e.message); }
     };
-    clearTimeout(timers.get(t.id));
-    if (now) w(); else timers.set(t.id, setTimeout(w, 3000));
+    const p = timers.get(t.id);
+    if (p) clearTimeout(p.h);
+    if (now || (p && Date.now() - p.since > 30000)) { w(); return; }
+    timers.set(t.id, { h: setTimeout(w, 3000), since: p ? p.since : Date.now() });
   }
   process.once('exit', () => { for (const id of [...timers.keys()]) { const t = T.get(id); if (t) save(t, true); } });
 
@@ -113,6 +125,8 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
         if (!line) continue;
         let p; try { p = JSON.parse(line); } catch { continue; }
         if (p[0] < from || p[0] > to) continue;
+        // 광고가 하나도 안 읽힌 확인(예전 기록)은 순위가 아니라서 뺌
+        if (p[4] === 0) continue;
         if (want && !want(p)) continue;
         out.push(p);
       }
@@ -131,6 +145,8 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
     if (!okId(d)) continue;
     try {
       const t = JSON.parse(fs.readFileSync(path.join(dirOf(d), 'tracker.json'), 'utf8'));
+      // 입찰가 기록은 bids.json (예전 추적은 tracker.json 안에 있음 → 다음 저장 때 옮김)
+      try { t.bids = JSON.parse(fs.readFileSync(path.join(dirOf(d), 'bids.json'), 'utf8')); } catch { t.bids = t.bids || []; if (t.bids.length) t._bidsDirty = true; }
       t.inRound = false; t.cur = ''; t.nextAt = 0;
       if (t.focus) for (const f of Object.values(t.focus)) f.next = 0;
       T.set(t.id, t);
@@ -159,14 +175,37 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
 
   // ---------------------------------------------------------------- 확인
   const alive = (t) => t.on && T.get(t.id) === t;
+  // 계속 이상할 때 한 번만 알림 (1시간에 한 번)
+  function warnOnce(t, text) {
+    if (t.warnAt && Date.now() - t.warnAt < WARN_GAP) return;
+    t.warnAt = Date.now();
+    addEvent(t, { type: 'warn', text: `${t.name}: ${text}` });
+  }
   async function check(t, it, dev) {
     let res;
     try { res = await rankOnce(it.kw, t.urls, dev, () => !alive(t)); }
-    catch (e) { if (e.message === 'STOP') throw e; t.note = '확인 실패: ' + String(e.message).slice(0, 120); t.errAt = Date.now(); return; }
+    catch (e) {
+      if (e.message === 'STOP') throw e;
+      t.note = '확인 실패: ' + String(e.message).slice(0, 120); t.errAt = Date.now();
+      t.failRun = (t.failRun || 0) + 1;
+      if (t.failRun >= 3) warnOnce(t, '순위 확인이 계속 실패해요 (' + String(e.message).slice(0, 80) + ')');
+      return;
+    }
     if (!alive(t)) return;
     const now = Date.now(), k = it.key + '|' + dev;
     t.last = t.last || {};
     const L = (t.last[k] = t.last[k] || {});
+    t.failRun = 0;
+    // 광고가 하나도 안 읽히면 네이버 화면 문제일 수 있어 순위로 기록하지 않음 (가짜 '미노출' 알림 방지)
+    if (!res.total) {
+      L.blankAt = now;
+      t.blankRun = (t.blankRun || 0) + 1;
+      t.note = '광고가 하나도 안 읽힌 확인은 순위로 기록하지 않았어요 (이 키워드에 광고가 없거나 네이버 화면 문제일 수 있어요)';
+      if (t.blankRun >= 6) warnOnce(t, '광고가 계속 하나도 안 읽혀요. 네이버 화면이 바뀌었거나 막혔을 수 있어요 (그동안 순위는 기록하지 않아요)');
+      save(t);
+      return;
+    }
+    t.blankRun = 0; L.blankAt = 0;
     if (L.at) { L.prev = L.r; L.prevAt = L.at; }
     L.r = res.rank; L.at = now; L.total = res.total; L.n = (L.n || 0) + 1;
     if (res.display) L.display = res.display;
@@ -295,6 +334,12 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
   }
 
   // ---------------------------------------------------------------- 화면에 보낼 모양
+  // 화면에는 최근 200건 + 키워드·기기마다 마지막 기록 (오래된 마지막 기록도 표에 보이게)
+  function bidsForView(t) {
+    const all = t.bids || [], tail = all.slice(-200), keep = new Set(tail), last = new Map();
+    for (const b of all) last.set(b.key + '|' + b.dev, b);
+    return [...[...last.values()].filter((b) => !keep.has(b)), ...tail].sort((a, b) => a.at - b.at);
+  }
   function view(t, withSpark = true) {
     const m = recent.get(t.id);
     const rows = [];
@@ -302,14 +347,14 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
       const k = it.key + '|' + dev, L = t.last?.[k] || {};
       rows.push({ key: it.key, kw: it.kw, dev, on: it.on !== false, bid0: it.bid0 ?? null, target: it.target?.[dev] ?? null,
         pos: t.pos?.data?.[it.key]?.[dev] || null, posErr: t.pos?.data?.[it.key]?.[dev + 'Err'] || '', r: L.r ?? null, at: L.at || null, prev: L.prev, prevAt: L.prevAt || null,
-        total: L.total ?? null, n: L.n || 0, state: L.state || null, focus: !!(t.on && t.focus?.[it.key]?.until > Date.now()),
+        total: L.total ?? null, n: L.n || 0, state: L.state || null, blank: !!(L.blankAt && L.blankAt > (L.at || 0)), focus: !!(t.on && t.focus?.[it.key]?.until > Date.now()),
         sp: withSpark ? (m?.get(k) || []) : undefined });
     }
     return { id: t.id, name: t.name, urls: t.urls, devices: t.devices, cap: t.cap, interval: t.interval, sched: t.sched, notify: t.notify !== false,
       items: t.items, on: !!t.on, waiting: !!t.waiting, inRound: !!t.inRound, cur: t.cur || '', note: t.note || '', nextAt: t.nextAt || 0, endAt: t.endAt || null,
       startedAt: t.startedAt || null, stoppedAt: t.stoppedAt || null, endReason: t.endReason || '', roundMs: t.roundMs || null, rounds: t.rounds || 0, checks: t.checks || 0,
       posAt: t.pos?.at || null, posErr: t.pos?.err || '', posBusy: fetching.has(t.id),
-      bids: (t.bids || []).slice(-200), createdAt: t.createdAt, updatedAt: t.updatedAt, saveErr: t.saveErr || '', rows };
+      bids: bidsForView(t), createdAt: t.createdAt, updatedAt: t.updatedAt, saveErr: t.saveErr || '', rows };
   }
   function eventsSince(since) {
     const out = [];
@@ -450,7 +495,8 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
               add.push({ at: now, key: it.key, dev, bid: v, note: note || `${mode === 'target' ? '목표 ' : ''}${n}위 평균 입찰가` });
             }
           }
-          t.bids = [...(t.bids || []), ...add].slice(-500);
+          t.bids = [...(t.bids || []), ...add].slice(-BIDS_MAX);
+          if (add.length) t._bidsDirty = true;
           out.bids = add.length;
           const fk = [...new Set(add.map((x) => x.key))];
           if (add.length && b.bid.focus !== false && t.on) {
@@ -483,7 +529,8 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
         if (bid != null && !(bid >= 0 && bid <= 100000)) throw new Error('입찰가는 0~100,000원 사이로 넣어 주세요');
         const dev = ['pc', 'mo'].includes(b.dev) ? b.dev : 'both';
         const e = { at: Date.now(), key: it.key, dev, bid, note: String(b.note || '').trim().slice(0, 100) };
-        t.bids = [...(t.bids || []), e].slice(-500);
+        t.bids = [...(t.bids || []), e].slice(-BIDS_MAX);
+        t._bidsDirty = true;
         let focus = false;
         if (b.focus !== false && t.on) { t.focus = t.focus || {}; t.focus[it.key] = { until: Date.now() + FOCUS_MS, next: 0, dev }; focus = true; }
         save(t, true);
@@ -492,6 +539,7 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
       if (p === '/api/pl/track/bid-del') {
         const t = get(b.id);
         t.bids = (t.bids || []).filter((x) => !(x.at === Number(b.at) && x.key === b.key));
+        t._bidsDirty = true;
         save(t, true);
         return send(res, 200, { ok: true });
       }
@@ -507,7 +555,7 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
       }
       if (p === '/api/pl/track/delete') {
         const t = get(b.id);
-        t.on = false; T.delete(t.id); recent.delete(t.id); clearTimeout(timers.get(t.id)); timers.delete(t.id);
+        t.on = false; T.delete(t.id); recent.delete(t.id); clearTimeout(timers.get(t.id)?.h); timers.delete(t.id);
         fs.rmSync(dirOf(t.id), { recursive: true, force: true });
         return send(res, 200, { ok: true });
       }

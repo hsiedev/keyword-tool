@@ -1,4 +1,5 @@
-// GitHub 자동 백업: 이 폴더의 코드를 비공개 저장소에 올림 (git 설치 없이 GitHub API로)
+// GitHub 자동 백업: 이 폴더의 코드를 GitHub 저장소에 올림 (git 설치 없이 GitHub API로)
+// - 공개 저장소일 수 있어서: 맨 위 폴더는 정한 파일만 올리고, 설정의 키(config.json · GitHub 토큰)가 들어 있는 파일은 올리지 않음
 // - 설정: data\github.json { owner, repo, branch, token, includeData }  ← 이 파일은 올리지 않음
 // - 서버가 켜질 때 + 파일이 바뀌면 30초 뒤 자동으로 올림. 바뀐 게 없으면 아무것도 안 함
 // - 커밋 메시지: data\next-commit.txt 가 있으면 그 내용(올린 뒤 지움), 없으면 "자동 백업: 바뀐 파일 목록"
@@ -15,6 +16,12 @@ function tfetch(url, opt = {}, ms = 30000) {
   });
 }
 
+// 맨 위 폴더에서 올리는 파일: 코드(.mjs) · 실행 파일(.bat .cmd .ps1) · 설명서 4개 · .gitignore. 이름에 키·백업·복사본 같은 말이 있으면 뺌
+const RISKY = /(secret|token|credential|password|passwd|api[-_ ]?key|backup|백업|복사본|사본|\(\d+\))/i;
+const rootOk = (f) => (/\.(mjs|bat|cmd|ps1)$/i.test(f) || /^(README|CHANGELOG|ARCHITECTURE|AGENTS)\.md$/i.test(f) || f === '.gitignore') && !RISKY.test(f);
+// 키 모양 글자 (GitHub 토큰 · Google API 키 · OpenAI/Anthropic 키)
+const KEY_RE = /(ghp_|gho_|ghs_|ghu_|github_pat_)[A-Za-z0-9_]{20,}|AIza[0-9A-Za-z_-]{35}|sk-(ant-)?[A-Za-z0-9_-]{24,}/;
+
 export function createGitSync(root) {
   const CFG = path.join(root, 'data', 'github.json');
   const STATE = path.join(root, 'data', 'github-state.json');
@@ -22,18 +29,15 @@ export function createGitSync(root) {
   let state = {};
   try { state = JSON.parse(fs.readFileSync(STATE, 'utf8')); } catch {}
   let running = null, timer = null;
-  const saveState = (s) => { state = { ...state, ...s }; try { fs.writeFileSync(STATE, JSON.stringify(state, null, 2)); } catch {} };
+  const saveState = (s) => { state = { ...state, ...s }; try { fs.writeFileSync(STATE + '.tmp', JSON.stringify(state, null, 2)); fs.renameSync(STATE + '.tmp', STATE); } catch {} };
   const cfg = () => { try { return JSON.parse(fs.readFileSync(CFG, 'utf8')); } catch { return null; } };
 
   // 올릴 파일: 코드·문서·화면 + 화면/규칙 설정. 키(config.json)·캐시·내 데이터·백업은 제외
   function listFiles(includeData) {
     const out = [];
     const add = (rel) => { const abs = path.join(root, rel); try { if (fs.statSync(abs).isFile()) out.push(rel.split(path.sep).join('/')); } catch {} };
-    for (const f of fs.readdirSync(root)) {
-      if (/^(config\.json|cache\.json)$/i.test(f) || /\.tmp$/i.test(f)) continue;
-      if (/\.(mjs|js|bat|cmd|ps1|md|txt|json)$/i.test(f) || f === '.gitignore') add(f);
-    }
-    const walk = (dir) => { for (const f of fs.readdirSync(path.join(root, dir))) { const rel = path.join(dir, f); const st = fs.statSync(path.join(root, rel)); if (st.isDirectory()) walk(rel); else if (!/\.tmp$/i.test(f)) add(rel); } };
+    for (const f of fs.readdirSync(root)) if (rootOk(f)) add(f);
+    const walk = (dir) => { for (const f of fs.readdirSync(path.join(root, dir))) { const rel = path.join(dir, f); const st = fs.statSync(path.join(root, rel)); if (st.isDirectory()) walk(rel); else if (!/\.tmp$/i.test(f) && !RISKY.test(f)) add(rel); } };
     try { walk('public'); } catch {}
     try { walk('tests'); } catch {}
     // data/settings.json(금지 키워드 · AI 지시문 등)은 공개 저장소라 올리지 않음
@@ -42,6 +46,22 @@ export function createGitSync(root) {
       try { walk(path.join('data', 'bulk-history')); } catch {}
     }
     return [...new Set(out)].sort();
+  }
+  // 올리기 전 검사: 설정의 키 값이나 키 모양 글자가 들어 있는 파일은 빼고, 그 목록을 따로 돌려줌
+  function secretValues() {
+    const out = new Set(), add = (v) => { if (typeof v === 'string' && v.trim().length >= 12) out.add(v.trim()); };
+    try { const c = JSON.parse(fs.readFileSync(path.join(root, 'config.json'), 'utf8')); for (const k of ['adApiKey', 'adSecret', 'clientSecret', 'geminiKey', 'youtubeKey']) add(c[k]); } catch {}
+    add(cfg()?.token);
+    return [...out];
+  }
+  function safeFiles(includeData) {
+    const keys = secretValues(), files = [], held = [];
+    for (const p of listFiles(includeData)) {
+      let buf; try { buf = fs.readFileSync(path.join(root, p)); } catch { continue; }
+      const s = buf.toString('utf8');
+      if (keys.some((v) => s.includes(v)) || KEY_RE.test(s)) held.push(p); else files.push({ p, buf });
+    }
+    return { files, held };
   }
   const blobSha = (buf) => crypto.createHash('sha1').update(`blob ${buf.length}\0`).update(buf).digest('hex');
 
@@ -73,11 +93,14 @@ export function createGitSync(root) {
         const commit = await api(c, 'GET', `/git/commits/${head}`);
         const tree = await api(c, 'GET', `/git/trees/${commit.tree.sha}?recursive=1`);
         const remote = new Map(tree.tree.filter((x) => x.type === 'blob').map((x) => [x.path, x.sha]));
-        const files = listFiles(!!c.includeData);
-        const local = files.map((p) => { const buf = fs.readFileSync(path.join(root, p)); return { p, buf, sha: blobSha(buf) }; });
+        const { files: picked, held } = safeFiles(!!c.includeData);
+        const heldNote = held.length ? `키가 들어 있어 올리지 않은 파일: ${held.slice(0, 3).join(', ')}${held.length > 3 ? ` 외 ${held.length - 3}개` : ''}` : '';
+        if (held.length) console.log('  GitHub 백업: ' + heldNote);
+        const local = picked.map((f) => ({ ...f, sha: blobSha(f.buf) }));
+        const names = new Set(local.map((f) => f.p));
         const changed = local.filter((f) => remote.get(f.p) !== f.sha);
-        const removed = [...remote.keys()].filter((p) => !files.includes(p));
-        if (!changed.length && !removed.length) { saveState({ lastCheck: Date.now(), error: '', pending: 0 }); return { ok: true, changed: 0 }; }
+        const removed = [...remote.keys()].filter((p) => !names.has(p));
+        if (!changed.length && !removed.length) { saveState({ lastCheck: Date.now(), error: heldNote, pending: 0, held }); return { ok: true, changed: 0, held }; }
         for (const f of changed) {
           const b = await api(c, 'POST', '/git/blobs', { content: f.buf.toString('base64'), encoding: 'base64' });
           f.sha = b.sha;
@@ -92,7 +115,7 @@ export function createGitSync(root) {
         await api(c, 'PATCH', `/git/refs/heads/${branch}`, { sha: nc.sha });
         // 읽은 설명만 지움 (올리는 동안 새로 쓴 설명은 다음 커밋에 씀)
         try { if (msgRaw != null && fs.readFileSync(MSG, 'utf8') === msgRaw) fs.unlinkSync(MSG); } catch {}
-        saveState({ lastSync: Date.now(), lastCheck: Date.now(), lastCommit: nc.sha, lastMessage: message.split('\n')[0], lastFiles: list, error: '', pending: 0 });
+        saveState({ lastSync: Date.now(), lastCheck: Date.now(), lastCommit: nc.sha, lastMessage: message.split('\n')[0], lastFiles: list, error: heldNote, pending: 0, held });
         console.log(`  GitHub 백업: ${list.length}개 파일 올림 (${nc.sha.slice(0, 7)})${reason ? ' · ' + reason : ''}`);
         return { ok: true, changed: list.length, commit: nc.sha, files: list };
       } catch (e) {
@@ -113,7 +136,7 @@ export function createGitSync(root) {
   function watch() {
     const skip = /^(config\.json|cache\.json|github-state\.json|github\.json)$|\.tmp$/i;
     const w = (dir, filter) => { try { fs.watch(path.join(root, dir), { recursive: dir === 'public' || dir === 'tests' }, (ev, f) => { if (f && !skip.test(path.basename(String(f))) && (!filter || filter(String(f)))) schedule(path.join(dir, String(f))); }); } catch {} };
-    w('.', (f) => /\.(mjs|js|bat|cmd|ps1|md|txt|json)$/i.test(f) || f === '.gitignore');
+    w('.', (f) => rootOk(f));
     w('public');
     w('tests');
     w('data', (f) => f === 'settings.json' || f === 'next-commit.txt' || (cfg()?.includeData && /^(existing-keywords\.json|bulk-history)/.test(f)));
@@ -127,7 +150,7 @@ export function createGitSync(root) {
     const c = cfg();
     return {
       configured: !!c?.token, owner: c?.owner || '', repo: c?.repo || '', branch: c?.branch || 'main', includeData: !!c?.includeData,
-      tokenHint: c?.token ? c.token.slice(0, 11) + '••••' : '', expires: c?.expires || '',
+      tokenHint: c?.token ? c.token.slice(0, 4) + '••••' + c.token.slice(-4) : '', expires: c?.expires || '',
       url: c?.owner ? `https://github.com/${c.owner}/${c.repo}` : '', ...state, running: !!running,
     };
   }
@@ -137,8 +160,8 @@ export function createGitSync(root) {
     if (typeof b.token === 'string' && b.token.trim() && !b.token.includes('••••')) c.token = b.token.trim();
     if (typeof b.includeData === 'boolean') c.includeData = b.includeData;
     fs.mkdirSync(path.dirname(CFG), { recursive: true });
-    fs.writeFileSync(CFG, JSON.stringify(c, null, 2));
+    fs.writeFileSync(CFG + '.tmp', JSON.stringify(c, null, 2)); fs.renameSync(CFG + '.tmp', CFG);
     return status();
   }
-  return { sync, start, status, setConfig, listFiles };
+  return { sync, start, status, setConfig, listFiles, safeFiles };
 }
