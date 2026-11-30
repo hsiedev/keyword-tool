@@ -74,6 +74,7 @@ start.bat → server.mjs (127.0.0.1:8787)
 | `data/settings.json`, `data/existing-keywords.json` | 화면·규칙 / 기존 키워드 원본. |
 | `data/bulk-history/`, `data/copy-projects/`, `data/ad-mock/` | 작업별 JSON과 목록 인덱스. 대량 분석의 체크포인트는 작업의 `info.resume`에 저장한다. 이전 내역은 이 필드가 없어도 읽을 수 있다. |
 | `data/powerlink/`, `data/google/`, `data/emb-cache.json` | 파워링크 작업·캡처 / Google 수입 데이터 / 의미 유사도 벡터 캐시. |
+| `data/url-book.json` | 저장한 URL 목록 `{items:[{id, name, urls[], at, usedAt}]}`. 모든 화면 공통, GitHub 업로드 대상 아님. |
 | `data/powerlink/track/<id>/` | 순위 추적 설정·최근 상태(`tracker.json`)와 확인 기록(`p-YYYYMMDD.jsonl`, 한 줄 = [시각, 키워드키, 기기, 순위|null, 광고 수]). 30일 지난 기록은 서버가 지운다. |
 | 브라우저 localStorage | 테마·모드·최근 검색·AI 키워드 세션 등. 브라우저 프로필이 다르면 동일하지 않다. |
 | `github-sync.mjs`, `data/github*.json` | 파일 변경을 감시해 선택적 자동 백업. 소스·문서·화면 규칙은 기본 대상, 기존 키워드·대량 내역은 선택 대상. 토큰·기타 업무 데이터는 제외. |
@@ -134,6 +135,10 @@ start.bat → server.mjs (127.0.0.1:8787)
 ### 빠른 이동 (quick.js)
 
 `public/quick.js`는 화면 코드만 쓴다(서버 변경 없음). 통합 검색은 `window.__AI.AI.sessions`, `/api/bulk-history`, `/api/pl/jobs`, localStorage `kwHistory`·`ktHistory`·`kwStars`를 읽어 `__LAYOUT.go`, `__AI.openTab`, `__BULK.openSession`, `__PL_WORK.open`, `__KT_OPEN`으로 이동한다. 줄 바로가기는 표의 `td.kwc a[data-go|data-run]`이 있는 모든 표에 자동 적용된다(새 표도 이 구조를 따르면 됨). 사이드바 묶음은 layout.js `NAV_GROUP`·`NAV_NEW`.
+
+### 저장한 URL (urlbook.js · /api/url-book)
+
+`public/urlbook.js`가 MutationObserver로 URL 칸(`#plUrls`, `#pfUrls` = multi · 브리프 `input[data-ab-field=official|landing]` = full · `input[data-b=url]`, `input[data-f=dispUrl]` = host · `[data-urlbook]`)을 찾아 바로 뒤에 `.ub-bar`(버튼 하나)를 붙인다. 화면 코드는 고치지 않고, 값을 넣은 뒤 `input`/`change` 이벤트를 보내 각 화면의 원래 저장 처리를 탄다. 넣는 값: multi = 줄마다 하나(더하기는 중복 빼고 뒤에), full = 첫 URL에 https:// 보장, host = 도메인만. 고르기 창(`.ub-pop`, fixed)은 칸이 다시 그려지면 같은 선택자로 새 칸에 다시 붙는다. 서버 `urlBookOp`: save(같은 이름이면 URL 교체, 같은 URL 묶음이 다른 이름으로 있으면 `dup`) · rename · del · use(`usedAt`, 목록은 최근 쓴 순). 최근 쓴 URL은 `/api/pl/jobs`(meta에 `urls`)와 `/api/pl/track?lite=1&urls=1`(`urlSets`)에서 저장 안 한 묶음만 6개.
 
 ### Shift+클릭 범위 체크 (shiftcheck.js)
 
