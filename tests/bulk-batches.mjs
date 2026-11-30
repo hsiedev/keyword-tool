@@ -4,7 +4,7 @@ import vm from 'node:vm';
 const src = fs.readFileSync(new URL('../public/bulk.js', import.meta.url), 'utf8');
 const nodes = new Map();
 const $ = id => {
-  if (!nodes.has(id)) nodes.set(id, { style: {}, classList: { toggle(){}, add(){}, remove(){} }, textContent: '' });
+  if (!nodes.has(id)) nodes.set(id, { style: {}, classList: { toggle(){}, add(){}, remove(){} }, textContent: '', closest: () => ({ classList: { toggle(){}, add(){}, remove(){} } }) });
   return nodes.get(id);
 };
 const calls = [];

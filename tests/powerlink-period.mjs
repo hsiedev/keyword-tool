@@ -23,8 +23,9 @@ try {
   assert.equal((await call('/api/pl/report',{id:b.id,period:p('03','06'),reports:sb})).s,200);
   const cols = await call('/api/pl/report-columns?id='+a.id);
   assert.equal(cols.s,200);
-  assert.deepEqual(cols.v.columns.map(x=>x.id), ['raw:노출수','raw:임의열','raw:클릭수']);
-  assert.deepEqual(cols.v.rows, [['테스트키워드', { 0:100, 1:'  원본 공백  ', 2:10 }]]);
+  // 붙여넣은 엑셀의 열 순서 그대로 (2026-11-27부터)
+  assert.deepEqual(cols.v.columns.map(x=>x.id), ['raw:노출수','raw:클릭수','raw:임의열']);
+  assert.deepEqual(cols.v.rows, [['테스트키워드', { 0:100, 1:10, 2:'  원본 공백  ' }]]);
   assert.deepEqual(buildReportColumns([],a.rows),{columns:[],rows:[]});
   const ambig = [{name:'x',sheets:[{name:'s',rows:[['키워드','금액','금액'],['테스트 키워드',0,2],['테스트 키워드','',3]]}]}];
   assert.deepEqual(buildReportColumns(ambig,a.rows).rows, [['테스트키워드',{0:null}]]);
