@@ -31,6 +31,16 @@ const won = (v) => { if (v == null || v === '') return null; const n = Math.roun
 const POS_TTL = 6 * 3600000;
 // 입찰가 기록 보관 개수 (bids.json), 이상할 때 알림 간격
 const BIDS_MAX = 20000;
+// 임시 파일에 쓴 뒤 바꿔 끼움. 윈도에서 파일이 잠깐 잠겨(백신 검사 등) 안 되면 조금 쉬었다 다시, 그래도 안 되면 바로 씀
+function writeSafe(file, text) {
+  const tmp = file + '.tmp';
+  fs.writeFileSync(tmp, text);
+  for (let i = 0; i < 3; i++) {
+    try { fs.renameSync(tmp, file); return; } catch { if (i < 2) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 40); }
+  }
+  fs.writeFileSync(file, text);
+  try { fs.rmSync(tmp, { force: true }); } catch {}
+}
 const WARN_GAP = 3600000;
 
 // 추적 설정 검사 (화면에서 받은 값 → 저장할 값)
@@ -95,12 +105,12 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
         fs.mkdirSync(dirOf(t.id), { recursive: true });
         if (t._bidsDirty) {
           const fb = path.join(dirOf(t.id), 'bids.json');
-          fs.writeFileSync(fb + '.tmp', JSON.stringify(t.bids || [])); fs.renameSync(fb + '.tmp', fb);
+          writeSafe(fb, JSON.stringify(t.bids || []));
           t._bidsDirty = false;
         }
         const { bids, _bidsDirty, ...rest } = t;
         const f = path.join(dirOf(t.id), 'tracker.json');
-        fs.writeFileSync(f + '.tmp', JSON.stringify(rest)); fs.renameSync(f + '.tmp', f);
+        writeSafe(f, JSON.stringify(rest));
         t.saveErr = '';
       } catch (e) { t.saveErr = e.message; console.error('[순위 추적] 저장 실패: ' + e.message); }
     };
