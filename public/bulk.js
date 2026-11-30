@@ -872,5 +872,7 @@ ${window.WorkTitle.field('bTitle')}
     $('#bMsg').innerHTML = esc(note || `선택한 키워드 ${list.length.toLocaleString('ko-KR')}개를 초안에 넣었어요. 목록을 확인하고 [분석 시작]을 누르세요.`);
   }
   window.__BULK = { B, H, addFiles, start, showBulk, verify, openSession, newTab, setInput };
+  // 분석 · 재검증 중에 탭을 닫으려 하면 한 번 묻기 (닫아도 [이어하기]로 이어갈 수 있음)
+  addEventListener('beforeunload', (e) => { if (B.busy || B.vbusy) { e.preventDefault(); e.returnValue = ''; } });
   mount();
 })();

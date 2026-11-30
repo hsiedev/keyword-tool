@@ -1,12 +1,23 @@
 // 화면 안 알림 · 확인창 (브라우저 기본 alert / confirm 대신)
 // - toast(msg, type): 오른쪽 아래에 잠깐 뜨는 알림. type: 'info' | 'ok' | 'err'
-// - uiConfirm(msg, { ok, cancel, danger }): 확인창. Promise<boolean>. Enter = 확인, Esc = 취소
+// - uiConfirm(msg, { ok, cancel, danger }): 확인창. Promise<boolean>. Enter = 지금 고른 버튼(처음엔 확인, 지우기 같은 위험한 확인은 취소), Esc = 취소
 // - uiPrompt(msg, { value, placeholder, max }): 한 줄 입력창. Promise<string|null>
 // - window.alert 는 toast 로 바꿔서 기존 코드도 그대로 동작
 (function () {
   const esc2 = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const nl = (s) => esc2(s).replace(/\n/g, '<br>');
   let box = null;
+  // 창 안 버튼에 포커스가 있으면 그 버튼 값, Tab은 창 안 버튼·입력칸 사이에서만 돌기
+  const btnOf = (bg) => { const f = document.activeElement; return f && bg.contains(f) && f.dataset?.v != null ? f.dataset.v : null; };
+  function trapTab(e, bg) {
+    if (e.key !== 'Tab') return false;
+    const els = [...bg.querySelectorAll('input:not([type=hidden]),button,select,textarea')].filter((x) => !x.disabled);
+    if (!els.length) return false;
+    e.preventDefault(); e.stopPropagation();
+    const i = els.indexOf(document.activeElement);
+    els[(i + (e.shiftKey ? -1 : 1) + els.length) % els.length].focus();
+    return true;
+  }
   const host = () => { if (!box) { box = document.createElement('div'); box.className = 'toasts'; box.setAttribute('role', 'status'); box.setAttribute('aria-live', 'polite'); document.body.appendChild(box); } return box; };
 
   function toast(msg, type = 'info', ms) {
@@ -36,13 +47,15 @@
       const prev = document.activeElement;
       const done = (v) => { document.removeEventListener('keydown', onKey, true); bg.remove(); try { prev?.focus?.(); } catch {} resolve(v); };
       const onKey = (e) => {
+        if (trapTab(e, bg)) return;
         if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(false); }
-        if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); done(true); }
+        if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); const v = btnOf(bg); done(v == null ? true : v === '1'); }
       };
       document.addEventListener('keydown', onKey, true);
       bg.querySelectorAll('[data-v]').forEach((b) => (b.onclick = () => done(b.dataset.v === '1')));
       bg.addEventListener('mousedown', (e) => { if (e.target === bg) done(false); });
-      bg.querySelector('[data-v="1"]').focus();
+      // 지우기 같은 위험한 확인은 [취소]가 먼저 골라져 있음 (Enter를 눌러도 안 지워지게)
+      bg.querySelector(danger ? '[data-v="0"]' : '[data-v="1"]').focus();
     });
   }
 
@@ -61,8 +74,9 @@
       const prev = document.activeElement;
       const done = (v) => { document.removeEventListener('keydown', onKey, true); bg.remove(); try { prev?.focus?.(); } catch {} resolve(v); };
       const onKey = (e) => {
+        if (trapTab(e, bg)) return;
         if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(null); }
-        if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); e.stopPropagation(); done(inp.value.trim() || null); }
+        if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); e.stopPropagation(); const v = btnOf(bg); done(v === '0' ? null : inp.value.trim() || null); }
       };
       document.addEventListener('keydown', onKey, true);
       bg.querySelectorAll('[data-v]').forEach((b) => (b.onclick = () => done(b.dataset.v === '1' ? inp.value.trim() || null : null)));
@@ -85,8 +99,9 @@
       const val = () => bg.querySelector('input[name=uich]:checked')?.value ?? null;
       const done = (v) => { document.removeEventListener('keydown', onKey, true); bg.remove(); try { prev?.focus?.(); } catch {} resolve(v); };
       const onKey = (e) => {
+        if (trapTab(e, bg)) return;
         if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(null); }
-        if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); done(val()); }
+        if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); done(btnOf(bg) === '0' ? null : val()); }
       };
       document.addEventListener('keydown', onKey, true);
       bg.querySelectorAll('[data-v]').forEach((b) => (b.onclick = () => done(b.dataset.v === '1' ? val() : null)));

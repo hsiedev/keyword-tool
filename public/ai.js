@@ -472,6 +472,8 @@ ${window.WorkTitle.field('aiTitle')}
     $$('#aiFbQuick [data-fbq]').forEach((b) => (b.onclick = () => { const t = $('#aiFbText'); t.value = (t.value.trim() ? t.value.trim() + ' ' : '') + b.dataset.fbq + '.'; t.focus(); }));
     $('#aiFbLog').onclick = (e) => { const x = e.target.closest('[data-fbx]'); if (!x || AI.busy) return; AI.cur.feedback?.splice(+x.dataset.fbx, 1); save(); drawFb(); };
     addEventListener('beforeunload', saveNow);
+  // 생성 · 재검증 중에 탭을 닫거나 새로고침하면 이번 결과가 사라지므로 한 번 묻기
+  addEventListener('beforeunload', (e) => { if (AI.busy) { e.preventDefault(); e.returnValue = ''; } });
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') saveNow(); });
     AI.guide = window.AiBriefUI.mount($('#aiBriefGuide'), {onChange:saveSoon, onReview:saveNow,
       suggestQuestions: async (topic, {signal}={}) => {
@@ -651,7 +653,7 @@ ${window.WorkTitle.field('aiTitle')}
   }
   function lockBrief(on) {
     AI.guide.setBusy(on);
-    for (const id of ['aiModeGuided','aiModeDirect','aiTopic','aiExamples','aiRefMode','aiPos','aiNeg','aiCount','aiLenMin','aiLenMax','aiBanN','aiBanG','aiSendExisting','aiAutoVerify','aiMinVol','aiMinVol2']) $('#'+id).disabled=on;
+    for (const id of ['aiModeGuided','aiModeDirect','aiTopic','aiExamples','aiRefMode','aiPos','aiNeg','aiCount','aiLenMin','aiLenMax','aiBanN','aiBanG','aiSendExisting','aiAutoVerify','aiMinVol','aiMinVol2','aiVerify','aiVReset']) { const el = $('#'+id); if (el) el.disabled = on; }
   }
   // 설정의 금지 키워드 (켠 것만)
   function bannedList(f) {
@@ -1105,6 +1107,7 @@ ${window.WorkTitle.field('aiTitle')}
   async function verify(opts = {}) {
     if (opts instanceof Event) opts = {}; // 버튼 클릭으로 불릴 때
     const inGen = !!opts.items; // 키워드 생성에 이어서 부른 경우
+    if (!inGen && AI.busy) { vmsg(`${AI.busy} 중이에요. 끝난 뒤 다시 눌러 주세요`, true); return; }
     if (!AI.items.length) return vmsg('검증할 키워드가 없어요', true);
     const sel = inGen ? [] : AI.items.filter((it) => it._sel);
     const targets=(inGen?opts.items:sel.length?sel:AI.items.filter(it=>!it.decision)).filter(it=>!isHeld(it));

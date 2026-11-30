@@ -243,6 +243,28 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
 
   // 1~2초마다: 켜진 추적 중 차례가 된 것을 확인 (한 번에 하나씩, 검색 간격은 분석기와 함께 씀)
   let busy = false;
+  // 집중 확인(입찰가 기록 뒤 20분 동안 1분마다): 다른 추적의 한 바퀴를 기다리지 않게, 키워드 하나 확인할 때마다 먼저 처리
+  let focusing = false;
+  async function focusDue() {
+    if (focusing) return;
+    focusing = true;
+    try {
+      for (const t of [...T.values()]) {
+        if (!alive(t) || t.waiting || !t.focus) continue;
+        for (const it of t.items) {
+          if (it.on === false) continue;
+          const f = t.focus[it.key];
+          if (!f) continue;
+          if (f.until < Date.now()) { delete t.focus[it.key]; save(t); continue; }
+          if ((f.next || 0) > Date.now()) continue;
+          f.next = Date.now() + FOCUS_GAP;
+          const cur0 = t.cur;
+          for (const dev of f.dev === 'pc' || f.dev === 'mo' ? [f.dev].filter((d) => t.devices.includes(d)) : t.devices) { if (!alive(t)) break; t.cur = it.kw; await check(t, it, dev); }
+          t.cur = cur0 || '';
+        }
+      }
+    } finally { focusing = false; }
+  }
   async function tick() {
     if (busy) return;
     busy = true;
@@ -255,29 +277,25 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
         t.waiting = !!w;
         if (w) { t.note = w; continue; }
         if (t.note?.startsWith('추적 시간')) t.note = '';
+      }
+      await focusDue();
+      for (const t of [...T.values()]) {
+        if (!alive(t) || t.waiting || Date.now() < (t.nextAt || 0)) continue;
         const items = t.items.filter((i) => i.on !== false);
-        // 집중 확인: 입찰가를 기록한 키워드는 20분 동안 1분마다
-        for (const it of items) {
-          const f = t.focus?.[it.key];
-          if (!f) continue;
-          if (f.until < Date.now()) { delete t.focus[it.key]; save(t); continue; }
-          if ((f.next || 0) > Date.now()) continue;
-          f.next = Date.now() + FOCUS_GAP;
-          for (const dev of f.dev === 'pc' || f.dev === 'mo' ? [f.dev].filter((d) => t.devices.includes(d)) : t.devices) { if (!alive(t)) break; t.cur = it.kw; await check(t, it, dev); }
-          t.cur = '';
-        }
-        if (!alive(t) || Date.now() < (t.nextAt || 0)) continue;
         const st = Date.now();
         t.inRound = true; t.roundAt = st; t.nextAt = st + t.interval * 60000;
         for (const it of items) {
           if (!alive(t)) break;
-          if (it.on === false) continue; // 도는 중에 끈 키워드
+          // 도는 중에 끈 키워드
+          if (it.on === false) continue;
+          await focusDue();
           for (const dev of t.devices) { if (!alive(t)) break; t.cur = it.kw; await check(t, it, dev); }
         }
         t.inRound = false; t.cur = '';
         if (alive(t)) {
           t.roundMs = Date.now() - st; t.rounds = (t.rounds || 0) + 1;
-          if (Date.now() > t.nextAt) t.nextAt = Date.now(); // 한 바퀴가 간격보다 길면 바로 다음 바퀴
+          // 한 바퀴가 간격보다 길면 바로 다음 바퀴
+          if (Date.now() > t.nextAt) t.nextAt = Date.now();
         }
         save(t);
       }

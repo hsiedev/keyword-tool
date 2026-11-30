@@ -567,14 +567,15 @@ ${window.WorkTitle.field('cpTitle')}
     const same = D().items.filter((x) => x.format === fm.format);
     const old = same.filter((x) => x.status === 'cand' && !x.pin);
     if (!more && old.length && !await uiConfirm(`이 형식의 후보 ${old.length}개를 지우고 새로 만들까요? 확정·고정·제외한 카피는 남아요. (그대로 두고 더 받으려면 [이어서 더])`)) return;
-    if (!more) D().items = D().items.filter((x) => !old.includes(x));
+    // 예전 후보는 새 결과가 온 뒤에 지움 (생성이 실패하거나 중지하면 그대로 남김)
+    const drop = more ? [] : old;
     // 키워드를 넣었는데 경쟁 광고를 아직 안 봤으면 먼저 읽어 둠
     if (kwList().length && D().comp?.keyword !== kwList()[0]) await loadComp(true);
     const keepItems = D().items.filter((x) => x.format === fm.format && (x.status === 'pick' || x.pin));
     const body = {
       ...baseBody(), angles: fm.angles, perAngle: fm.perAngle,
       keep: keepItems.map((x) => S.joinText(x.format, x.f)),
-      existing: D().items.filter((x) => x.format === fm.format && x.status !== 'drop').map((x) => S.joinText(x.format, x.f)).slice(-150),
+      existing: D().items.filter((x) => x.format === fm.format && x.status !== 'drop' && !drop.includes(x)).map((x) => S.joinText(x.format, x.f)).slice(-150),
       rejected: D().rejected.slice(-100),
     };
     busy(true, '카피 생성'); msg('');
@@ -582,7 +583,7 @@ ${window.WorkTitle.field('cpTitle')}
     C.ctrl = new AbortController();
     try {
       const done = await streamPost('/api/copy/generate-stream', body, (ev) => P.ev(ev), C.ctrl.signal);
-      const have = new Set(D().items.map((x) => x.format + '|' + S.norm(S.joinText(x.format, x.f))));
+      const have = new Set(D().items.filter((x) => !drop.includes(x)).map((x) => x.format + '|' + S.norm(S.joinText(x.format, x.f))));
       const rej = new Set(D().rejected.map(S.norm));
       let added = 0, dropped = 0;
       for (const x of done.items || []) {
@@ -592,6 +593,7 @@ ${window.WorkTitle.field('cpTitle')}
         D().items.push({ id: uid(), format: done.format, angle: x.angle || '기타', f: x.f, why: x.why, status: 'cand', pin: false, checks: [], at: Date.now(), model: done.model });
         added++;
       }
+      if (added && drop.length) D().items = D().items.filter((x) => !drop.includes(x));
       P.end();
       checkAll();
       const nErr = D().items.filter((x) => x._lv === 'err' && x.format === done.format).length;
@@ -797,5 +799,7 @@ ${window.WorkTitle.field('cpTitle')}
     drawAll();
     if (location.hash === '#copy') setTimeout(() => (window.__LAYOUT?.go ? window.__LAYOUT.go('copy') : showCopy(true)), 0);
   }
+  // 카피 생성 · 다시 쓰기 중에 탭을 닫으려 하면 한 번 묻기
+  addEventListener('beforeunload', (e) => { if (C.busy) { e.preventDefault(); e.returnValue = ''; } });
   init();
 })();

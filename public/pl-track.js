@@ -40,11 +40,12 @@
       const j = await api('/api/pl/track');
       // 그사이 줄 순서를 바꿨으면 이 응답(예전 순서)은 버림
       if ((S.ver || 0) !== ver) return;
+      S.down = 0;
       S.list = j.trackers || []; S.pause = j.pauseUntil || 0; S.onCount = j.on || 0; S.onKw = j.onKw || 0; S.loaded = true; S.err = '';
       if (!S.list.some((t) => t.id === S.sel)) S.sel = S.list[0]?.id || '';
       sideBadge();
       if (visible()) draw(true);
-    } catch (e) { S.err = e.message; S.loaded = true; if (visible()) draw(true); }
+    } catch (e) { S.err = e.message; S.down = (S.down || 0) + 1; S.loaded = true; if (visible()) draw(true); }
     finally { S.busy = false; }
   }
 
@@ -163,6 +164,8 @@
     return '24시간 계속';
   }
   function statusHTML(t) {
+    // 두 번 연속 못 받으면: 화면의 '추적 중'은 마지막으로 받은 상태일 뿐이라고 알림
+    if (S.down >= 2) return '<span class="plt-st warn" title="start.bat 창이 켜져 있는지 확인해 주세요. 다시 연결되면 바로 이어서 보여드려요">서버와 연결이 끊겼어요 · 마지막으로 받은 상태예요</span>';
     const now = Date.now();
     if (S.pause > now && t.on) return `<span class="plt-st warn">네이버 검색 제한 → ${dur(S.pause - now)} 쉬었다 이어가요</span>`;
     if (!t.on) return `<span class="plt-st">멈춤${t.endReason === 'time' ? ' · 추적 시간이 끝났어요' : ''}${t.stoppedAt ? ` · ${dayClock(t.stoppedAt)}` : ''}</span>`;

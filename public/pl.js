@@ -93,12 +93,13 @@
   };
   async function loadJobs() { try { const j = await api('/api/pl/jobs'); S.jobs = j.jobs; S.running = j.running; } catch {} drawSide(); }
   async function openJob(id) {
+    const same = !!S.job && S.cur === id;
     S.track = false; localStorage.setItem('plTrack', '');
     try { const j = await api('/api/pl/job?id=' + encodeURIComponent(id)); S.job = j.job; S.cur = id; S.thread = j.thread || []; S.prev = j.prev || null; S.running = j.running ? { id, ...j.running } : (S.running?.id === id ? null : S.running); }
     catch (e) { toast(e.message, 'warn'); S.cur = null; S.job = null; }
     if (S.reportView?.id !== S.cur) S.reportView = null;
     localStorage.setItem('plCur', S.cur || '');
-    S.page = 1;
+    if (!same) S.page = 1;
     draw(); poll();
     loadReportView();
     ensurePerf(); // 지금 고른 n위의 예상 실적이 아직 없으면 (예: 재분석은 첫 분석 때의 n위로만 받아 둠)
@@ -108,10 +109,40 @@
     if (!S.job || (S.job.status !== 'running' && !S.thread.some((m) => m.status === 'running'))) return;
     S.timer = setTimeout(async () => {
       if (!$('#plView') || $('#plView').classList.contains('hidden')) { S.timer = setTimeout(poll, 3000); return; }
-      await openJob(S.cur);
+      await refreshRunning();
       loadJobs(); // 왼쪽 목록의 진행 개수도
       if (S.job?.status !== 'running' && !S.thread.some((m) => m.status === 'running')) { loadJobs(); if (S.job?.status === 'done') toast(`'${S.job.name}' 분석이 끝났어요`, 'ok'); }
+      poll();
     }, 2500);
+  }
+  // 분석이 도는 동안 2.5초마다: 보던 페이지 · 표 스크롤 · 화면 스크롤을 그대로 두고 다시 그림. 칸을 고르거나 쓰는 중이면 이번엔 건너뜀
+  async function refreshRunning() {
+    const id = S.cur;
+    if (!id) return;
+    let j;
+    try { j = await api('/api/pl/job?id=' + encodeURIComponent(id)); } catch { return; }
+    if (S.cur !== id || S.track) return;
+    S.job = j.job; S.thread = j.thread || []; S.prev = j.prev || null; S.running = j.running ? { id, ...j.running } : (S.running?.id === id ? null : S.running);
+    const box = $('#plBody'), ae = document.activeElement;
+    if (box?.contains(ae) && (ae.tagName === 'SELECT' || ae.tagName === 'TEXTAREA' || (ae.tagName === 'INPUT' && !/checkbox|radio|button/.test(ae.type)))) return;
+    const back = keepScroll();
+    draw();
+    back();
+  }
+  function keepScroll() {
+    const list = [], box = $('#plBody'), w = $('#plTblWrap');
+    if (w) list.push(['#plTblWrap', w.scrollTop, w.scrollLeft]);
+    for (let p = box?.parentElement; p; p = p.parentElement) if (p.scrollTop || p.scrollLeft) list.push([p, p.scrollTop, p.scrollLeft]);
+    const se = document.scrollingElement;
+    if (se && !list.some((x) => x[0] === se)) list.push([se, se.scrollTop, se.scrollLeft]);
+    return () => {
+      for (const [el, top, left] of list) {
+        const e = typeof el === 'string' ? $(el) : el;
+        if (!e) continue;
+        if (e.scrollTop !== top) e.scrollTop = top;
+        if (e.scrollLeft !== left) e.scrollLeft = left;
+      }
+    };
   }
   async function start() {
     const urls = S.urls.split(/[\s,]+/).filter(Boolean);
