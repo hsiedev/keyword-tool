@@ -64,11 +64,11 @@
     fixRow(t);
     // 같은 추적 · 같은 줄 구성이면 바뀐 부분만 바꿔 끼움 (깜박임 · 스크롤 튐 없음)
     if (patch(t)) return;
-    const card = root.querySelector('.plt-card'), same = !!card && card.dataset.tid === t.id;
+    const card = root.querySelector('.plt-card'), same = !!card && card.dataset.cid === t.id;
     const back = keepScroll(root, same);
     const oldChart = same ? root.querySelector('#pltChart') : null;
     const P = parts(t);
-    root.innerHTML = `${P.chips}<div class="card plt-card" data-tid="${e2(t.id)}">${P.head}<div id="pltBulkW">${P.bulk}</div><div class="tbl-wrap plt-tbl"><table class="rel plt">${P.thead}<tbody>${P.rows.join('')}</tbody></table></div><div id="pltChart" class="plt-chart"></div></div>`;
+    root.innerHTML = `${P.chips}<div class="card plt-card" data-cid="${e2(t.id)}">${P.head}<div id="pltBulkW">${P.bulk}</div><div class="tbl-wrap plt-tbl"><table class="rel plt">${P.thead}<tbody>${P.rows.join('')}</tbody></table></div><div id="pltChart" class="plt-chart"></div></div>`;
     // 그래프는 예전 것을 그대로 붙여 둠 → 새 기록을 받는 동안 자리가 비지 않음
     if (oldChart) root.querySelector('#pltChart').replaceWith(oldChart);
     const q = (s) => root.querySelector(s);
@@ -113,7 +113,7 @@
   }
   function patch(t) {
     const root = S.root, card = root.querySelector('.plt-card'), tb = root.querySelector('table.plt tbody');
-    if (!card || card.dataset.tid !== t.id || !tb || tb._sig !== sigOf(t)) return false;
+    if (!card || card.dataset.cid !== t.id || !tb || tb._sig !== sigOf(t)) return false;
     const P = parts(t);
     swapEl(root.querySelector('.plt-chips'), P.chips, P.chips, bindChips);
     swapEl(root.querySelector('#pltHead'), P.head, headKey(P.head), bindHead);
