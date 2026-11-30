@@ -42,6 +42,49 @@ const writeSources = (sources) => {
   fs.renameSync(tmp, SOURCES_PATH);
 };
 const SETTINGS_PATH = path.join(__dirname, 'data', 'settings.json');
+// 저장한 URL (파워링크 분석기 · 순위 추적 · 브리프 · 카피 · 목업 공통). data 폴더는 정한 파일만 GitHub에 올리므로 이 파일은 안 올라감
+const URLBOOK_PATH = path.join(__dirname, 'data', 'url-book.json');
+const readUrlBook = () => { try { const j = JSON.parse(fs.readFileSync(URLBOOK_PATH, 'utf8')); return Array.isArray(j.items) ? j.items : []; } catch { return []; } };
+function urlBookOp(b) {
+  const items = readUrlBook();
+  const fail = (status, msg) => { const e = new Error(msg); e.status = status; throw e; };
+  const cleanName = (v) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, 40);
+  const cleanUrls = (v) => [...new Set((Array.isArray(v) ? v : String(v ?? '').split(/[\s,]+/)).map((x) => String(x).trim())
+    .filter((x) => x && x.length <= 500 && !/\s/.test(x) && !/^(javascript|data|vbscript|file):/i.test(x)))].slice(0, 20);
+  const keyOf = (urls) => urls.map((x) => x.replace(/^https?:\/\//i, '').replace(/\/+$/, '').toLowerCase()).sort().join('\n');
+  const find = (id) => items.find((x) => x.id === String(id || '')) || fail(404, '없는 항목이에요 (다른 창에서 지웠을 수 있어요)');
+  const op = String(b?.op || '');
+  let extra = {};
+  if (op === 'save') {
+    const urls = cleanUrls(b.urls);
+    if (!urls.length) fail(400, '저장할 URL이 없어요');
+    const name = cleanName(b.name) || urls[0].replace(/^https?:\/\//i, '').split(/[/?#]/)[0].slice(0, 40);
+    const same = items.find((x) => x.name.toLowerCase() === name.toLowerCase());
+    const dup = items.find((x) => keyOf(x.urls) === keyOf(urls));
+    if (same) { same.urls = urls; same.usedAt = Date.now(); extra = { updated: same.id }; }
+    else if (dup) return { items, dup: dup.name, id: dup.id };
+    else {
+      if (items.length >= 300) fail(400, '저장한 URL이 300개예요. 안 쓰는 것을 지워 주세요');
+      const it = { id: 'u' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), name, urls, at: Date.now(), usedAt: 0 };
+      items.push(it); extra = { added: it.id };
+    }
+  } else if (op === 'rename') {
+    const it = find(b.id), name = cleanName(b.name);
+    if (!name) fail(400, '이름을 넣어 주세요');
+    if (items.some((x) => x !== it && x.name.toLowerCase() === name.toLowerCase())) fail(409, '같은 이름이 이미 있어요');
+    it.name = name;
+  } else if (op === 'del') {
+    const i = items.findIndex((x) => x.id === String(b.id || ''));
+    if (i < 0) fail(404, '없는 항목이에요 (다른 창에서 지웠을 수 있어요)');
+    items.splice(i, 1);
+  } else if (op === 'use') {
+    find(b.id).usedAt = Date.now();
+  } else fail(400, '알 수 없는 요청이에요');
+  fs.mkdirSync(path.dirname(URLBOOK_PATH), { recursive: true });
+  fs.writeFileSync(URLBOOK_PATH + '.tmp', JSON.stringify({ updatedAt: new Date().toISOString(), items }));
+  fs.renameSync(URLBOOK_PATH + '.tmp', URLBOOK_PATH);
+  return { items, ...extra };
+}
 const BULK_DIR = path.join(__dirname, 'data', 'bulk-history'); // 대량 분석 내역 (탭 하나 = 파일 하나)
 const BULK_INDEX = path.join(BULK_DIR, 'index.json');
 const COPY_STORE = createStore(path.join(__dirname, 'data', 'copy-projects'), copyMeta); // AI 카피 생성기 탭
@@ -1766,6 +1809,11 @@ const server = http.createServer(async (req, res) => {
       const source = { id, name, keywords, addedAt: Date.now() };
       writeSources([...sources, source]);
       return send(res, 200, { ok: true, source });
+    }
+    if (u.pathname === '/api/url-book') {
+      if (req.method === 'GET') return send(res, 200, { items: readUrlBook() });
+      if (req.method !== 'POST') return send(res, 405, { error: 'GET 또는 POST로 보내주세요' });
+      try { return send(res, 200, urlBookOp(await readBody(req))); } catch (e) { return send(res, e.status || 400, { error: e.message }); }
     }
     if (u.pathname === '/api/sources') {
       if (req.method === 'GET') {

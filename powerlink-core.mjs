@@ -338,7 +338,7 @@ export function createPowerlink({ dataDir, adRequest, hasAd, getRules }) {
     clearTimeout(saveT.get(j.id));
     if (now) w(); else saveT.set(j.id, setTimeout(w, 1500));
   }
-  const meta = (j) => ({ id: j.id, name: j.name, custom: !!j.custom, pinned: !!j.pinned, parentId: j.parentId || null, thread: j.thread || 0, createdAt: j.createdAt, updatedAt: j.updatedAt, status: j.status, purged: !!j.purged, total: j.rows.filter((r) => r.on !== false).length, done: j.rows.filter((r) => r.on !== false && r.done).length, devices: j.devices, period: j.report?.period || null });
+  const meta = (j) => ({ id: j.id, name: j.name, urls: j.urls || [], custom: !!j.custom, pinned: !!j.pinned, parentId: j.parentId || null, thread: j.thread || 0, createdAt: j.createdAt, updatedAt: j.updatedAt, status: j.status, purged: !!j.purged, total: j.rows.filter((r) => r.on !== false).length, done: j.rows.filter((r) => r.on !== false && r.done).length, devices: j.devices, period: j.report?.period || null });
   function list() {
     const out = [];
     for (const d of fs.readdirSync(ROOT)) { if (!okId(d)) continue; const j = load(d); if (j) out.push(meta(j)); }

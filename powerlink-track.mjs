@@ -347,7 +347,7 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
         const on = [...T.values()].filter((t) => t.on);
         const base = { now: Date.now(), pauseUntil: lim.pauseUntil > Date.now() ? lim.pauseUntil : 0, on: on.length,
           onKw: on.reduce((n, t) => n + t.items.filter((i) => i.on !== false).length * t.devices.length, 0), events: since ? eventsSince(since) : [] };
-        if (u.searchParams.get('lite') === '1') return send(res, 200, { ...base, names: on.map((t) => t.name) });
+        if (u.searchParams.get('lite') === '1') return send(res, 200, { ...base, names: on.map((t) => t.name), ...(u.searchParams.get('urls') === '1' ? { urlSets: [...T.values()].map((t) => ({ name: t.name, urls: t.urls, at: t.updatedAt || t.createdAt })) } : {}) });
         kickPos();
         return send(res, 200, { ...base, trackers: [...T.values()].sort((a, b) => b.createdAt - a.createdAt).map((t) => view(t)) });
       }

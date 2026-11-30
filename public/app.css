@@ -1097,3 +1097,21 @@ table.rel.plt tr.plt-drop-b td{box-shadow:inset 0 2px 0 var(--accent)}
 table.rel.plt tr.plt-drop-a td{box-shadow:inset 0 -2px 0 var(--accent)}
 table.rel.plt tr.plt-drop-b td.plt-pin2{box-shadow:inset 0 2px 0 var(--accent),inset -1px 0 0 var(--border)}
 table.rel.plt tr.plt-drop-a td.plt-pin2{box-shadow:inset 0 -2px 0 var(--accent),inset -1px 0 0 var(--border)}
+
+/* 저장한 URL (urlbook.js) */
+.ub-bar{display:flex;justify-content:flex-end;margin-top:3px}
+.mk-f > .ub-bar{margin-top:0}
+.ub-btn{border:0;background:none;padding:2px 6px;font:inherit;font-size:12px;font-weight:500;color:var(--muted-fg);cursor:pointer;border-radius:6px;white-space:nowrap}
+.ub-btn:hover,.ub-btn.on{color:var(--accent);background:color-mix(in oklab,var(--accent) 8%,transparent)}
+.ub-pop{position:fixed;z-index:205;width:min(460px,calc(100vw - 24px));max-height:min(440px,72vh);overflow:auto;background:var(--background);color:var(--foreground);border:1px solid var(--border);border-radius:12px;box-shadow:var(--shadow-lg);padding:10px;font-size:13px;font-weight:400;text-align:left}
+.ub-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 2px 6px}
+.ub-item{display:flex;align-items:center;gap:2px;border-radius:8px}
+.ub-item:hover{background:var(--muted)}
+.ub-use{flex:1;min-width:0;display:flex;flex-direction:column;align-items:flex-start;gap:1px;border:0;background:none;padding:6px 8px;text-align:left;font:inherit;color:var(--foreground);cursor:pointer;border-radius:8px}
+.ub-use b{font-weight:600}
+.ub-use span{font-size:12px;color:var(--muted-fg);max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ub-mini{border:0;background:none;color:var(--muted-fg);font:inherit;font-size:12px;padding:4px 7px;border-radius:6px;cursor:pointer;white-space:nowrap}
+.ub-mini:hover{color:var(--foreground);background:color-mix(in oklab,var(--muted) 60%,var(--border))}
+.ub-sub{font-size:12px;margin:10px 4px 4px}
+.ub-empty{padding:8px;font-size:12.5px;line-height:1.6}
+.ub-foot{font-size:11.5px;margin:8px 4px 0}
