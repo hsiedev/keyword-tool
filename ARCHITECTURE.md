@@ -34,7 +34,7 @@ start.bat → server.mjs (127.0.0.1:8787)
 | 키워드 중복 검사 | `public/dedup.js`, `public/ai.js`, `/api/sources` | TXT·CSV·XLSX에서 열을 선택하고, 정규화·어순·포함 관계·한 글자 차이를 옵션에 따라 검사한다. 남긴 키워드를 내보내거나 대량 분석으로 보낸다. 기존 목록은 서버에도 저장할 수 있다. |
 | 대량 분석 | `public/bulk.js`, `/api/bulk-stream`, `/api/bulk-history` | 파일·붙여넣기 → 공백 제거·대소문자 무시 중복 제거 → 회차별 조회 → 한 내역 탭에 합산. 검색량은 5개씩, 입찰가는 선택적으로 묶어서, 블로그는 선택적으로 키워드별 조회. 정렬·필터·AI 재검증, XLSX·CSV·TXT 내보내기를 제공한다. |
 | Google 모드 | `public/google.js`, `google-core.mjs`, `/api/google/*` | Google·YouTube 자동완성, 비공식 Google Trends, 키워드 플래너·트렌드 CSV 가져오기. Google Ads API 연동이 아니고, 비공식 조회 실패 시 가져온 데이터를 활용한다. |
-| 파워링크 순위 추적 | `public/pl-track.js`, `powerlink-track.mjs`, `/api/pl/track*` | 켜 둔 추적을 서버가 정해진 간격으로 확인. 목표·입찰가 기록·알림·그래프·엑셀. |
+| 파워링크 순위 추적 | `public/pl-track.js`, `powerlink-track.mjs`, `track-report.mjs`, `/api/pl/track*` | 켜 둔 추적을 서버가 정해진 간격으로 확인. 목표·입찰가 기록·알림·그래프·엑셀. |
 | 파워링크 분석 | `public/pl.js`, `powerlink-core.mjs`, `powerlink-compare.mjs`, `/api/pl/*` | PC·모바일 순위 HTML에서 광고 URL을 읽고 내 광고를 일치 수준별로 찾는다. Edge/Chrome을 CDP로 제어해 캡처하고, 입찰가·성과 추정, 사진 포함 엑셀을 제공한다. 서버가 작업을 관리하고 완료 키워드 기준으로 이어간다. 저장된 두 분석의 실적 기간을 비교할 수 있다. |
 | AI 광고 카피 | `public/copy.js`, `copy-core.mjs`, `/api/copy/*`, `/api/copy-projects` | 경쟁 파워링크 문구를 참고해 카피 생성·다시 쓰기·재검증을 실행한다. 글자 수 등은 공용 `public/copy-spec.js`가 실제 계산한다. 프로젝트를 저장하고 목업으로 보낼 수 있다. |
 | 광고 목업 | `public/admock.js`, `copy-core.mjs`, `/api/ad-mock` | 광고 유형별 템플릿·확장소재를 조합해 화면을 미리 보고 PNG로 저장한다. 광고 집행 기능은 아니다. |
@@ -110,6 +110,10 @@ start.bat → server.mjs (127.0.0.1:8787)
 ### 파워링크 순위 추적 (powerlink-track.mjs · public/pl-track.js)
 
 서버가 1.5초마다 켜진 추적을 하나씩 돌며, 차례가 된 것만 `PL.rankOnce`(광고 더보기 HTML 1회, 캡처 없음)로 확인한다. `powerlink-core.mjs`의 `gate(stop)`·`getHtml(url, ua, stop)`은 분석과 추적이 같은 검색 간격·제한 대기(`pauseUntil`)를 공유하고, 각자의 멈춤 조건만 다르다. 추적 상태 판정(`judge`)은 hit / show / gone 가운데 같은 값이 2번 연속일 때 바뀐 것으로 보고, 첫 확인은 기준만 잡는다. 바뀌면 `events`(최근 100개)에 쌓고, 화면은 `/api/pl/track?lite=1&since=`로 15초마다 읽어 알린다. 입찰가 기록은 `focus[key]`(20분, 1분 간격)를 켠다. 시간대(`sched.mode=hours`)는 서버 PC 시각 기준이며, 자정을 넘는 구간도 된다. `/api/restart`는 추적 때문에 막지 않는다(다시 켜면 `on`인 추적을 이어감).
+
+### 순위 추적 입찰 조정 현황 엑셀 (track-report.mjs)
+
+`GET /api/pl/track/report?id=<id|all>&from=YYYY-MM-DD&to=YYYY-MM-DD&all=1|0`. `bidReport(t, pts, {from, to, all})`가 하루 단위로 줄을 만든다: 입찰가 기록(`bids`, `dev: both`는 추적 기기마다)을 키워드·기기별 시각순으로 놓고, 기존 입찰가 = 바로 앞 기록 또는 `bid0`, 기존 순위 = 기록 직전 24시간 안 마지막 확인, 변경 순위 = 기록 뒤 그날(다음 기록 전까지) 마지막 확인, 그날 없으면 다음 첫 확인. `all`이면 그날 확인 기록이 있는데 바꾸지 않은 키워드도 한 줄(변경 칸 '-'). 줄 순서는 날짜 → 추적 키워드 순서 → 기기 → 시각. 확인 기록은 `from - 24시간`부터 지금까지 읽는다. `buildBidXlsx`는 사용자 양식(구글 시트 내보내기) 서식을 그대로 쓴다: Arial 10, B2 제목 15 굵게, 마지막 열 3행 '최신화', 4행 검정 바탕 흰 굵은 머리글, 연회색(CCCCCC) 얇은 테두리, 날짜 `yyyy-mm-dd`, 금액 `#,##0`, 눈금선 끔, 필터(`_xlnm._FilterDatabase`). zip은 `powerlink-core.mjs`의 `zip`을 같이 쓴다.
 
 ### 열 맞춤 설정 통일 (tablecols.js)
 
