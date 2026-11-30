@@ -35,8 +35,11 @@
   async function refresh(force) {
     if (S.busy && !force) return;
     S.busy = true;
+    const ver = S.ver || 0;
     try {
       const j = await api('/api/pl/track');
+      // 그사이 줄 순서를 바꿨으면 이 응답(예전 순서)은 버림
+      if ((S.ver || 0) !== ver) return;
       S.list = j.trackers || []; S.pause = j.pauseUntil || 0; S.onCount = j.on || 0; S.onKw = j.onKw || 0; S.loaded = true; S.err = '';
       if (!S.list.some((t) => t.id === S.sel)) S.sel = S.list[0]?.id || '';
       sideBadge();
@@ -50,19 +53,94 @@
     const root = S.root;
     if (!root?.isConnected) return;
     if (S.edit) { if (!soft || !root.querySelector('#pltForm')) { root.innerHTML = formHTML(); bindForm(); } return; }
-    // 표의 목표 칸에 입력 중이면 통째로 다시 그리지 않음 (상태 줄만)
+    // 표의 목표 칸에 입력 중이거나 줄을 끄는 중이면 표는 그대로 두고 상태 줄만
     const ae = document.activeElement;
-    const typing = (root.contains(ae) && (ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT' || (ae.tagName === 'INPUT' && !/checkbox|radio|button/.test(ae.type)))) || Date.now() < S.hold;
-    if (soft && typing) { const h = root.querySelector('#pltHead'); if (h && cur()) h.outerHTML = headHTML(cur()); bindHead(); return; }
+    const typing = (root.contains(ae) && (ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT' || (ae.tagName === 'INPUT' && !/checkbox|radio|button/.test(ae.type)))) || Date.now() < S.hold || S.drag;
+    if (soft && typing) { if (cur()) { const h = headHTML(cur()); swapEl(root.querySelector('#pltHead'), h, headKey(h), bindHead); } return; }
     if (!S.loaded) { root.innerHTML = '<div class="muted" style="padding:20px">불러오는 중…</div>'; return; }
     if (S.err && !S.list.length) { root.innerHTML = `<div class="card"><b>순위 추적을 불러오지 못했어요</b><div class="muted" style="margin-top:6px">${e2(S.err)}</div></div>`; return; }
     if (!S.list.length) { root.innerHTML = emptyHTML(); $('#pltNew', root).onclick = () => openForm(); return; }
     const t = cur();
-    const scroll = root.querySelector('.plt-tbl')?.scrollTop || 0;
-    root.innerHTML = `${chipsHTML()}<div class="card plt-card">${headHTML(t)}${tableHTML(t)}<div id="pltChart" class="plt-chart"></div></div>`;
-    const tb = root.querySelector('.plt-tbl'); if (tb) tb.scrollTop = scroll;
-    bindChips(); bindHead(); bindTable(t);
+    fixRow(t);
+    // 같은 추적 · 같은 줄 구성이면 바뀐 부분만 바꿔 끼움 (깜박임 · 스크롤 튐 없음)
+    if (patch(t)) return;
+    const card = root.querySelector('.plt-card'), same = !!card && card.dataset.tid === t.id;
+    const back = keepScroll(root, same);
+    const oldChart = same ? root.querySelector('#pltChart') : null;
+    const P = parts(t);
+    root.innerHTML = `${P.chips}<div class="card plt-card" data-tid="${e2(t.id)}">${P.head}<div id="pltBulkW">${P.bulk}</div><div class="tbl-wrap plt-tbl"><table class="rel plt">${P.thead}<tbody>${P.rows.join('')}</tbody></table></div><div id="pltChart" class="plt-chart"></div></div>`;
+    // 그래프는 예전 것을 그대로 붙여 둠 → 새 기록을 받는 동안 자리가 비지 않음
+    if (oldChart) root.querySelector('#pltChart').replaceWith(oldChart);
+    const q = (s) => root.querySelector(s);
+    q('.plt-chips')._h = P.chips; q('#pltHead')._h = headKey(P.head); q('#pltBulkW')._h = P.bulk; q('table.plt thead')._h = P.thead;
+    const tb = q('table.plt tbody');
+    tb._sig = sigOf(t);
+    [...tb.rows].forEach((tr, i) => (tr._h = P.rows[i]));
+    bindChips(); bindHead(); bindTable();
+    pinLeft();
+    back();
+    const w = q('.plt-tbl');
+    w.onscroll = () => w.classList.toggle('sx', w.scrollLeft > 0);
+    w.onscroll();
     chart(t);
+  }
+  const frag = (html) => { const tp = document.createElement('template'); tp.innerHTML = html.trim(); return tp.content.firstElementChild; };
+  // 상태 줄은 남은 시간 글자만 바뀌면 바꿔 끼우지 않음 (1초마다 따로 고침)
+  const headKey = (h) => h.replace(/(data-(?:next|left)="\d+">)[^<]*/g, '$1');
+  function swapEl(el, html, key, bind) {
+    if (!el || el._h === key) return;
+    const n = frag(html);
+    if (!n) return;
+    n._h = key; el.replaceWith(n); bind?.();
+  }
+  const parts = (t) => ({ chips: chipsHTML(), head: headHTML(t), bulk: bulkHTML(t), thead: theadHTML(t), rows: t.rows.map((r) => rowHTML(t, r)) });
+  // 다시 그리기 전 스크롤(표 안 세로·가로, 화면) 기억 → 그린 뒤 그대로
+  function keepScroll(root, withTable) {
+    const list = [];
+    const w = root.querySelector('.plt-tbl');
+    if (w && withTable) list.push([null, w.scrollTop, w.scrollLeft]);
+    for (let p = root.parentElement; p; p = p.parentElement) if (p.scrollTop || p.scrollLeft) list.push([p, p.scrollTop, p.scrollLeft]);
+    const se = document.scrollingElement;
+    if (se && (se.scrollTop || se.scrollLeft) && !list.some((x) => x[0] === se)) list.push([se, se.scrollTop, se.scrollLeft]);
+    return () => {
+      for (const [el, top, left] of list) {
+        const e = el || root.querySelector('.plt-tbl');
+        if (!e) continue;
+        if (e.scrollTop !== top) e.scrollTop = top;
+        if (e.scrollLeft !== left) e.scrollLeft = left;
+      }
+    };
+  }
+  function patch(t) {
+    const root = S.root, card = root.querySelector('.plt-card'), tb = root.querySelector('table.plt tbody');
+    if (!card || card.dataset.tid !== t.id || !tb || tb._sig !== sigOf(t)) return false;
+    const P = parts(t);
+    swapEl(root.querySelector('.plt-chips'), P.chips, P.chips, bindChips);
+    swapEl(root.querySelector('#pltHead'), P.head, headKey(P.head), bindHead);
+    const bw = root.querySelector('#pltBulkW');
+    if (bw && bw._h !== P.bulk) {
+      // 일괄 적용 줄에 넣어 둔 값은 그대로
+      const keep = $$('input,select', bw).map((x) => [x.id ? '#' + x.id : x.dataset.bk ? `[data-bk="${x.dataset.bk}"]` : '', x.value]).filter((x) => x[0]);
+      bw.innerHTML = P.bulk; bw._h = P.bulk;
+      for (const [sel, v] of keep) { const x = bw.querySelector(sel); if (x && v) x.value = v; }
+      bindBulk();
+    }
+    swapEl(root.querySelector('table.plt thead'), P.thead, P.thead, bindThead);
+    [...tb.rows].forEach((tr, i) => {
+      if (tr._h === P.rows[i]) return;
+      const n = frag(P.rows[i]);
+      n._h = P.rows[i]; tr.replaceWith(n); bindRows([n]);
+    });
+    pinLeft();
+    chart(t);
+    return true;
+  }
+  // 키워드 열 고정 위치 = 첫 칸(손잡이 · 체크) 너비
+  function pinLeft() {
+    const tbl = S.root?.querySelector('table.plt'), th = tbl?.querySelector('thead th.plt-pin');
+    if (!th) return;
+    const w = Math.round(th.getBoundingClientRect().width * 100) / 100;
+    if (tbl._kl !== w) { tbl._kl = w; tbl.style.setProperty('--plt-kl', w + 'px'); }
   }
   function emptyHTML() {
     return `<div class="card plt-empty">
@@ -112,9 +190,11 @@
     return null;
   }
   function spark(sp, dev) {
-    const pts = (sp || []).filter((p) => p[0] > Date.now() - 3 * 3600000);
+    // 1분 단위 시각 → 5초마다 줄을 새로 만들지 않게
+    const nowM = Math.floor(Date.now() / 60000) * 60000;
+    const pts = (sp || []).filter((p) => p[0] > nowM - 3 * 3600000);
     if (!pts.length) return '<span class="muted">—</span>';
-    const w = 96, h = 24, t0 = Date.now() - 3 * 3600000, span = 3 * 3600000;
+    const w = 96, h = 24, t0 = nowM - 3 * 3600000, span = 3 * 3600000;
     const mx = Math.max(MAXN[dev], ...pts.map((p) => p[1] || 0));
     let d = '', pen = false, dots = '', lx = null, ly = null;
     for (const [t, r] of pts) {
@@ -150,26 +230,32 @@
     const diff = base != null && v !== base ? `<div class="muted" style="font-size:11px" title="${lastBid(t, r.key, r.dev)?.bid != null ? '마지막 입찰가 기록' : '최초 입찰가'} ${n0(base)}원 대비">${v > base ? '+' : '−'}${n0(Math.abs(v - base))}원</div>` : '';
     return `<span class="muted" style="font-size:11px">${n}위</span> ${n0(v)}원${diff}`;
   }
-  function tableHTML(t) {
+  // 고른 줄(그래프)이 없어졌으면 첫 줄로, 없어진 키워드는 체크에서 뺌
+  function fixRow(t) {
     if (!S.row || !t.rows.some((r) => r.key + '|' + r.dev === S.row)) S.row = t.rows[0] ? t.rows[0].key + '|' + t.rows[0].dev : '';
-    const rows = t.rows, keys = [...new Set(rows.map((r) => r.key))];
-    for (const k of [...S.pick]) if (!keys.includes(k)) S.pick.delete(k);
+    const keys = new Set(t.rows.map((r) => r.key));
+    for (const k of [...S.pick]) if (!keys.has(k)) S.pick.delete(k);
+  }
+  const sigOf = (t) => t.rows.map((r) => r.key + '|' + r.dev).join('\n');
+  function theadHTML(t) {
+    const keys = [...new Set(t.rows.map((r) => r.key))];
     const allOn = keys.length > 0 && keys.every((k) => S.pick.has(k));
     const posHead = `<select id="pltPosN" class="plt-posn" title="네이버 검색광고 API 순위별 평균 입찰가 (최근 4주) · 어느 순위를 볼지">${[['t', '목표 순위'], ...Array.from({ length: 10 }, (_, i) => [String(i + 1), i + 1 + '위'])].map(([v, nm]) => `<option value="${v}" ${S.posN === v ? 'selected' : ''}>${nm}</option>`).join('')}</select> 평균 입찰가`;
-    return `${bulkHTML(t)}<div class="tbl-wrap plt-tbl"><table class="rel plt"><thead><tr><th style="width:30px"><input type="checkbox" id="pltAll" ${allOn ? 'checked' : ''} title="전체 선택 · 다시 누르면 전체 해제"></th><th class="l">키워드</th><th class="l">기기</th><th title="키워드마다 추적 켜기/끄기 (PC·모바일 같이)">추적</th><th>지금</th><th>직전 대비</th><th>목표</th><th>${posHead}</th><th class="l">최근 3시간</th><th>확인</th><th title="키워드 파일·분석에서 가져온 처음 입찰가">최초 입찰가</th><th class="l">입찰가 기록</th></tr></thead><tbody>
-      ${rows.map((r) => {
-        const k = r.key + '|' + r.dev, hit = r.r != null && r.target && r.r <= r.target;
-        let ch = '<span class="muted">—</span>';
-        if (r.on && r.at && r.prevAt) {
-          if (r.r != null && r.prev != null) ch = r.r < r.prev ? `<span class="plt-up">▲${r.prev - r.r}</span>` : r.r > r.prev ? `<span class="plt-down">▼${r.r - r.prev}</span>` : '<span class="muted">그대로</span>';
-          else if (r.r == null && r.prev != null) ch = '<span class="plt-down">사라짐</span>';
-          else if (r.r != null && r.prev == null) ch = '<span class="plt-up">다시 보임</span>';
-        }
-        const b = lastBid(t, r.key, r.dev);
-        const now = !r.on ? `<span class="muted" title="${r.at ? '마지막 ' + clock(r.at) + ' ' + rankText(r.r, r.dev) : ''}">꺼짐</span>` : r.at ? `<span class="plt-rk ${r.r == null || r.r > MAXN[r.dev] ? 'dim' : hit ? 'ok' : ''}">${rankText(r.r, r.dev)}</span>` : '<span class="muted">아직</span>';
-        return `<tr data-row="${e2(k)}" class="${k === S.row ? 'sel' : ''} ${r.on ? '' : 'plt-off'}">
-          <td><input type="checkbox" data-pick="${e2(r.key)}" ${S.pick.has(r.key) ? 'checked' : ''} title="체크하면 위에서 한 번에 바꿀 수 있어요"></td>
-          <td class="l"><b>${e2(r.kw)}</b>${r.focus ? ' <span class="plt-tag" title="입찰가 기록 뒤 20분 동안 1분마다 확인">집중 확인</span>' : ''}</td>
+    return `<thead><tr><th class="plt-pin"><span class="plt-grip-sp"></span><input type="checkbox" id="pltAll" ${allOn ? 'checked' : ''} title="전체 선택 · 다시 누르면 전체 해제"></th><th class="l plt-pin2">키워드</th><th class="l">기기</th><th title="키워드마다 추적 켜기/끄기 (PC·모바일 같이)">추적</th><th>지금</th><th>직전 대비</th><th>목표</th><th>${posHead}</th><th class="l">최근 3시간</th><th>확인</th><th title="키워드 파일·분석에서 가져온 처음 입찰가">최초 입찰가</th><th class="l">입찰가 기록</th></tr></thead>`;
+  }
+  function rowHTML(t, r) {
+    const k = r.key + '|' + r.dev, hit = r.r != null && r.target && r.r <= r.target;
+    let ch = '<span class="muted">—</span>';
+    if (r.on && r.at && r.prevAt) {
+      if (r.r != null && r.prev != null) ch = r.r < r.prev ? `<span class="plt-up">▲${r.prev - r.r}</span>` : r.r > r.prev ? `<span class="plt-down">▼${r.r - r.prev}</span>` : '<span class="muted">그대로</span>';
+      else if (r.r == null && r.prev != null) ch = '<span class="plt-down">사라짐</span>';
+      else if (r.r != null && r.prev == null) ch = '<span class="plt-up">다시 보임</span>';
+    }
+    const b = lastBid(t, r.key, r.dev);
+    const now = !r.on ? `<span class="muted" title="${r.at ? '마지막 ' + clock(r.at) + ' ' + rankText(r.r, r.dev) : ''}">꺼짐</span>` : r.at ? `<span class="plt-rk ${r.r == null || r.r > MAXN[r.dev] ? 'dim' : hit ? 'ok' : ''}">${rankText(r.r, r.dev)}</span>` : '<span class="muted">아직</span>';
+    return `<tr data-row="${e2(k)}" data-key="${e2(r.key)}" class="${k === S.row ? 'sel' : ''} ${r.on ? '' : 'plt-off'}">
+          <td class="plt-pin"><span class="plt-grip" title="끌어서 순서 바꾸기 · 체크한 키워드가 여럿이면 같이 옮겨요">⠿</span><input type="checkbox" data-pick="${e2(r.key)}" ${S.pick.has(r.key) ? 'checked' : ''} title="체크하면 위에서 한 번에 바꿀 수 있어요"></td>
+          <td class="l plt-pin2"><b>${e2(r.kw)}</b>${r.focus ? ' <span class="plt-tag" title="입찰가 기록 뒤 20분 동안 1분마다 확인">집중 확인</span>' : ''}</td>
           <td class="l muted">${DEVN[r.dev]}</td>
           <td class="plt-swc"><input type="checkbox" class="sw" data-onkey="${e2(r.key)}" ${r.on ? 'checked' : ''} title="${r.on ? '추적 끄기' : '추적 켜기'} (${e2(r.kw)} · PC·모바일 같이)"></td>
           <td>${now}</td><td>${ch}</td>
@@ -179,7 +265,6 @@
           <td class="muted" title="${r.at ? '확인 ' + r.n + '번' : ''}">${r.at ? clock(r.at) : ''}</td>
           <td>${r.bid0 != null ? n0(r.bid0) + '원' : '<span class="muted">—</span>'}</td>
           <td class="l">${b ? `<span class="plt-bid" title="${e2(b.note || '')}">${dayClock(b.at)} · ${b.bid == null ? '메모' : n0(b.bid) + '원'}${b.bid != null && r.bid0 != null && b.bid !== r.bid0 ? ` <span class="${b.bid > r.bid0 ? 'plt-up' : 'plt-down'}">(${b.bid > r.bid0 ? '+' : '−'}${n0(Math.abs(b.bid - r.bid0))})</span>` : ''}</span> ` : ''}<button class="btn sm" data-bid="${e2(r.key)}" data-dev="${r.dev}">+ 기록</button></td></tr>`;
-      }).join('')}</tbody></table></div>`;
   }
 
   // ---------------------------------------------------------------- 그래프 (고른 줄)
@@ -190,11 +275,16 @@
     const r = t.rows.find((x) => x.key === key && x.dev === dev);
     if (!r) return;
     const want = `${t.id}|${S.row}|${S.range}|${r.at || 0}|${t.bids.length}`;
+    let fresh = false;
     if (S.ptsKey !== want) {
-      try { const j = await api(`/api/pl/track/points?id=${encodeURIComponent(t.id)}&key=${encodeURIComponent(key)}&dev=${dev}&range=${S.range}`); S.pts = j; S.ptsKey = want; }
+      try { const j = await api(`/api/pl/track/points?id=${encodeURIComponent(t.id)}&key=${encodeURIComponent(key)}&dev=${dev}&range=${S.range}`); S.pts = j; S.ptsKey = want; fresh = true; }
       catch (e) { box.innerHTML = `<div class="muted">${e2(e.message)}</div>`; return; }
     }
     if (!box.isConnected) return;
+    // 같은 기록 · 같은 너비면 다시 그리지 않음 (1분마다는 새로: 시간축)
+    const ck = [want, box.clientWidth, r.target || '', Math.floor(Date.now() / 60000), document.documentElement.className, document.documentElement.dataset.theme || '', document.body.className.replace('plt-dragging-on', '')].join('|');
+    if (!fresh && box._ck === ck) return;
+    box._ck = ck;
     const P = S.pts, pts = P.pts || [];
     const seen = pts.filter((p) => p[1] != null).map((p) => p[1]);
     const miss = pts.length - seen.length;
@@ -308,66 +398,155 @@
     try { const j = await api('/api/pl/track/bulk', { id: t.id, keys: [...S.pick], ...body }); toast(msg(j), j.skipped?.length && !j.bids ? 'warn' : 'ok', 7000); S.ptsKey = ''; await refresh(true); return j; }
     catch (e) { toast(e.message, 'warn'); }
   }
-  function bindTable(t) {
-    $$('tr[data-row]', S.root).forEach((tr) => (tr.onclick = (e) => {
-      if (e.target.closest('input,button,select,label')) return;
-      S.row = tr.dataset.row; S.ptsKey = '';
-      $$('tr[data-row]', S.root).forEach((x) => x.classList.toggle('sel', x === tr));
-      chart(t);
-    }));
-    // 목표 순위 (줄마다): 화살표는 멈춘 뒤 0.7초에 저장, 직접 쓰면 칸을 벗어날 때 저장
-    const saveTarget = async (inp) => {
-      clearTimeout(inp._t);
-      const v = inp.value.trim();
-      if (v === (inp.dataset.saved ?? inp.defaultValue)) return;
-      inp.dataset.saved = v;
-      try { await api('/api/pl/track/target', { id: t.id, key: inp.dataset.tg, dev: inp.dataset.dev, value: v }); toast(v ? `목표 ${v}위로 정했어요` : '목표를 지웠어요', 'ok'); S.ptsKey = ''; }
-      catch (e) { toast(e.message, 'warn'); }
-      S.hold = Date.now() + 600; setTimeout(() => refresh(true), 700);
-    };
-    bindSteps($('.plt-tbl', S.root), (inp) => { clearTimeout(inp._t); inp._t = setTimeout(() => saveTarget(inp), 700); });
-    $$('[data-tg]', S.root).forEach((inp) => { inp.onchange = () => saveTarget(inp); });
-    // 체크 · 전체 선택 (다시 누르면 전체 해제)
-    $$('[data-pick]', S.root).forEach((c) => (c.onchange = () => { if (c.checked) S.pick.add(c.dataset.pick); else S.pick.delete(c.dataset.pick); clearTimeout(S.pickT); S.pickT = setTimeout(() => draw(), 0); })); // Shift로 여러 줄을 한 번에 체크해도 한 번만 다시 그림
+  // 표 동작: 줄을 바꿔 끼워도 다시 붙일 수 있게 나눔 · 누를 때의 추적(cur)을 씀
+  // 목표 순위 (줄마다): 화살표는 멈춘 뒤 0.7초에 저장, 직접 쓰면 칸을 벗어날 때 저장
+  async function saveTarget(inp) {
+    clearTimeout(inp._t);
+    const t = cur(), v = inp.value.trim();
+    if (!t || v === (inp.dataset.saved ?? inp.defaultValue)) return;
+    inp.dataset.saved = v;
+    try { await api('/api/pl/track/target', { id: t.id, key: inp.dataset.tg, dev: inp.dataset.dev, value: v }); toast(v ? `목표 ${v}위로 정했어요` : '목표를 지웠어요', 'ok'); S.ptsKey = ''; }
+    catch (e) { toast(e.message, 'warn'); }
+    S.hold = Date.now() + 600; setTimeout(() => refresh(true), 700);
+  }
+  function bindThead() {
+    // 전체 선택 (다시 누르면 전체 해제)
     const all = $('#pltAll', S.root);
-    if (all) all.onchange = () => { const keys = [...new Set(t.rows.map((r) => r.key))]; if (keys.every((k) => S.pick.has(k))) S.pick.clear(); else keys.forEach((k) => S.pick.add(k)); draw(); };
-    // 키워드마다 추적 켜기/끄기
-    $$('[data-onkey]', S.root).forEach((c) => (c.onchange = async () => {
-      const it = t.items.find((i) => i.key === c.dataset.onkey);
-      try { await api('/api/pl/track/bulk', { id: t.id, keys: [c.dataset.onkey], on: c.checked }); toast(`'${it?.kw || ''}' 추적을 ${c.checked ? '켰어요' : '껐어요'}`, 'ok'); }
-      catch (e) { toast(e.message, 'warn'); }
-      refresh(true);
-    }));
-    // 평균 입찰가 볼 순위 · 새로 받기
+    if (all) all.onchange = () => { const keys = [...new Set((cur()?.rows || []).map((r) => r.key))]; if (keys.every((k) => S.pick.has(k))) S.pick.clear(); else keys.forEach((k) => S.pick.add(k)); draw(); };
+    // 평균 입찰가 볼 순위
     const pn = $('#pltPosN', S.root);
     if (pn) { pn.onclick = (e) => e.stopPropagation(); pn.onchange = () => { S.posN = pn.value; localStorage.setItem('pltPosN', S.posN); pn.blur(); draw(); }; }
+  }
+  function bindBulk() {
     const pr = $('#pltPosRe', S.root);
-    if (pr) pr.onclick = async () => { pr.disabled = true; try { await api('/api/pl/track/posbids', { id: t.id }); toast('순위별 평균 입찰가를 새로 받았어요', 'ok'); } catch (e) { toast(e.message, 'warn'); } refresh(true); };
+    if (pr) pr.onclick = async () => { const t = cur(); pr.disabled = true; try { await api('/api/pl/track/posbids', { id: t.id }); toast('순위별 평균 입찰가를 새로 받았어요', 'ok'); } catch (e) { toast(e.message, 'warn'); } refresh(true); };
     // 일괄 적용 줄
     const bar = $('#pltBulk', S.root);
-    if (bar) {
-      bindSteps(bar);
-      const mode = $('#pbkMode', bar);
-      const showMode = () => { $('#pbkRank', bar).classList.toggle('hidden', mode.value !== 'rank'); $('#pbkWon', bar).classList.toggle('hidden', mode.value !== 'fixed'); };
-      mode.onchange = showMode; showMode();
-      $('#pbkClr', bar).onclick = () => { S.pick.clear(); draw(); };
-      $('#pbkT', bar).onclick = () => {
-        const target = {};
-        $$('[data-bk]', bar).forEach((inp) => { if (inp.value.trim()) target[inp.dataset.bk] = inp.value.trim(); });
-        if (!Object.keys(target).length) return toast('목표 순위를 넣어 주세요 (▲▼ 또는 숫자)', 'warn');
-        bulk(t, { target }, (j) => `목표 순위를 ${Object.entries(target).map(([d, v]) => (t.devices.length > 1 ? DEVN[d] + ' ' : '') + v + '위').join(' · ')}로 정했어요 (${S.pick.size}개 키워드)`);
+    if (!bar) return;
+    bindSteps(bar);
+    const mode = $('#pbkMode', bar);
+    const showMode = () => { $('#pbkRank', bar).classList.toggle('hidden', mode.value !== 'rank'); $('#pbkWon', bar).classList.toggle('hidden', mode.value !== 'fixed'); };
+    mode.onchange = showMode; showMode();
+    $('#pbkClr', bar).onclick = () => { S.pick.clear(); draw(); };
+    $('#pbkT', bar).onclick = () => {
+      const t = cur(), target = {};
+      $$('[data-bk]', bar).forEach((inp) => { if (inp.value.trim()) target[inp.dataset.bk] = inp.value.trim(); });
+      if (!Object.keys(target).length) return toast('목표 순위를 넣어 주세요 (▲▼ 또는 숫자)', 'warn');
+      bulk(t, { target }, (j) => `목표 순위를 ${Object.entries(target).map(([d, v]) => (t.devices.length > 1 ? DEVN[d] + ' ' : '') + v + '위').join(' · ')}로 정했어요 (${S.pick.size}개 키워드)`);
+    };
+    $('#pbkB', bar).onclick = async () => {
+      const t = cur(), m = mode.value, rank = $('#pbkRank', bar).value, value = $('#pbkWon', bar).value.trim();
+      if (m === 'fixed' && !value) return toast('입찰가를 넣어 주세요', 'warn');
+      const what = m === 'target' ? '각 키워드 목표 순위의 평균 입찰가' : m === 'rank' ? rank + '위 평균 입찰가' : n0(value) + '원';
+      if (!(await uiConfirm(`체크한 ${S.pick.size}개 키워드에 ${what}를 입찰가 기록으로 남길까요?\n네이버 광고관리에서 입찰가를 이 값으로 바꾼 뒤 누르세요. 이 화면은 실제 입찰가를 바꾸지 않아요.`, { ok: '일괄 적용', danger: false }))) return;
+      bulk(t, { bid: { mode: m, rank, value, focus: true } }, (j) => `${j.bids}개 기록했어요${j.skipped.length ? ` · ${j.skipped.length}개 건너뜀 (${j.skipped.slice(0, 3).join(', ')}${j.skipped.length > 3 ? ' …' : ''})` : ''}${j.focus === 'focus' ? ' · 20분 동안 1분마다 확인해요' : j.focus === 'round' ? ' · 바로 한 바퀴 확인해요' : ''}`);
+    };
+    $('#pbkOn', bar).onclick = () => bulk(cur(), { on: true }, (j) => `${S.pick.size}개 키워드 추적을 켰어요`);
+    $('#pbkOff', bar).onclick = () => bulk(cur(), { on: false }, (j) => `${S.pick.size}개 키워드 추적을 껐어요`);
+  }
+  function bindRows(trs) {
+    for (const tr of trs) {
+      // 줄 누르면 아래 그래프
+      tr.onclick = (e) => {
+        if (e.target.closest('input,button,select,label,.plt-grip') || Date.now() - (S.dragEnd || 0) < 300) return;
+        S.row = tr.dataset.row; S.ptsKey = '';
+        $$('tr[data-row]', S.root).forEach((x) => x.classList.toggle('sel', x.dataset.row === S.row));
+        chart(cur());
       };
-      $('#pbkB', bar).onclick = async () => {
-        const m = mode.value, rank = $('#pbkRank', bar).value, value = $('#pbkWon', bar).value.trim();
-        if (m === 'fixed' && !value) return toast('입찰가를 넣어 주세요', 'warn');
-        const what = m === 'target' ? '각 키워드 목표 순위의 평균 입찰가' : m === 'rank' ? rank + '위 평균 입찰가' : n0(value) + '원';
-        if (!(await uiConfirm(`체크한 ${S.pick.size}개 키워드에 ${what}를 입찰가 기록으로 남길까요?\n네이버 광고관리에서 입찰가를 이 값으로 바꾼 뒤 누르세요. 이 화면은 실제 입찰가를 바꾸지 않아요.`, { ok: '일괄 적용', danger: false }))) return;
-        bulk(t, { bid: { mode: m, rank, value, focus: true } }, (j) => `${j.bids}개 기록했어요${j.skipped.length ? ` · ${j.skipped.length}개 건너뜀 (${j.skipped.slice(0, 3).join(', ')}${j.skipped.length > 3 ? ' …' : ''})` : ''}${j.focus === 'focus' ? ' · 20분 동안 1분마다 확인해요' : j.focus === 'round' ? ' · 바로 한 바퀴 확인해요' : ''}`);
+      bindSteps(tr, (inp) => { clearTimeout(inp._t); inp._t = setTimeout(() => saveTarget(inp), 700); });
+      const tg = tr.querySelector('[data-tg]');
+      if (tg) tg.onchange = () => saveTarget(tg);
+      // 체크: Shift로 여러 줄을 한 번에 체크해도 한 번만 다시 그림
+      const pk = tr.querySelector('[data-pick]');
+      if (pk) pk.onchange = () => { if (pk.checked) S.pick.add(pk.dataset.pick); else S.pick.delete(pk.dataset.pick); clearTimeout(S.pickT); S.pickT = setTimeout(() => draw(), 0); };
+      // 키워드마다 추적 켜기/끄기
+      const sw = tr.querySelector('[data-onkey]');
+      if (sw) sw.onchange = async () => {
+        const t = cur(), it = t?.items.find((i) => i.key === sw.dataset.onkey);
+        try { await api('/api/pl/track/bulk', { id: t.id, keys: [sw.dataset.onkey], on: sw.checked }); toast(`'${it?.kw || ''}' 추적을 ${sw.checked ? '켰어요' : '껐어요'}`, 'ok'); }
+        catch (e) { toast(e.message, 'warn'); }
+        refresh(true);
       };
-      $('#pbkOn', bar).onclick = () => bulk(t, { on: true }, (j) => `${S.pick.size}개 키워드 추적을 켰어요`);
-      $('#pbkOff', bar).onclick = () => bulk(t, { on: false }, (j) => `${S.pick.size}개 키워드 추적을 껐어요`);
+      const bd = tr.querySelector('[data-bid]');
+      if (bd) bd.onclick = () => bidDialog(cur(), bd.dataset.bid, bd.dataset.dev);
+      const gr = tr.querySelector('.plt-grip');
+      if (gr) gr.onpointerdown = (e) => startDrag(e, tr);
     }
-    $$('[data-bid]', S.root).forEach((b) => (b.onclick = () => bidDialog(t, b.dataset.bid, b.dataset.dev)));
+  }
+  function bindTable() {
+    bindThead(); bindBulk();
+    bindRows($$('table.plt tbody tr', S.root));
+  }
+  // ⠿ 끌어서 줄 순서 바꾸기 (키워드 단위 · PC·모바일 줄은 같이). 체크한 키워드를 끌면 체크한 것 모두 같이
+  function startDrag(e, tr) {
+    if (e.button !== 0 || !tr.isConnected) return;
+    e.preventDefault(); e.stopPropagation();
+    const t = cur(), tbody = tr.parentElement, wrap = tbody.closest('.plt-tbl'), head = wrap.querySelector('thead');
+    const all = () => [...tbody.rows];
+    const order = [...new Set(all().map((x) => x.dataset.key))];
+    const key = tr.dataset.key;
+    const moving = S.pick.has(key) && S.pick.size > 1 ? order.filter((k) => S.pick.has(k)) : [key];
+    const mv = new Set(moving);
+    S.drag = true;
+    document.body.classList.add('plt-dragging-on');
+    all().forEach((x) => x.classList.toggle('plt-mv', mv.has(x.dataset.key)));
+    let drop = null, y = e.clientY, raf = 0;
+    const clear = () => all().forEach((x) => x.classList.remove('plt-drop-b', 'plt-drop-a'));
+    const mark = () => {
+      clear(); drop = null;
+      const wb = wrap.getBoundingClientRect(), top = head.getBoundingClientRect().bottom;
+      const yy = Math.max(top + 1, Math.min(wb.bottom - 1, y));
+      const groups = [];
+      for (const x of all()) {
+        const rc = x.getBoundingClientRect(), g = groups.at(-1);
+        if (g && g.key === x.dataset.key) { g.bottom = rc.bottom; g.rows.push(x); } else groups.push({ key: x.dataset.key, top: rc.top, bottom: rc.bottom, rows: [x] });
+      }
+      let g = groups.find((q) => yy >= q.top && yy <= q.bottom), after = false;
+      if (g) after = yy > (g.top + g.bottom) / 2;
+      else if (groups.length && yy > groups.at(-1).bottom) { g = groups.at(-1); after = true; }
+      if (!g || mv.has(g.key)) return;
+      drop = { key: g.key, after };
+      (after ? g.rows.at(-1) : g.rows[0]).classList.add(after ? 'plt-drop-a' : 'plt-drop-b');
+    };
+    // 표 위·아래 끝에 가까우면 저절로 넘김
+    const loop = () => {
+      const wb = wrap.getBoundingClientRect(), top = head.getBoundingClientRect().bottom, edge = 28;
+      let d = 0;
+      if (y < top + edge) d = -Math.min(18, Math.ceil((top + edge - y) / 3));
+      else if (y > wb.bottom - edge) d = Math.min(18, Math.ceil((y - (wb.bottom - edge)) / 3));
+      if (d) { const was = wrap.scrollTop; wrap.scrollTop += d; if (wrap.scrollTop !== was) mark(); }
+      raf = requestAnimationFrame(loop);
+    };
+    const move = (ev) => { y = ev.clientY; mark(); };
+    const end = (ev) => {
+      cancelAnimationFrame(raf);
+      removeEventListener('pointermove', move, true); removeEventListener('pointerup', end, true); removeEventListener('pointercancel', end, true); removeEventListener('keydown', esc, true);
+      document.body.classList.remove('plt-dragging-on');
+      clear(); all().forEach((x) => x.classList.remove('plt-mv'));
+      S.drag = false; S.dragEnd = Date.now();
+      if (!drop || ev === 'cancel' || ev?.type === 'pointercancel') return;
+      const rest = order.filter((k) => !mv.has(k));
+      const at = rest.indexOf(drop.key) + (drop.after ? 1 : 0);
+      const next = [...rest.slice(0, at), ...moving, ...rest.slice(at)];
+      if (next.join('\n') !== order.join('\n')) reorder(t, next);
+    };
+    const esc = (ev) => { if (ev.key === 'Escape') { ev.preventDefault(); drop = null; end('cancel'); } };
+    addEventListener('pointermove', move, true); addEventListener('pointerup', end, true); addEventListener('pointercancel', end, true); addEventListener('keydown', esc, true);
+    raf = requestAnimationFrame(loop);
+    mark();
+  }
+  // 화면에서 먼저 옮기고 서버에 순서 저장 (그사이 받은 예전 순서 응답은 버림)
+  async function reorder(t, keys) {
+    S.ver = (S.ver || 0) + 1;
+    const pos = new Map(keys.map((k, i) => [k, i])), by = (k) => pos.get(k) ?? 1e9;
+    const tb = S.root?.querySelector('table.plt tbody');
+    if (tb) [...tb.rows].sort((a, b) => by(a.dataset.key) - by(b.dataset.key)).forEach((x) => tb.appendChild(x));
+    t.items.sort((a, b) => by(a.key) - by(b.key));
+    t.rows.sort((a, b) => by(a.key) - by(b.key));
+    if (tb) tb._sig = sigOf(t);
+    try { await api('/api/pl/track/order', { id: t.id, keys }); toast('순서를 바꿨어요', 'ok', 1800); }
+    catch (e) { toast(e.message, 'warn'); S.ver++; }
+    refresh(true);
   }
   // 엑셀 내려받기: 입찰 조정 현황(사용자 양식) / 확인 기록 전체
   function xlsxDialog(t) {

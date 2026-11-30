@@ -1075,3 +1075,25 @@ table.rel.plt tr.plt-off td.plt-swc,table.rel.plt tr.plt-off td:first-child{opac
 .plt-bulk-hint{font-size:12px;margin-bottom:8px;display:flex;gap:6px;align-items:center;flex-wrap:wrap}
 .plt-sep{opacity:.5}
 .plt-posn{border:1px solid var(--input);border-radius:6px;background:var(--background);color:var(--foreground);font:inherit;font-size:12px;padding:1px 2px;cursor:pointer}
+
+/* 순위 추적: 키워드 틀 고정 · 줄 끌어 옮기기 */
+table.rel.plt thead th{z-index:3}
+table.rel.plt .plt-pin{position:sticky;left:0;z-index:2;background:var(--card);padding-left:8px;padding-right:6px;text-align:left}
+table.rel.plt .plt-pin2{position:sticky;left:var(--plt-kl,52px);z-index:2;background:var(--card);box-shadow:inset -1px 0 0 var(--border)}
+table.rel.plt thead th.plt-pin,table.rel.plt thead th.plt-pin2{z-index:4;background:var(--muted)}
+table.rel.plt tbody tr:hover td.plt-pin,table.rel.plt tbody tr:hover td.plt-pin2{background:color-mix(in oklab,var(--muted) 60%,var(--card))}
+table.rel.plt tbody tr.sel td.plt-pin,table.rel.plt tbody tr.sel td.plt-pin2{background:color-mix(in oklab,var(--accent) 9%,var(--card))}
+.plt-tbl.sx .plt-pin2{box-shadow:inset -1px 0 0 var(--border),8px 0 10px -8px rgba(0,0,0,.28)}
+table.rel.plt tr.plt-off td.plt-pin2{opacity:1;color:var(--muted-fg)}
+table.rel.plt tr.plt-off td.plt-pin2>*{opacity:.55}
+.plt-grip,.plt-grip-sp{display:inline-block;width:14px;margin-right:6px;vertical-align:middle}
+.plt-grip{color:var(--muted-fg);cursor:grab;touch-action:none;user-select:none;font-size:15px;line-height:1;opacity:.5}
+table.rel.plt tbody tr:hover .plt-grip{opacity:1}
+.plt-grip:hover{color:var(--foreground)}
+body.plt-dragging-on,body.plt-dragging-on *{cursor:grabbing!important;user-select:none!important}
+table.rel.plt tr.plt-mv td{opacity:.4}
+table.rel.plt tr.plt-mv td.plt-pin,table.rel.plt tr.plt-mv td.plt-pin2{opacity:1;color:var(--muted-fg)}
+table.rel.plt tr.plt-drop-b td{box-shadow:inset 0 2px 0 var(--accent)}
+table.rel.plt tr.plt-drop-a td{box-shadow:inset 0 -2px 0 var(--accent)}
+table.rel.plt tr.plt-drop-b td.plt-pin2{box-shadow:inset 0 2px 0 var(--accent),inset -1px 0 0 var(--border)}
+table.rel.plt tr.plt-drop-a td.plt-pin2{box-shadow:inset 0 -2px 0 var(--accent),inset -1px 0 0 var(--border)}

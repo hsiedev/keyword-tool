@@ -495,6 +495,16 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
         save(t, true);
         return send(res, 200, { ok: true });
       }
+      if (p === '/api/pl/track/order') {
+        // 화면에서 끌어 옮긴 키워드 순서 (없는 키는 무시, 빠진 키워드는 뒤에 그대로)
+        const t = get(b.id);
+        const by = new Map(t.items.map((i) => [i.key, i])), seen = new Set(), items = [];
+        for (const k of Array.isArray(b.keys) ? b.keys : []) { const it = by.get(String(k)); if (it && !seen.has(it.key)) { seen.add(it.key); items.push(it); } }
+        for (const it of t.items) if (!seen.has(it.key)) items.push(it);
+        t.items = items;
+        save(t, true);
+        return send(res, 200, { ok: true });
+      }
       if (p === '/api/pl/track/delete') {
         const t = get(b.id);
         t.on = false; T.delete(t.id); recent.delete(t.id); clearTimeout(timers.get(t.id)); timers.delete(t.id);
