@@ -371,7 +371,7 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
         const to = t0 == null ? now : Math.min(now, t0 + 86400000 - 1), all = u.searchParams.get('all') !== '0';
         const sheets = list.map((t) => {
           const from = f0 ?? dayStart(Math.min(t.createdAt || now, ...(t.bids || []).map((b) => b.at)));
-          const pts = from <= to ? readPoints(t.id, from - 86400000, to) : [];
+          const pts = from <= to ? readPoints(t.id, from - 86400000, now) : []; // 끝날 늦게 바꾼 것도 다음 확인 순위를 쓰도록 지금까지 읽음
           return { name: t.name, title: `${t.name} 키워드 입찰 조정 현황`, ...bidReport(t, pts, { from, to, all }) };
         });
         const buf = buildBidXlsx(sheets, { updated: now });
