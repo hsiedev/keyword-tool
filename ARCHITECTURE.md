@@ -74,6 +74,7 @@ start.bat → server.mjs (127.0.0.1:8787)
 | `data/settings.json`, `data/existing-keywords.json` | 화면·규칙 / 기존 키워드 원본. |
 | `data/bulk-history/`, `data/copy-projects/`, `data/ad-mock/` | 작업별 JSON과 목록 인덱스. 대량 분석의 체크포인트는 작업의 `info.resume`에 저장한다. 이전 내역은 이 필드가 없어도 읽을 수 있다. |
 | `data/powerlink/`, `data/google/`, `data/emb-cache.json` | 파워링크 작업·캡처 / Google 수입 데이터 / 의미 유사도 벡터 캐시. |
+| `data/server.log` | 서버 기록: 켜진 시각, 예상 못 한 오류(`uncaughtException` · `unhandledRejection` · 요청 처리 오류). 2MB 넘으면 `.1`로 넘김. GitHub 업로드 대상 아님. |
 | `data/url-book.json` | 저장한 URL 목록 `{items:[{id, name, urls[], at, usedAt}]}`. 모든 화면 공통, GitHub 업로드 대상 아님. |
 | `data/powerlink/track/<id>/` | 순위 추적 설정·최근 상태(`tracker.json`)와 확인 기록(`p-YYYYMMDD.jsonl`, 한 줄 = [시각, 키워드키, 기기, 순위|null, 광고 수]). 30일 지난 기록은 서버가 지운다. |
 | 브라우저 localStorage | 테마·모드·최근 검색·AI 키워드 세션 등. 브라우저 프로필이 다르면 동일하지 않다. |
@@ -135,6 +136,18 @@ start.bat → server.mjs (127.0.0.1:8787)
 ### 빠른 이동 (quick.js)
 
 `public/quick.js`는 화면 코드만 쓴다(서버 변경 없음). 통합 검색은 `window.__AI.AI.sessions`, `/api/bulk-history`, `/api/pl/jobs`, localStorage `kwHistory`·`ktHistory`·`kwStars`를 읽어 `__LAYOUT.go`, `__AI.openTab`, `__BULK.openSession`, `__PL_WORK.open`, `__KT_OPEN`으로 이동한다. 줄 바로가기는 표의 `td.kwc a[data-go|data-run]`이 있는 모든 표에 자동 적용된다(새 표도 이 구조를 따르면 됨). 사이드바 묶음은 layout.js `NAV_GROUP`·`NAV_NEW`.
+
+### 서버 안정성 (server.mjs · start.bat)
+
+요청 처리기는 `new URL(req.url)`과 `guard`를 try로 감싸 400/403으로 끝내고, 정적 파일은 `statSync().isFile()`과 `PUBLIC_DIR + path.sep` 접두사를 확인한 뒤 스트림 오류를 따로 받는다. `process.on('uncaughtException' | 'unhandledRejection')`은 `logErr`로 `data/server.log`에 쓰고 서버를 끄지 않는다. `writeAtomic`(임시 파일 → rename)으로 config.json · cache.json을 쓴다. 포트가 이미 쓰이면 종료 코드 3, [서버 다시 시작]은 99. start.bat은 0 · 3이 아니면 5초 뒤 다시 실행(20번까지). `SERVER_FILES`에 `ad-guard.mjs`도 넣어 고치면 다시 시작 띠가 뜬다.
+
+### 파워링크 '확인 실패' · 순위 추적 '확인 불가' (powerlink-core.mjs · powerlink-track.mjs)
+
+`getHtml`은 차단(403 · 429 · 문구)이면 쉬어 가고, 그 밖의 오류 응답(`!r.ok`)은 3초 뒤 다시(6번, 끝나면 그 상태 코드로 오류). 분석기 `measure`는 광고 0개 회차를 한 번 더 보고 그래도 0개면 세지 않는다(`res.blank`). 회차가 하나도 없으면 `res.n = 0` · `seen` 없음 → 화면 '확인 실패', 엑셀 빈칸. 추적 `check`는 `total === 0`이면 jsonl에 안 쓰고 `judge`도 안 부르며 `L.blankAt`(화면 `blank`)만 남긴다. 연속 6번이면, 또는 확인 실패(`rankOnce` 오류)가 연속 3번이면 `warnOnce`로 `type: 'warn'` 알림(1시간에 한 번). `readPoints`는 예전 기록의 `total === 0` 줄을 뺀다. 입찰가 기록은 `bids.json`(`BIDS_MAX` 2만)에 따로 쓰고(`_bidsDirty`일 때만), tracker.json에서는 뺀다. 예전 형식은 불러올 때 읽고 다음 저장 때 옮긴다. 화면에는 최근 200건 + 키워드·기기마다 마지막 기록(`bidsForView`). `save`는 3초 디바운스에 최대 30초.
+
+### GitHub 백업 파일 고르기 (github-sync.mjs)
+
+`rootOk`: 맨 위 폴더는 `.mjs .bat .cmd .ps1`, README · CHANGELOG · ARCHITECTURE · AGENTS(.md), .gitignore만. `RISKY`(secret · token · credential · password · api key · backup · 백업 · 복사본 · 사본 · "(2)")가 이름에 있으면 어디서든 뺀다. `safeFiles`는 올리기 전에 config.json의 키 값(12자 이상)과 GitHub 토큰, `KEY_RE`(ghp_ · github_pat_ · AIza · sk-) 를 내용에서 찾아 그 파일을 `held`로 빼고, 상태 `error`에 "키가 들어 있어 올리지 않은 파일"을 남긴다. 저장소에서 지울 목록도 올리는 목록 기준이라 키가 든 파일은 다음 커밋에서 빠진다.
 
 ### 저장한 URL (urlbook.js · /api/url-book)
 
