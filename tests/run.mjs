@@ -413,7 +413,8 @@ await test('파워링크 열 맞춤: 네이티브 팝업과 기존 브라우저 
   ok(source.includes('id="plColumns" aria-haspopup="dialog"'));
   ok(/createElement\('dialog'\);\s*dialog\.id = 'plColumnsDialog'/.test(source));
   ok(source.includes('dialog.showModal();'));
-  ok(source.includes("'plResultColumns.v1'") && !source.includes('plColumnsPanel'));
+  // 2026-11-27: 캡처 열을 빼면서 저장 이름이 v2로 바뀜
+  ok(source.includes("'plResultColumns.v2'") && !source.includes('plColumnsPanel'));
 });
 
 await test('새 작업 제목: 다섯 화면에 공통 입력 사용 및 공백은 자동 제목', () => {
