@@ -1,3 +1,4 @@
+import { createTrendQuery } from './search-trend-query.mjs';
 import { createBidDiagnosis } from './bid-diagnosis.mjs';
 import { createBidTracking } from './bid-tracking.mjs';
 // 로컬 키워드 분석기 서버 (외부 패키지 없이 Node.js 18+ 에서 실행)
@@ -411,6 +412,22 @@ async function openApi(p, body, signal) {
   }
   throw new Error('오픈 API 호출 한도 초과');
 }
+
+const trendQuery = createTrendQuery({
+  scope: () => hasOpen() ? crypto.createHash('sha256').update(JSON.stringify([config.openProvider,config.clientId,config.clientSecret])).digest('hex') : '',
+  series: (body,signal) => openApi('/v1/datalab/search',body,signal),
+  async volume(keywords,signal){
+    if(!hasAd()) return new Map();
+    const j=await adRequest('GET','/keywordstool',{query:{hintKeywords:keywords.join(','),showDetail:'1'},signal});
+    const checkedAt=new Date().toISOString();
+    return new Map(keywords.flatMap(kw=>{
+      const row=(j.keywordList||[]).find(r=>normKw(r.relKeyword)===normKw(kw));
+      if(!row) return [];
+      const {pc,mo,pcLow,moLow}=typedAd(row,checkedAt);
+      return [[kw,{pc,mo,pcLow,moLow,checkedAt}]];
+    }));
+  },
+});
 
 const searchTotal = (kind, q) =>
   cached(`st:${kind}:${q}`, 12 * HOUR, async () => {
@@ -1710,7 +1727,7 @@ function guard(req, u) {
 }
 
 // ---------------------------------------------------------------- 버전: 서버 코드가 바뀌었는지 (다시 시작 필요 여부)
-const SERVER_FILES = ['server.mjs', 'source-catalog.mjs', 'local-backup.mjs', 'ad-guard.mjs', 'powerlink-track.mjs', 'track-report.mjs', 'bid-tracking.mjs', 'bid-diagnosis.mjs', 'public/bid-track-rules.js', 'ai-cli.mjs', 'github-sync.mjs', 'sections.mjs', 'settings-defaults.mjs', 'copy-core.mjs', 'public/copy-spec.js', 'google-core.mjs', 'powerlink-core.mjs', 'powerlink-compare.mjs', 'public/pl-columns.js', 'ai-persona.mjs', 'ai-data.mjs', 'public/ai-brief.js'];
+const SERVER_FILES = ['server.mjs', 'search-trend.mjs', 'search-trend-query.mjs', 'source-catalog.mjs', 'local-backup.mjs', 'ad-guard.mjs', 'powerlink-track.mjs', 'track-report.mjs', 'bid-tracking.mjs', 'bid-diagnosis.mjs', 'public/bid-track-rules.js', 'ai-cli.mjs', 'github-sync.mjs', 'sections.mjs', 'settings-defaults.mjs', 'copy-core.mjs', 'public/copy-spec.js', 'google-core.mjs', 'powerlink-core.mjs', 'powerlink-compare.mjs', 'public/pl-columns.js', 'ai-persona.mjs', 'ai-data.mjs', 'public/ai-brief.js'];
 const codeHash = () => {
   const h = crypto.createHash('sha1');
   for (const f of SERVER_FILES) { try { h.update(fs.readFileSync(path.join(__dirname, f))); } catch {} }
@@ -1987,9 +2004,10 @@ const server = http.createServer(async (req, res) => {
           catch (e) { return send(res, 200, { ok: false, error: e.message }); }
         }
         if (u.pathname === '/api/ai/models') { const p = PROVIDERS[u.searchParams.get('provider')] ? u.searchParams.get('provider') : provider(); return send(res, 200, { provider: p, models: await providerModels(p), current: PROVIDERS[p].model() }); }
+        if(u.pathname==='/api/ai/search-trend-stream' && req.method!=='POST') return send(res,405,{error:'POST 요청만 사용할 수 있어요.'});
         const b = req.method === 'POST' ? await readBody(req) : {};
         if (u.pathname === '/api/ai/generate') return send(res, 200, await aiGenerate(b));
-        const streamFn = { '/api/ai/generate-stream': aiGenerateStream, '/api/ai/persona-plan-stream': aiPersonaPlanStream, '/api/ai/persona-research-stream': aiPersonaResearchStream, '/api/ai/verify-stream': aiVerifyStream, '/api/ai/pool-stream': aiPoolStream, '/api/ai/classify-stream': aiClassifyStream, '/api/bulk-stream': bulkStream, '/api/copy/generate-stream': copyGenerateStream, '/api/copy/verify-stream': copyVerifyStream }[u.pathname];
+        const streamFn = { '/api/ai/search-trend-stream': trendQuery, '/api/ai/generate-stream': aiGenerateStream, '/api/ai/persona-plan-stream': aiPersonaPlanStream, '/api/ai/persona-research-stream': aiPersonaResearchStream, '/api/ai/verify-stream': aiVerifyStream, '/api/ai/pool-stream': aiPoolStream, '/api/ai/classify-stream': aiClassifyStream, '/api/bulk-stream': bulkStream, '/api/copy/generate-stream': copyGenerateStream, '/api/copy/verify-stream': copyVerifyStream }[u.pathname];
         if (streamFn) {
           res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store', Connection: 'keep-alive' });
           // 브라우저에서 [중지]하면 Gemini 요청도 같이 끊음

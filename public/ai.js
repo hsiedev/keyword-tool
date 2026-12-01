@@ -2,6 +2,7 @@
 // index.html의 전역 도우미($, $$, esc, fmt, run, openSettings, fillModelSelect, setModel, loadModels, MODEL_LIST)를 사용합니다.
 (function () {
   const Brief = window.AiBrief;
+  const SearchTrend = window.AiSearchTrend;
   const AI = {
     sessions: [], // 저장된 탭: { id, name, custom, pinned, createdAt, updatedAt, form, items }
     cur: null, // 지금 보고 있는 탭 (새 탭은 draft: true)
@@ -11,7 +12,7 @@
     sort: { key: '', dir: 1 },
     pending: null,
     busy: '',
-    briefMode:'direct', tailFilter:'', targetFilter:'', reviewFilter:'', volumeFilter:'',
+    briefMode:'direct', tailFilter:'', targetFilter:'', reviewFilter:'', volumeFilter:'', trendOnly:false,
   };
   Object.defineProperty(AI, 'items', { get: () => AI.cur.items, set: (v) => (AI.cur.items = v) });
 
@@ -63,6 +64,12 @@
     try {
       localStorage.setItem('aiSessions', JSON.stringify(AI.sessions, strip));
     } catch {
+      // 추세 첨부가 용량을 넘겨도 기존 세션·결과는 계속 저장해요.
+      if (AI.sessions.some(t => t.items.some(it => it.searchTrend))) try {
+        localStorage.setItem('aiSessions', JSON.stringify(AI.sessions, (k,v) => k === 'searchTrend' ? undefined : strip(k,v)));
+        if (Date.now() - warnedAt > 60000) { warnedAt = Date.now(); toast('저장 공간이 부족해 기존 결과만 저장했어요. 추세는 화면을 다시 열고 조회해 주세요.', 'warn', 10000); }
+        return;
+      } catch {}
       // 저장이 안 될 때마다 알림 (1분에 한 번)
       if (Date.now() - warnedAt > 60000) { warnedAt = Date.now(); toast('브라우저 저장 공간이 가득 차서 AI 탭을 저장하지 못했어요. 왼쪽에서 오래된 탭을 우클릭해서 삭제해 주세요. 지금 결과는 새로고침하면 사라져요', 'err', 12000); }
     }
@@ -145,7 +152,7 @@
   };
   const statusText = it => it.discovery==='exclude'?'제외 검토':it.discovery==='hold'?'보류':'검증 대기';
   const targetNames = it => (Array.isArray(it.personas)?it.personas:[]).map(t=>t.name).filter(Boolean);
-  const exportFilters = () => [AI.filter,AI.vfilter,Brief.TAIL_LABELS[AI.tailFilter],AI.targetFilter,({candidate:'검토후보',hold:'보류'})[AI.reviewFilter],({met:'검색량충족',below:'검색량미달',uncertain:'검색량불확실',missing:'검색량미확인',checked:'검색량조회'})[AI.volumeFilter],({core:'핵심',adjacent:'주변',gap:'AI새표현'})[AI.fitFilter]].filter(x=>x&&x!=='전체').join('_').replace(/[\\/:*?"<>|]/g,'').slice(0,68);
+  const exportFilters = () => [AI.filter,AI.vfilter,Brief.TAIL_LABELS[AI.tailFilter],AI.targetFilter,({candidate:'검토후보',hold:'보류'})[AI.reviewFilter],({met:'검색량충족',below:'검색량미달',uncertain:'검색량불확실',missing:'검색량미확인',checked:'검색량조회'})[AI.volumeFilter],({core:'핵심',adjacent:'주변',gap:'AI새표현'})[AI.fitFilter],AI.trendOnly?'추세추천':''].filter(x=>x&&x!=='전체').join('_').replace(/[\\/:*?"<>|]/g,'').slice(0,68);
   // 부적합 판정 키워드를 탭의 제외 목록에 저장 (다음 생성 때 Gemini에 알려주고, PC에서도 걸러냄)
   // 수동 제외: 체크한 키워드를 판정과 상관없이 제외 목록에 넣고 결과에서 뺌
   async function rejectChecked() {
@@ -466,6 +473,7 @@ ${window.WorkTitle.field('aiTitle')}
                <label>월간 검색량 상태 <select class="hsel" id="aiVolumeFilter"><option value="">전체</option><option value="met">기준 충족</option><option value="below">기준 미달</option><option value="uncertain">기준 충족 여부 미확인</option><option value="missing">검색량 미확인</option><option value="checked">조회됨 (기준 끔)</option></select></label>
               <span class="muted" id="aiPersonaCount"></span>
             </div>
+            ${SearchTrend.markup}
               <div id="aiFbar" style="margin-top:8px"></div>
             <div class="toolbar" style="margin-top:10px">
               <input id="aiManual" placeholder="후보 직접 추가 (쉼표로 구분)" style="flex:1;min-width:180px">
@@ -538,6 +546,20 @@ ${window.WorkTitle.field('aiTitle')}
     $('#aiModeGuided').onclick = () => changeBriefMode('guided');
     $('#aiModeDirect').onclick = () => changeBriefMode('direct');
     for (const [id,key] of [['aiTailFilter','tailFilter'],['aiTargetFilter','targetFilter'],['aiReviewFilter','reviewFilter'],['aiVolumeFilter','volumeFilter']]) $('#'+id).onchange = e => { AI[key]=e.target.value; draw(); };
+    $('#aiTrendRun').onclick = runSearchTrend;
+    $('#aiTrendStop').onclick = () => trendJob?.controller.abort();
+    $('#aiTrendAll').onclick = () => { AI.trendOnly=false; draw(); };
+    $('#aiTrendRecommended').onclick = () => { AI.trendOnly=true; draw(); };
+    const setTrendLimits = (event) => {
+      const before=SearchTrend.limits(AI.cur.trendLimits);
+      const raw={mid:$('#aiTrendMid').value || before.mid,high:$('#aiTrendHigh').value || before.high};
+      if (event.target.id === 'aiTrendHigh' && +raw.high < +raw.mid) raw.mid = raw.high;
+      AI.cur.trendLimits = SearchTrend.limits(raw);
+      if(!AI.cur.draft) persist();
+      syncTrendInputs(); draw();
+    };
+    $('#aiTrendMid').onchange = setTrendLimits;
+    $('#aiTrendHigh').onchange = setTrendLimits;
     $('#aiGen').onclick = () => generate(false);
     $('#aiMore').onclick = () => generate(true);
     $('#aiMethod').onchange = () => { localStorage.setItem('aiMethod', $('#aiMethod').value); setMethod(); saveNow(); };
@@ -766,6 +788,7 @@ ${window.WorkTitle.field('aiTitle')}
     AI.cur = s;
     AI.filter = '전체'; AI.vfilter = '전체'; AI.sort = { key: '', dir: 1 }; AI.tailFilter=AI.targetFilter=AI.reviewFilter=AI.volumeFilter=''; AI.fitFilter=''; AI.fb?.reset();
     fillForm(s.form);
+    AI.trendOnly=false; syncTrendInputs();
     $('#aiTitle').value = s.custom ? s.name : '';
     drawPlan();
     $('#aiMsg').textContent = '';
@@ -881,7 +904,7 @@ ${window.WorkTitle.field('aiTitle')}
       $('#aiPin').onchange = async (e) => { await setPin(e.target.checked); $('#aiModelOk').textContent = e.target.checked ? '선택한 모델로만 돌려요' : '바쁘면 다른 모델로 자동 전환해요'; setTimeout(() => ($('#aiModelOk').textContent = ''), 2500); };
       if (c.hasAI && !MODEL_LISTS[p]) loadModels(false, p).then(() => fillModelSelect(sel, AICFG.models[p])).catch(() => {});
       $$('.ai-name').forEach((el) => (el.textContent = AI.aiName));
-      AI.hasAd = !!c.hasAd;
+      AI.hasAd = !!c.hasAd; AI.hasTrendApi = !!c.hasOpen;
       draw();
     } catch {}
   }
@@ -1501,6 +1524,100 @@ ${window.WorkTitle.field('aiTitle')}
     $('#aiActBar').classList.toggle('hidden', !AI.items.length);
   }
   document.addEventListener('change', (e) => { if (e.target.closest?.('#aiTbl')) setTimeout(actCount, 0); });
+  // 데이터랩 추세는 기존 검색량/AI 판정과 별개. 확인한 후보만 추가하고 목록은 바꾸지 않아요.
+  let trendJob;
+  const trendMessages = new WeakMap();
+  const trendLimits = (min) => ({...SearchTrend.limits(AI.cur?.trendLimits),min});
+  function syncTrendInputs() {
+    const {mid,high}=SearchTrend.limits(AI.cur?.trendLimits);
+    $('#aiTrendMid').value=mid; $('#aiTrendHigh').value=high;
+  }
+  const hasTrend = it => it.searchTrend?.version===1;
+  function trendVerdict(it, limits) {
+    const scoped = briefChecks(it), direct = historicalChecks(it);
+    const matching = it.decision ? it.decision.pass : scoped.length ? scoped.some(c=>c.pass) : direct.some(c=>c.ai===true) || !direct.some(c=>c.ai===false);
+    const trend=hasTrend(it)?it.searchTrend:null, v=it.vol;
+    const volume = trend?.volume && (!v?.checkedAt || v.error || v.notFound || trend.volume.checkedAt>=v.checkedAt) ? trend.volume
+      : v && !v.checkedAt && (v.pcLow||v.moLow) ? null : v;
+    return SearchTrend.verdict(trend,volume,limits,isHeld(it)||!matching);
+  }
+  function drawTrend(limits, showTrend) {
+    const n=AI.items.length;
+    const panel=$('#aiTrendPanel');
+    panel.classList.toggle('hidden', !n && !trendJob);
+    // Buttons keep focus while events arrive; avoid replacing the controls.
+    const run = $('#aiTrendRun'), stop = $('#aiTrendStop'), all = $('#aiTrendAll'), rec = $('#aiTrendRecommended');
+    run.disabled=!n || !!trendJob;
+    stop.hidden=!trendJob;
+    rec.disabled=!showTrend || !!trendJob;
+    all.disabled=!!trendJob;
+    all.setAttribute('aria-pressed', String(!AI.trendOnly));
+    rec.setAttribute('aria-pressed', String(AI.trendOnly));
+    const message=trendMessages.get(AI.cur) || (AI.hasTrendApi===false ? '검색어 트렌드 API 키를 설정하면 조회할 수 있어요.' : '');
+    const output=$('#aiTrendMsg'); if(output.textContent!==message)output.textContent=message;
+    const counts={recommended:0,review:0,season:0,excluded:0,unknown:0,unchecked:0,other:0};
+    for(const it of AI.items){
+      if(!hasTrend(it)){counts.unchecked++;continue;}
+      const tag=trendVerdict(it,limits).key;
+      counts[Object.hasOwn(counts,tag)?tag:'other']++;
+    }
+    const text=showTrend ? '추천 '+fmt(counts.recommended)+' · 유지 검토 '+fmt(counts.review)+' · 시즌 대기 '+fmt(counts.season)+' · 추천 제외 '+fmt(counts.excluded)+' · 미확인 '+fmt(counts.unknown)+(counts.other?' · 기타 '+fmt(counts.other):'')+' · 미조회 '+fmt(counts.unchecked) : '';
+    const info=$('#aiTrendCounts'); if(info.textContent!==text)info.textContent=text;
+  }
+  async function runSearchTrend() {
+    if (AI.busy || trendJob) return toast('진행 중인 작업을 끝내거나 중지한 뒤 확인해 주세요.', 'warn');
+    const session=AI.cur, picks=session.items.filter(it=>it._sel);
+    const targets=picks.length?picks:session.items.slice();
+    if(!targets.length)return;
+    const valid=targets.filter(it=>typeof it.keyword==='string' && it.keyword.trim() && it.keyword.replace(/\s+/g,'').length<=100);
+    if(!valid.length || valid.length>1000)return toast('조회할 키워드를 1~1,000개 체크해 주세요. 키워드당 최대 100자예요.', 'warn');
+    const byKey=new Map(valid.map(it=>[it.keyword.replace(/\s+/g,''),it]));
+    const controller=new AbortController(), started=Date.now();
+    trendJob={ controller };
+    AI.busy='검색 추세 조회';
+    let done=0, added=0, unavailable=0, current='네이버 데이터랩 연결 중', lastPaint=0;
+    const show = (text,paints=false) => {
+      trendMessages.set(session,text);
+      if(AI.cur===session){ if(paints){lastPaint=Date.now();draw();} else $('#aiTrendMsg').textContent=text; }
+    };
+    const tick=()=>show(current+' · '+Math.floor((Date.now()-started)/1000)+'초');
+    tick();draw();
+    const timer=setInterval(tick,1000);
+    try {
+      const wantVolume=[...byKey].filter(([,it])=>{
+        const v=it.vol;
+        if(!v || v.error || v.notFound || !v.checkedAt) return true;
+        return !Number.isFinite(Date.parse(v.checkedAt)) || Date.now()-Date.parse(v.checkedAt)>48*3600000;
+      }).map(([kw])=>kw);
+      const result=await streamPost('/api/ai/search-trend-stream',{keywords:[...byKey.keys()],wantVolume},ev=>{
+        if(ev.type==='rows')for(const row of ev.rows||[]){
+          const it=byKey.get(row.keyword);
+          if(!it || !session.items.includes(it))continue;
+          if(row.data?.version===1){
+            const volume=row.volume||it.searchTrend?.volume;
+            it.searchTrend=volume?{...row.data,volume}:row.data;
+            added++;
+          }
+          else unavailable++; // 일시적 실패는 이전에 확인한 값으로 덮어쓰지 않음
+        }
+        if(ev.type==='progress'){
+          done=ev.done; current='네이버 데이터랩 '+fmt(done)+'/'+fmt(ev.total)+'개 확인';
+          if(Date.now()-lastPaint>=500){show(current+' · '+Math.floor((Date.now()-started)/1000)+'초',true);}else tick();
+        }
+      },controller.signal);
+      if (result.halted || unavailable) show((result.halted||'일부 조회에 실패했어요. 이전 추세는 그대로예요.')+' 확인 '+fmt(added)+'개'+(result.pending?' · 미시도 '+fmt(result.pending)+'개':'')+'.');
+      else {
+        show('조회 완료 · '+fmt(added)+'개'+(picks.length?' (체크한 후보만)':'')+(valid.length<targets.length?' · 100자 초과 등 '+(targets.length-valid.length)+'개 미조회':'')+' · 네이버 데이터랩');
+        if(!picks.length) AI.trendOnly=session.items.some(it=>hasTrend(it)&&trendVerdict(it,trendLimits(readForm().minVol)).key==='recommended');
+      }
+    } catch(e) {
+      show(controller.signal.aborted ? '중지했어요. 확인한 '+fmt(added)+'개와 이전 결과는 남겼어요.' : e.message || '검색 추세를 가져오지 못했어요.');
+    } finally {
+      clearInterval(timer); trendJob=undefined; AI.busy='';
+      if(!session.draft && added) persist();
+      if(AI.cur===session)draw();
+    }
+  }
   // ---------------------------------------------------------------- 표
   const COLS = [['keyword', '키워드', 'l'], ['status', '중복 상태', 'l'], ['verify', '조건 검증', 'l'], ['match', '겹치는 기존 키워드', 'l'], ['intent', '의도', 'l'], ['reason', '이유', 'l'], ['total', '월간 검색량'], ['pc', 'PC'], ['mo', 'Mobile'], ['comp', '경쟁']];
   const val = (it, k) => {
@@ -1590,6 +1707,10 @@ ${window.WorkTitle.field('aiTitle')}
     const related = AI.items.filter(it => briefChecks(it).some(c => c.pass) && briefChecks(it).every(c => c.pass)).length;
     const directConsistent = AI.items.filter(it => !isPersonaItem(it) && vsum(it).group === '일관 적합').length;
     $('#aiSummary').textContent = AI.items.length ? `후보 ${AI.items.length}개 · 신규 ${counts['신규']}개${mode !== 'direct' ? ` · 브리프 관련 있음 ${related}개` : ''}${mode !== 'brief' ? ` · 일관 적합 ${directConsistent}개` : ''}` : '';
+    const limits=trendLimits(form.minVol), showTrend=AI.items.some(hasTrend);
+    if(!showTrend) AI.trendOnly=false;
+    table.classList.toggle('ai-trend-has-data',showTrend);
+    drawTrend(limits,showTrend);
     const rows=viewRows();
     personaFilters(rows,form.minVol);
     const {key,dir}=AI.sort;
@@ -1615,7 +1736,7 @@ ${window.WorkTitle.field('aiTitle')}
       if (k === 'total') { const lab = volLabel(it.vol); return it.vol.pcLow && it.vol.moLow ? `<span class="muted" title="PC·모바일 모두 10 미만 (거의 검색 안 됨)">${lab}</span>` : `<b>${lab}</b>`; }
       return fmt(it.vol[k]);
     };
-    const header = `<thead><tr><th data-ai-col="check" class="l" style="width:30px"><input type="checkbox" id="aiAll" title="표에 보이는 키워드 전체 체크 / 다시 누르면 전체 해제"></th><th data-ai-col="rowNumber" class="rn">#</th>${COLS.map(([k,n,c]) => `<th data-ai-col="${k}" data-k="${k}" class="${c || ''}">${k==='verify' ? heading : n}<span class="ar">↕</span></th>`).join('')}<th data-ai-col="remove"></th></tr></thead>`;
+    const header = `<thead><tr><th data-ai-col="check" class="l" style="width:30px"><input type="checkbox" id="aiAll" title="표에 보이는 키워드 전체 체크 / 다시 누르면 전체 해제"></th><th data-ai-col="rowNumber" class="rn">#</th>${COLS.map(([k,n,c]) => `<th data-ai-col="${k}" data-k="${k}" class="${c || ''}">${k==='verify' ? heading : n}<span class="ar">↕</span></th>`).join('')}<th data-ai-col="searchTrend" class="l" title="네이버 데이터랩 상대지수 · 키워드별 추세">검색 추세</th><th data-ai-col="remove"></th></tr></thead>`;
     const rendered = rows.map((it) => ({ key:it.keyword, checked:!!it._sel, html:`<tr>
         <td data-ai-col="check" class="l"><input type="checkbox" data-sel="${esc(it.keyword)}" ${it._sel ? 'checked' : ''}></td><td data-ai-col="rowNumber" class="rn"></td>
         <td data-ai-col="keyword" class="l kwc"><a href="#" data-go="${esc(it.keyword)}">${esc(it.keyword)}</a>${it.source && it.source !== 'AI' ? ` <span class="muted" title="${it.source === '검색데이터' ? '네이버 키워드 도구에 실제로 있는 키워드' : it.source === '자동완성' ? '네이버·구글 자동완성/관련 검색어에 실제로 나온 키워드' : ''}">(${esc(it.source)})</span>` : ''}${fitChip(it)}${personaCell(it)}</td>
@@ -1625,6 +1746,7 @@ ${window.WorkTitle.field('aiTitle')}
         <td data-ai-col="intent" class="l">${esc(it.intent || '')}</td>
         <td data-ai-col="reason" class="l muted" style="white-space:normal;min-width:110px">${esc(it.reason || '')}</td>
         <td data-ai-col="total">${vcell(it, 'total')}</td><td data-ai-col="pc" class="pc">${vcell(it, 'pc')}</td><td data-ai-col="mo" class="mo">${vcell(it, 'mo')}</td><td data-ai-col="comp">${vcell(it, 'comp')}</td>
+        <td data-ai-col="searchTrend" class="l ai-trend-cell">${showTrend?SearchTrend.cell(hasTrend(it)?it.searchTrend:null,trendVerdict(it,limits),esc):''}</td>
         <td data-ai-col="remove"><a href="#" class="muted" data-x="${esc(it.keyword)}" title="삭제" style="text-decoration:none">✕</a></td></tr>`}));
     tableView.paint(table, {scope:AI.cur, header, rows:rendered, sortKey:key, sortDir:dir, heading,
       empty:AI.items.length ? '이 조건에 맞는 키워드가 없어요' : '브리프를 작성하고 “키워드 생성”을 누르세요. 다른 주제는 왼쪽 “+ 새 탭”에서 시작할 수 있어요.'}, viewport);
@@ -1684,7 +1806,8 @@ ${window.WorkTitle.field('aiTitle')}
     const personaMatch = it => (!AI.tailFilter || it.tail === AI.tailFilter) && (!AI.targetFilter || targetNames(it).includes(AI.targetFilter)) &&
       (!AI.reviewFilter || isPersonaItem(it) && (AI.reviewFilter === 'hold' ? isHeld(it) : !isHeld(it))) &&
       (!AI.volumeFilter || isPersonaItem(it) && volumeReview(it,minVol).group === AI.volumeFilter);
-    return AI.items.filter(it=>(AI.filter==='전체'||it.status===AI.filter)&&(AI.vfilter==='전체'||vsum(it).group===AI.vfilter)&&personaMatch(it)&&(!AI.fitFilter||fitOf(it)===AI.fitFilter)&&(!AI.fb||AI.fb.pass(it.keyword,k=>fval(it,k))));
+    const limits=trendLimits(minVol);
+    return AI.items.filter(it=>(!AI.trendOnly||(hasTrend(it)&&trendVerdict(it,limits).key==='recommended'))&&(AI.filter==='전체'||it.status===AI.filter)&&(AI.vfilter==='전체'||vsum(it).group===AI.vfilter)&&personaMatch(it)&&(!AI.fitFilter||fitOf(it)===AI.fitFilter)&&(!AI.fb||AI.fb.pass(it.keyword,k=>fval(it,k))));
   }
 
   function exportXlsx() {

@@ -10,7 +10,7 @@ const elements = new Map();
 const $ = key => {
   if (!elements.has(key)) elements.set(key, {
     value:'', textContent:'', innerHTML:'', dataset:{}, classList:{add(){},remove(){},toggle(){}},
-    closest(){ return this; }, replaceChildren(){}, click(){},
+    closest(){ return this; }, replaceChildren(){}, click(){}, setAttribute(){},
   });
   return elements.get(key);
 };
@@ -34,6 +34,7 @@ const context = vm.createContext({
 });
 context.window = context;
 vm.runInContext(read('review.js'), context);
+vm.runInContext(read('ai-search-trend.js'), context);
 const ui = read('ai.js');
 assert(ui.includes('  mount();'));
 vm.runInContext(ui.replace('  mount();', [
