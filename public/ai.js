@@ -1618,6 +1618,18 @@ ${window.WorkTitle.field('aiTitle')}
       if(AI.cur===session)draw();
     }
   }
+  async function removeOneResult(keyword) {
+    const session=AI.cur, item=session.items.find(it=>it.keyword===keyword);
+    if(!item || AI.busy)return;
+    const note=isBad(item) ? '\n부적합 판정은 이 탭의 제외 목록에 남아요.' : '';
+    if(!await uiConfirm('‘'+keyword+'’ 후보만 삭제할까요?'+note))return;
+    if(AI.cur!==session || AI.busy || !session.items.includes(item))return;
+    rejectItems([item]); AI.items=AI.items.filter(it=>it!==item); save(); draw();
+  }
+  window.ContextActions?.register('#aiTbl tr[data-ai-row]',row=>{
+    const keyword=row.querySelector('[data-x]')?.dataset.x;
+    return keyword && !AI.busy ? [{label:'이 키워드 삭제',run:()=>removeOneResult(keyword)}] : [];
+  });
   // ---------------------------------------------------------------- 표
   const COLS = [['keyword', '키워드', 'l'], ['status', '중복 상태', 'l'], ['verify', '조건 검증', 'l'], ['match', '겹치는 기존 키워드', 'l'], ['intent', '의도', 'l'], ['reason', '이유', 'l'], ['total', '월간 검색량'], ['pc', 'PC'], ['mo', 'Mobile'], ['comp', '경쟁']];
   const val = (it, k) => {
@@ -1769,7 +1781,7 @@ ${window.WorkTitle.field('aiTitle')}
       if(!a)return;
       e.preventDefault();
       const d=a.dataset;
-      if(d.x!=null){rejectItems(AI.items.filter(it=>it.keyword===d.x));AI.items=AI.items.filter(it=>it.keyword!==d.x);save();draw();}
+      if(d.x!=null) void removeOneResult(d.x);
       else if(d.undec!=null){const it=AI.items.find(x=>x.keyword===d.undec);if(it){delete it.decision;save();draw();}}
       else if(d.mix1!=null)openMixed(false,AI.items.filter(it=>it.keyword===d.mix1));
       else if(d.go!=null){showAI(false);run(d.go);scrollTo({top:0});}

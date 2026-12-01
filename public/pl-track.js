@@ -357,6 +357,17 @@
   }
 
   // ---------------------------------------------------------------- 동작
+  async function removeTracker(t) {
+    if (!S.list.some(item=>item.id===t.id))return;
+    if (!(await uiConfirm('‘'+t.name+'’ 추적을 지울까요?\n확인 기록과 입찰가 기록도 같이 지워져요.'))) return;
+    if (!S.list.some(item=>item.id===t.id))return;
+    try { await api('/api/pl/track/delete', { id: t.id }); toast('지웠어요', 'ok'); if(S.sel===t.id)S.sel=''; } catch (e) { toast(e.message, 'warn'); }
+    refresh(true);
+  }
+  window.ContextActions?.register('.plt-chips [data-tid]',el=>{
+    const t=S.list.find(x=>x.id===el.dataset.tid);
+    return t ? [{label:'이 순위 추적 삭제',run:()=>removeTracker(t)}] : [];
+  });
   function bindChips() {
     $$('[data-tid]', S.root).forEach((b) => (b.onclick = () => { S.sel = b.dataset.tid; localStorage.setItem('pltSel', S.sel); S.row = ''; S.ptsKey = ''; S.pick.clear(); draw(); }));
     const nb = $('#pltNew', S.root); if (nb) nb.onclick = () => openForm();
@@ -373,11 +384,7 @@
     const ed = $('#pltEdit', S.root); if (ed) ed.onclick = () => openForm(t);
     const xl = $('#pltXlsx', S.root); if (xl) xl.onclick = () => xlsxDialog(t);
     const del = $('#pltDel', S.root);
-    if (del) del.onclick = async () => {
-      if (!(await uiConfirm(`'${t.name}' 추적을 지울까요?\n확인 기록과 입찰가 기록도 같이 지워져요.`))) return;
-      try { await api('/api/pl/track/delete', { id: t.id }); toast('지웠어요', 'ok'); S.sel = ''; } catch (e) { toast(e.message, 'warn'); }
-      refresh(true);
-    };
+    if (del) del.onclick = () => removeTracker(t);
     const nf = $('#pltNotify', S.root);
     if (nf) nf.onchange = async () => {
       if (nf.checked) await askPermission();

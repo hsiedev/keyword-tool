@@ -733,15 +733,23 @@ ${window.WorkTitle.field('bTitle')}
     if ($('#bDelSel')) $('#bDelSel').disabled = !n;
     if ($('#bOkSel')) $('#bOkSel').disabled = !n;
   }
-  async function delSelected() {
-    const ks = B.order.filter((k) => B.sel.has(k));
+  async function delSelected(only) {
+    if(B.busy || B.vbusy)return;
+    const active=H.cur, row=typeof only==='string' ? B.rows.get(only) : null;
+    const ks = B.order.filter(k => row ? k===only : typeof only!=='string' && B.sel.has(k));
     if (!ks.length) return;
-    if (!await uiConfirm(`체크한 ${ks.length.toLocaleString('ko-KR')}개 키워드를 결과에서 지울까요?`)) return;
+    if (!await uiConfirm(row ? '‘'+only+'’ 키워드만 결과에서 지울까요?' : `체크한 ${ks.length.toLocaleString('ko-KR')}개 키워드를 결과에서 지울까요?`)) return;
+    if (active!==H.cur || B.busy || B.vbusy || (row && B.rows.get(only)!==row))return;
     const del = new Set(ks);
     B.order = B.order.filter((k) => !del.has(k)); ks.forEach((k) => B.rows.delete(k));
-    B.sel = new Set(); if (B.f.v && !viewRows().length) B.f.v = ''; persist(); drawResult();
+    if(row) B.sel.delete(only); else B.sel = new Set();
+    if (B.f.v && !viewRows().length) B.f.v = ''; persist(); drawResult();
     vmsg(`${ks.length.toLocaleString('ko-KR')}개를 지웠어요. 남은 키워드 ${B.order.length.toLocaleString('ko-KR')}개`);
   }
+  window.ContextActions?.register('#bTblWrap tbody tr',row=>{
+    const keyword=row.querySelector('[data-sel]')?.dataset.sel;
+    return keyword && !B.busy && !B.vbusy ? [{label:'이 키워드 삭제',run:()=>delSelected(keyword)}] : [];
+  });
   function fillFrom() {
     const A = window.__AI?.AI, sel = $('#bvFrom');
     if (!sel) return;

@@ -163,6 +163,15 @@
       saveQ(); drawBody(); run();
     }));
   }
+  window.ContextActions?.register('#ktSide .sit[data-i]',el=>{
+    const entry=HIST[Number(el.dataset.i)];
+    return entry ? [{label:'이 조회 기록 삭제',run:async()=>{
+      if(!await uiConfirm('‘'+(label(entry.q)||'조회')+'’ 조회 기록만 삭제할까요?'))return;
+      const loaded=JSON.parse(localStorage.getItem('ktHistory')||'[]');
+      const next=loaded.filter(item=>!(item.key===entry.key && item.at===entry.at));
+      localStorage.setItem('ktHistory',JSON.stringify(next)); HIST=next; drawSide();
+    }}] : [];
+  });
   function reset() {
     if (S.busy) return '조회 중이에요';
     Object.assign(S.q, { hints: '', month: '', event: '', siteId: '' });

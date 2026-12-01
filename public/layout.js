@@ -271,17 +271,74 @@
     if (v === 'analyze') recent();
     syncWork();
     placeSearch(v);
+    queueTopState();
   }
   window.__LAYOUT = { sync, go, current };
 
-  // 맨 위로 버튼: 한 화면 넘게 내려가면 오른쪽 아래에 작게
+  // 맨 위로: 페이지와 현재 화면에서 내려간 스크롤 영역을 함께 올림
   const topBtn = document.createElement('button');
   topBtn.type = 'button'; topBtn.id = 'toTop'; topBtn.title = '맨 위로'; topBtn.setAttribute('aria-label', '맨 위로');
-  topBtn.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 15l-6-6-6 6"/></svg>';
-  topBtn.onclick = () => scrollTo({ top: 0, behavior: 'smooth' });
+  topBtn.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 15l-6-6-6 6"/></svg>';
+  topBtn.hidden = true;
+  topBtn.tabIndex = -1;
   document.body.appendChild(topBtn);
+
+  const topSections = new Set();
+  const topIgnore = 'textarea,input,select,[contenteditable]:not([contenteditable="false"]),.app-side,.dropdown,.header-menu,.ctx,.ub-pop,dialog,[role="dialog"],[role="alertdialog"],[aria-modal="true"],.modal-bg,.rv-bg,.cfm-bg,.cmdk,.pl-img';
+  const topMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  function visibleTopSections() {
+    const visible = [];
+    for (const el of topSections) {
+      if (!el.isConnected || el.closest(topIgnore)) { topSections.delete(el); continue; }
+      // 숨은 탭의 scrollTop은 0으로 읽힐 수 있으므로, 다시 열릴 때까지 기억.
+      if (!el.getClientRects().length || el.closest('[hidden],[inert],[aria-hidden="true"]')) continue;
+      if (el.scrollTop <= 0) { topSections.delete(el); continue; }
+      const style = getComputedStyle(el);
+      if (!/^(auto|scroll|overlay)$/.test(style.overflowY)) { topSections.delete(el); continue; }
+      if (style.visibility === 'visible') visible.push(el);
+    }
+    return visible;
+  }
   let topRaf = 0;
-  addEventListener('scroll', () => { if (!topRaf) topRaf = requestAnimationFrame(() => { topRaf = 0; topBtn.classList.toggle('show', scrollY > innerHeight * 0.8); }); }, { passive: true });
+  function queueTopState() {
+    if (topRaf) return;
+    topRaf = requestAnimationFrame(() => {
+      topRaf = 0;
+      const sections = visibleTopSections();
+      const show = scrollY >= Math.max(48, Math.min(120, innerHeight * 0.2)) || sections.some(el => el.scrollTop >= Math.min(48, el.scrollHeight - el.clientHeight));
+      if (topBtn.hidden === !show) return;
+      if (!show && document.activeElement === topBtn) document.getElementById('sideBtn')?.focus({ preventScroll: true });
+      topBtn.hidden = !show;
+      topBtn.tabIndex = show ? 0 : -1;
+    });
+  }
+  document.addEventListener('scroll', e => {
+    const el = e.target;
+    if (el instanceof Element && el !== document.scrollingElement) {
+      if (el.scrollTop > 0 && !el.closest(topIgnore)) topSections.add(el);
+      else if (!topSections.has(el)) return;
+    }
+    queueTopState();
+  }, { capture: true, passive: true });
+  addEventListener('resize', queueTopState, { passive: true });
+  addEventListener('pageshow', queueTopState);
+  document.addEventListener('click', queueTopState, true); // 같은 화면 안에서 탭/접힘 전환
+  topBtn.onclick = () => {
+    const behavior = topMotion.matches ? 'instant' : 'smooth';
+    // 여러 스크롤 영역의 부드러운 이동이 서로 취소되지 않게 본문만 애니메이션.
+    for (const el of visibleTopSections()) el.scrollTo({ top: 0, left: el.scrollLeft, behavior: 'instant' });
+    scrollTo({ top: 0, left: scrollX, behavior });
+    queueTopState();
+  };
+  // 좁은 화면에서 AI 선택 작업 줄이 여러 줄이 되어도 버튼이 덮지 않도록.
+  const topActionBar = document.getElementById('aiActBar');
+  if (topActionBar && typeof ResizeObserver === 'function') {
+    new ResizeObserver(() => {
+      const h = topActionBar.offsetHeight;
+      if (h) topBtn.style.setProperty('--to-top-action-bottom', (h + 24) + 'px');
+      else topBtn.style.removeProperty('--to-top-action-bottom');
+    }).observe(topActionBar);
+  }
 
   // 검색창 자리: 첫 화면이면 로고 아래 가운데, 분석 결과가 있으면 결과 위 가운데
   function placeSearch(v) {

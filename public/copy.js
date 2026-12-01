@@ -490,14 +490,23 @@ ${window.WorkTitle.field('cpTitle')}
     if (a === 'rewrite') return rewriteMenu(items, e);
     if (a === 'verify') return verify(items);
     if (a === 'mock') return toMock(items);
-    if (a === 'del') {
-      if (!await uiConfirm(`선택한 카피 ${items.length}개를 삭제할까요? (제외와 달리 AI에 '비슷하게 쓰지 말라'고 전하지 않아요)`)) return;
-      D().items = D().items.filter((x) => !C.sel.has(x.id)); C.sel = new Set();
-    }
+    if (a === 'del') return removeCopyItems(items);
     if (a === 'pick' || a === 'cand') items.forEach((x) => (x.status = a));
     if (a === 'drop') { items.forEach((x) => { x.status = 'drop'; x.pin = false; }); reject(items); C.sel = new Set(); }
     save(); drawList(); drawSide();
   }
+  async function removeCopyItems(items) {
+    const doc=D(); if(!doc || C.busy || !items.length)return;
+    const current=new Set(doc.items), picked=new Set(items.filter(x=>current.has(x)));
+    if(!picked.size || !await uiConfirm('카피 '+picked.size+'개를 삭제할까요? (제외 목록에는 넣지 않아요.)'))return;
+    if(D()!==doc || C.busy)return;
+    doc.items=doc.items.filter(it=>!picked.has(it)); for(const it of picked) C.sel.delete(it.id);
+    save(); drawList(); drawSide();
+  }
+  window.ContextActions?.register('#cpList .cp-item',card=>{
+    const item=D()&&byId(card.dataset.id);
+    return item && !C.busy ? [{label:'이 카피 삭제',run:()=>removeCopyItems([item])}] : [];
+  });
   function toMock(items) {
     if (!window.__MOCK?.addFromCopy) return toast('광고 목업 도구가 준비되지 않았어요', 'err');
     const r = window.__MOCK.addFromCopy(items.map((it) => ({ format: it.format, f: { ...it.f } })), { ...F().brand }, kwList()[0] || '');
