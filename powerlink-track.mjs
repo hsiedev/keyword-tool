@@ -1,5 +1,5 @@
 // 파워링크 순위 추적: 켜 두면 서버가 정해진 간격으로 내 파워링크가 몇 위인지 계속 확인 (클릭·캡처 없음)
-// - 순위 확인은 powerlink-core 의 rankOnce (로그아웃 · 쿠키 없음 · '광고 더보기' HTML 1번) 그대로
+// - 순위 확인은 powerlink-core 의 rankOnce (로그아웃 · 쿠키 없음 · 모바일 다음 목록 조건부 조회)
 // - 분석기와 같은 검색 간격 제한을 함께 써서, 분석과 동시에 돌아도 네이버 검색 총량은 늘지 않음 (분석이 조금 느려짐)
 // - 입찰가를 기록하면 그 키워드만 20분 동안 1분마다 확인 (집중 확인)
 // - 알림: 목표 순위 도달 · 이탈, 미노출 · 다시 노출, 추적 시간 끝 (순위가 흔들려서 2번 연속 같을 때만)
@@ -207,15 +207,23 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
     const L = (t.last[k] = t.last[k] || {});
     t.failRun = 0;
     // 광고가 하나도 안 읽히면 네이버 화면 문제일 수 있어 순위로 기록하지 않음 (가짜 '미노출' 알림 방지)
+    if (res.coverage==='partial' && res.total>0) {
+      t.blankRun=0; L.blankAt=0;
+      L.partialAt=now; L.partialCount=res.total; L.listed=res.listed??null; L.partialReason=res.reason||'';
+      L.cand=null; L.candN=0; // 확인이 끊긴 관측을 연속 미노출로 세지 않음
+      save(t);
+      return;
+    }
     if (!res.total) {
-      L.blankAt = now;
+      L.blankAt = now; L.partialAt=0; L.cand=null; L.candN=0;
       t.blankRun = (t.blankRun || 0) + 1;
       t.note = '광고가 하나도 안 읽힌 확인은 순위로 기록하지 않았어요 (이 키워드에 광고가 없거나 네이버 화면 문제일 수 있어요)';
       if (t.blankRun >= 6) warnOnce(t, '광고가 계속 하나도 안 읽혀요. 네이버 화면이 바뀌었거나 막혔을 수 있어요 (그동안 순위는 기록하지 않아요)');
       save(t);
       return;
     }
-    t.blankRun = 0; L.blankAt = 0;
+    t.blankRun = 0; L.blankAt = 0; L.partialAt=0;
+    L.coverage=res.coverage || null;
     if (L.at) { L.prev = L.r; L.prevAt = L.at; }
     L.r = res.rank; L.at = now; L.total = res.total; L.n = (L.n || 0) + 1;
     if (res.display) L.display = res.display;
@@ -375,7 +383,9 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
       const k = it.key + '|' + dev, L = t.last?.[k] || {};
       rows.push({ key: it.key, kw: it.kw, dev, on: it.on !== false, bid0: it.bid0 ?? null, target: it.target?.[dev] ?? null,
         pos: t.pos?.data?.[it.key]?.[dev] || null, posErr: t.pos?.data?.[it.key]?.[dev + 'Err'] || '', r: L.r ?? null, at: L.at || null, prev: L.prev, prevAt: L.prevAt || null,
-        total: L.total ?? null, n: L.n || 0, state: L.state || null, blank: !!(L.blankAt && L.blankAt > (L.at || 0)), focus: !!(t.on && t.focus?.[it.key]?.until > Date.now()),
+        total: L.total ?? null, n: L.n || 0, state: L.state || null,
+        partial: L.partialAt>L.at || (!!L.partialAt&&!L.at) ? {at:L.partialAt,checked:L.partialCount,listed:L.listed,reason:L.partialReason} : null,
+        legacyMiss: !!(it.on!==false && dev==='mo' && L.at && L.r==null && !L.coverage), blank: !!(L.blankAt && L.blankAt > (L.at || 0)), focus: !!(t.on && t.focus?.[it.key]?.until > Date.now()),
         sp: withSpark ? (m?.get(k) || []) : undefined });
     }
     return { id: t.id, name: t.name, urls: t.urls, devices: t.devices, cap: t.cap, interval: t.interval, sched: t.sched, notify: t.notify !== false,

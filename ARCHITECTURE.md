@@ -113,7 +113,7 @@ start.bat → server.mjs (127.0.0.1:8787)
 
 ### 파워링크 순위 추적 (powerlink-track.mjs · public/pl-track.js)
 
-서버가 1.5초마다 켜진 추적을 하나씩 돌며, 차례가 된 것만 `PL.rankOnce`(광고 더보기 HTML 1회, 캡처 없음)로 확인한다. `powerlink-core.mjs`의 `gate(stop)`·`getHtml(url, ua, stop)`은 분석과 추적이 같은 검색 간격·제한 대기(`pauseUntil`)를 공유하고, 각자의 멈춤 조건만 다르다. 추적 상태 판정(`judge`)은 hit / show / gone 가운데 같은 값이 2번 연속일 때 바뀐 것으로 보고, 첫 확인은 기준만 잡는다. 바뀌면 `events`(최근 100개)에 쌓고, 화면은 `/api/pl/track?lite=1&since=`로 15초마다 읽어 알린다. 입찰가 기록은 `focus[key]`(20분, 1분 간격)를 켠다. 시간대(`sched.mode=hours`)는 서버 PC 시각 기준이며, 자정을 넘는 구간도 된다. `/api/restart`는 추적 때문에 막지 않는다(다시 켜면 `on`인 추적을 이어감).
+서버가 1.5초마다 켜진 추적을 하나씩 돌며, 차례가 된 것만 `PL.rankOnce`(광고 더보기 HTML, 캡처 없음)로 확인한다. `powerlink-core.mjs`의 `gate(stop)`·`getHtml(url, ua, stop)`은 분석과 추적이 같은 검색 간격·제한 대기(`pauseUntil`)를 공유하고, 각자의 멈춤 조건만 다르다. 추적 상태 판정(`judge`)은 hit / show / gone 가운데 같은 값이 2번 연속일 때 바뀐 것으로 보고, 첫 확인은 기준만 잡는다. 바뀌면 `events`(최근 100개)에 쌓고, 화면은 `/api/pl/track?lite=1&since=`로 15초마다 읽어 알린다. 입찰가 기록은 `focus[key]`(20분, 1분 간격)를 켠다. 시간대(`sched.mode=hours`)는 서버 PC 시각 기준이며, 자정을 넘는 구간도 된다. `/api/restart`는 추적 때문에 막지 않는다(다시 켜면 `on`인 추적을 이어감). 모바일은 첫 목록에 대상이 없을 때만 최대 4페이지까지 조회하며, 확인이 불완전하면 순위 기록·알림에 넣지 않는다.
 
 ### 순위 추적 표 다시 그리기 · 틀 고정 · 줄 옮기기 (pl-track.js)
 

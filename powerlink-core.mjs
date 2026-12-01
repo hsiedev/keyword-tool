@@ -68,6 +68,64 @@ export function parseAds(html) {
   }
   return [...out.values()].sort((a, b) => a.rank - b.rank);
 }
+// Mobile search shows only the first page in the initial HTML. Read the same
+// advertised continuation as the public More button, only when no match was found.
+const MAX_TRACK_PAGES = 4;
+const htmlAttr = (tag, name) => {
+  const m=new RegExp('(?:^|\\s)'+name+'\\s*=\\s*(?:"([^"]*)"|\'([^\']*)\')','i').exec(tag||'');
+  return m ? unent(m[1]??m[2]).replace(/&#0*38;|&#x0*26;/ig,'&') : null;
+};
+const numberText = v => /^\d{1,5}$/.test(v||'') ? Number(v) : null;
+function mobilePage(html) {
+  const list=/<!--!\s*ad-list\s*-->([\s\S]*?)<!--!\s*\/\/ad-list\s*-->/i.exec(html)?.[1];
+  const main=/<div\b[^>]*\sid=["']ct["'][^>]*>/i.exec(html)?.[0];
+  const more=/<a\b[^>]*\sid=["']_get_more["'][^>]*>/i.exec(html)?.[0];
+  const pageSize=numberText(htmlAttr(more,'data-page-size'));
+  const counts=[numberText(htmlAttr(main,'data-adcount')),numberText(htmlAttr(more,'data-total')),
+    numberText(/\bid=["']_total_count["'][^>]*>\s*(\d+)\s*</i.exec(html)?.[1])].filter(v=>v!=null);
+  const total=counts.length&&counts.every(n=>n===counts[0]) ? counts[0] : null;
+  return { ads:list==null?[]:parseAds(list), list:list!=null, total, pageSize, next:htmlAttr(more,'data-more-ads-url') };
+}
+function safeMobilePage(first, path, page) {
+  if (!path || !path.startsWith('/') || path.startsWith('//')) return null;
+  let next;
+  try { next=new URL(path,first); } catch { return null; }
+  if (next.origin!==first.origin || next.pathname!==first.pathname || next.username || next.password || next.hash) return null;
+  for (const [k,v] of first.searchParams) {
+    if (!next.searchParams.has(k)) next.searchParams.set(k,v);
+    if (next.searchParams.getAll(k).length!==1 || next.searchParams.get(k)!==v) return null;
+  }
+  next.searchParams.set('page',String(page));
+  return next.href;
+}
+export async function trackMobileRank(url, targets, load, stop = () => false) {
+  const first = new URL(url);
+  let page = mobilePage(await load(first.href,false));
+  const expected=page.total, route=page.next, step=page.pageSize;
+  const ads=new Map();
+  const result=(me,coverage,reason='')=>({rank:me?.rank??null,total:ads.size,listed:expected,display:me?.display||'',score:me?.score||0,coverage,reason});
+  const incomplete=reason=>result(null,'partial',reason);
+  for(let i=1;i<=MAX_TRACK_PAGES;i++){
+    if(stop())throw new Error('STOP');
+    const start=ads.size+1;
+    const consecutive=page.ads.every((a,j)=>a.rank===start+j);
+    if(i>1&&(!page.list||!page.ads.length||!consecutive||page.total!==expected||start-1+page.ads.length>expected))return incomplete('다음 광고 목록이 이전 목록과 이어지지 않아요.');
+    for(const ad of page.ads) if(!ads.has(ad.rank)) ads.set(ad.rank,ad);
+    const me=findMine([...ads.values()],targets);
+    if (me) return result(me,'found');
+    if(!page.list||!page.ads.length||!consecutive||[...ads.values()].some(a=>!a.display))return incomplete('광고 순위나 표시 URL을 모두 읽지 못했어요.');
+    if(expected==null||page.total!==expected||ads.size>expected)return incomplete('네이버 목록의 전체 개수를 확인하지 못했어요.');
+    if(ads.size===expected)return result(null,'complete');
+    if(!step||step>100||page.ads.length!==step)return incomplete('다음 광고 목록이 이전 목록과 이어지지 않아요.');
+    if(i===MAX_TRACK_PAGES)return incomplete('한 번에 확인하는 페이지 한도에 도달했어요.');
+    const next=safeMobilePage(first,route,i+1);
+    if(!next)return incomplete('다음 광고 페이지 주소를 확인하지 못했어요.');
+    try { page=mobilePage(await load(next,true)); }
+    catch(e){if(e?.message==='STOP'||stop())throw new Error('STOP');return incomplete('네이버의 다음 광고 목록을 가져오지 못했어요.');}
+  }
+  return incomplete('광고 목록 확인을 끝내지 못했어요.');
+}
+
 const isBlocked = (status, html) => status === 403 || status === 429 || /검색 서비스 이용이 (일시적으로 )?제한|비정상적인 (검색|접근)|자동입력 방지/.test(html.slice(0, 60000));
 
 // ---------------------------------------------------------------- 화면 없는 브라우저 (Chrome DevTools Protocol, 추가 설치 없음)
@@ -365,16 +423,16 @@ export function createPowerlink({ dataDir, adRequest, hasAd, getRules }) {
     pauseUntil = Date.now() + sec * 1000;
     if (RUN) RUN.note = `네이버 검색 제한 → ${sec}초 쉬었다 이어가요`;
   }
-  async function getHtml(url, ua, stop) {
+  async function getHtml(url, ua, stop, followMore = false) {
     let bad = '';
     for (let a = 0; a < 6; a++) {
       await gate(stop);
       let r, h;
-      try { r = await fetch(url, { signal: AbortSignal.timeout(20000), headers: { 'User-Agent': ua, 'Accept-Language': 'ko-KR,ko;q=0.9', Accept: 'text/html,application/xhtml+xml', Referer: 'https://www.naver.com/' } }); h = await r.text(); }
-      catch (e) { if (a === 5) throw e; await sleep(2000); continue; }
-      if (isBlocked(r.status, h)) { blocked(); continue; }
+      try { r = await fetch(url, { signal: AbortSignal.timeout(20000), ...(followMore ? {redirect:'error'} : {}), headers: { 'User-Agent': ua, 'Accept-Language': 'ko-KR,ko;q=0.9', Accept: 'text/html,application/xhtml+xml', Referer: 'https://www.naver.com/' } }); h = await r.text(); }
+      catch (e) { if (followMore || a === 5) throw e; await sleep(2000); continue; }
+      if (isBlocked(r.status, h)) { blocked(); if (followMore) throw new Error('네이버 검색이 제한됐어요.'); continue; }
       // 네이버 오류 페이지(5xx 등)는 광고 0개로 읽혀 '미노출'로 잘못 남으므로 잠깐 쉬고 다시
-      if (!r.ok) { bad = `네이버가 오류 페이지를 줬어요 (${r.status})`; await sleep(3000); continue; }
+      if (!r.ok) { bad = `네이버가 오류 페이지를 줬어요 (${r.status})`; if (followMore) throw new Error(bad); await sleep(3000); continue; }
       if (blockN && RUN) RUN.note = '';
       blockN = 0;
       return h;
@@ -782,9 +840,11 @@ export function createPowerlink({ dataDir, adRequest, hasAd, getRules }) {
 
   // 순위 추적용: 키워드 하나를 한 번만 검색해 내 광고 순위 (캡처 없음)
   async function rankOnce(kw, urls, dev = 'pc', stop = () => false) {
-    const D = DEV[dev] || DEV.pc, ads = parseAds(await getHtml(D.more(encodeURIComponent(kw)), D.ua, stop));
-    const me = findMine(ads, urls);
-    return { rank: me ? me.rank : null, total: ads.length, display: me?.display || '', score: me?.score || 0 };
+    const D = DEV[dev] || DEV.pc, url=D.more(encodeURIComponent(kw));
+    if(dev==='mo') return trackMobileRank(url,urls,(u,next)=>getHtml(u,D.ua,stop,next),stop);
+    const ads=parseAds(await getHtml(url,D.ua,stop)), me=findMine(ads,urls);
+    const partial=!me&&(ads.length>=25||ads.some((a,i)=>a.rank!==i+1||!a.display));
+    return { rank:me?.rank??null,total:ads.length,display:me?.display||'',score:me?.score||0,coverage:me?'found':partial?'partial':'complete',reason:partial?'PC 더보기의 확인 범위 안에서 찾지 못했어요.':'' };
   }
 
   return { handle, probe, rankOnce, limiter: () => ({ pauseUntil, blockN }), isRunning: () => !!RUN, stopAll: () => { if (RUN) RUN.stop = true; } };
