@@ -271,6 +271,15 @@ a.undec{font-size:11px;color:var(--muted-fg)}
 .prog-top{display:flex;justify-content:space-between;align-items:center;font-size:13px;margin-bottom:6px;gap:10px}
 .bar{height:6px;border-radius:99px;background:var(--border);overflow:hidden;position:relative}
 .bar>div{height:100%;width:0;background:var(--accent);border-radius:99px;transition:width .3s}
+#aiView .prog .bar>div{transition:width 180ms cubic-bezier(.2,.75,.25,1)}
+.bar.progress-reset>div{transition:none!important}
+#aiView .prog-top>span{flex:none;font-variant-numeric:tabular-nums}
+#aiView .prog .bar{position:relative;overflow:hidden}
+#aiView .prog .bar.indet>div{animation:none;background:var(--accent)}
+#aiView .prog .bar.indet::after{content:'';position:absolute;inset-block:0;left:0;width:16%;border-radius:inherit;background:var(--accent);opacity:.38;animation:ai-progress-wait 1.2s ease-in-out infinite alternate}
+@keyframes ai-progress-wait{to{transform:translateX(72%);opacity:.65}}
+#aiView .prog .p-model{min-height:1em}
+@media(prefers-reduced-motion:reduce){#aiView .prog .bar>div,#aiView .prog .bar.indet::after{transition:none;animation:none}}
 .bar.indet>div{background:repeating-linear-gradient(45deg,var(--accent) 0 10px,color-mix(in oklab,var(--accent) 45%,transparent) 10px 20px);background-size:28px 28px;animation:stripe 1s linear infinite}
 @keyframes stripe{to{background-position:28px 0}}
 .prog details{margin-top:8px}
@@ -854,7 +863,6 @@ html.dark .modal .set-sec input.sw.sw:not(:checked){background:#4b4b4b}
 #aiFbProg .prog-top{align-items:baseline;gap:4px 12px;flex-wrap:wrap}
 #aiFbProg .p-phase,#aiFbProg .p-model{overflow-wrap:anywhere}
 #aiFbProg .prog-top>span{white-space:nowrap;margin-left:auto}
-#aiFbProg .bar.indet>div{min-width:20%}
 @media(prefers-reduced-motion:reduce){#aiFbProg .bar.indet>div{animation:none}}
 
 /* ================================================================ 가독성 정리 (2026-11-25) */

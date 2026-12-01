@@ -178,6 +178,11 @@
   }).observe(document.body, { childList: true, subtree: true });
   addEventListener('scroll', schedule, true);
   addEventListener('resize', schedule);
-  window.FocusPick = { start, stop, get on() { return !!FP.table; } };
+  function keepRow(table,row) {
+    if (FP.table!==table || !row?.isConnected) return;
+    const index=rowsOf(table).indexOf(row);
+    if (index>=0) { FP.idx=index; schedule(); }
+  }
+  window.FocusPick = { start, stop, keepRow, get on() { return !!FP.table; } };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', attach); else attach();
 })();

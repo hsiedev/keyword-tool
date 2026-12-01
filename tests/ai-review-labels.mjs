@@ -19,6 +19,7 @@ let sheet;
 const context = vm.createContext({
   AiBrief:Brief, addEventListener(){}, RULES:() => DEFAULT_SETTINGS.rules, SETTINGS:DEFAULT_SETTINGS,
   AbortController, Event, Option:class {}, $,
+  AiTableView: { snapshot(){}, paint(t,m){ t.innerHTML=m.header+'<tbody>'+m.rows.map(r=>r.html).join('')+'</tbody>'; } },
   $$:() => [], fmt:n => Number(n).toLocaleString('ko-KR'),
   esc:s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]),
   document:{addEventListener(){},createElement:() => ({click(){}})},

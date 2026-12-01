@@ -895,7 +895,12 @@ ${window.WorkTitle.field('aiTitle')}
     const list = Array.isArray(AI.cur.feedback) ? AI.cur.feedback : [];
     card.classList.toggle('hidden', !AI.items.length && !list.length);
     const log = $('#aiFbLog');
-    log.innerHTML = list.map((f, i) => `<div class="fb-turn"><div class="fb-me"><span>${esc(f.text)}</span>${f.liked?.length ? `<small>좋은 예시 ${f.liked.length}개: ${esc(f.liked.slice(0, 6).join(', '))}${f.liked.length > 6 ? ' …' : ''}</small>` : ''}<button type="button" class="fb-x" data-fbx="${i}" title="이 의견 지우기 (다음 생성부터 빠져요)" aria-label="의견 지우기">×</button></div><div class="fb-ai ${f.result === '진행 중' ? 'run' : ''}">${f.mode === 'redo' ? '다시 만들기' : '더 찾기'} · ${esc(f.result || '')}</div></div>`).join('');
+    const html = list.map((f, i) => `<div class="fb-turn"><div class="fb-me"><span>${esc(f.text)}</span>${f.liked?.length ? `<small>좋은 예시 ${f.liked.length}개: ${esc(f.liked.slice(0, 6).join(', '))}${f.liked.length > 6 ? ' …' : ''}</small>` : ''}<button type="button" class="fb-x" data-fbx="${i}" title="이 의견 지우기 (다음 생성부터 빠져요)" aria-label="의견 지우기">×</button></div><div class="fb-ai ${f.result === '진행 중' ? 'run' : ''}">${f.mode === 'redo' ? '다시 만들기' : '더 찾기'} · ${esc(f.result || '')}</div></div>`).join('');
+    if (log._aiHTML !== html) {
+      const top=log.scrollTop, atEnd=log.scrollHeight-log.clientHeight-top<8;
+      log.innerHTML=html; log._aiHTML=html;
+      log.scrollTop=atEnd ? log.scrollHeight : top;
+    }
     log.classList.toggle('hidden', !list.length);
     const n = AI.items.filter((it) => it._sel).length;
     $('#aiFbLikedN').textContent = n ? `(지금 ${n}개 체크)` : '(체크한 키워드 없음)';
@@ -1174,39 +1179,43 @@ ${window.WorkTitle.field('aiTitle')}
     const accessible = root.id==='aiFbProg';
     if (accessible) { track.setAttribute('role','progressbar'); track.setAttribute('aria-label','의견 반영 진행률'); }
     root.classList.remove('hidden', 'fail');
-    let pct = 3, base = 0;
+    let pct = 0, base = 0, shown = 0, lastCount = 0;
     let lo = 0, hi = 100; // 여러 단계를 막대 하나로: 이 단계가 막대의 lo~hi% 구간을 씀
     const t0 = Date.now();
     const set = (p, phase, indet) => {
       pct = Math.max(pct, p);
-      const shown = lo + ((hi - lo) * pct) / 100;
-      bar.style.width = shown + '%';
+      shown = Math.max(shown, lo + ((hi - lo) * pct) / 100);
+      const width=shown+'%', count=indet?'진행 중':Math.round(shown)+'%';
+      if (bar.style.width!==width) bar.style.width=width;
       track.classList.toggle('indet', !!indet);
-      q('.p-pct').textContent = indet ? '진행 중' : Math.round(shown) + '%';
+      if (q('.p-pct').textContent!==count) q('.p-pct').textContent=count;
       if (accessible) { if (indet) track.removeAttribute('aria-valuenow'); else track.setAttribute('aria-valuenow',String(Math.round(shown))); }
       const stageLabel = q('.p-phase');
       if (phase && phase !== stageLabel.textContent) stageLabel.textContent = phase;
     };
-    const timer = setInterval(() => (q('.p-time').textContent = Math.round((Date.now() - t0) / 1000) + '초'), 500);
+    const timer = setInterval(() => { const time=Math.floor((Date.now()-t0)/1000)+'초'; if(q('.p-time').textContent!==time) q('.p-time').textContent=time; }, 500);
     q('.p-time').textContent = '0초';
     q('.p-model').textContent = '';
-    set(3, '준비 중', true);
+    track.classList.add('progress-reset');
+    set(0, '준비 중', true);
+    void bar.offsetWidth;
+    track.classList.remove('progress-reset');
     return {
       // 다음 단계로: 막대의 lo~hi% 구간에서 다시 0부터 (생성 → 검색량 → 재검증을 막대 하나로)
-      stage(l, h, t, lab) { lo = l; hi = h; pct = 0; base = 0; if (t) total = t; if (lab) label = lab; set(0, lab, true); },
+      stage(l, h, t, lab) { lo = l; hi = h; pct = 0; base = 0; lastCount = 0; if (t) total = t; if (lab) label = lab; set(0, lab, true); },
       setBase(b) { base = b; },
       event(ev) {
         if (ev.type === 'status') {
           const head = base ? `${base}/${total}개 완료 · ` : '';
-          if (ev.phase === 'thinking') set(base ? pct : 10, head + ev.text, !base);
-          else if (ev.phase === 'writing') set(base ? pct : 15, head + ev.text, accessible&&!base);
-          else set(base ? pct : 5, head + ev.text, !base);
-          q('.p-model').textContent = ev.model ? `사용 중: ${ev.model}` : '';
+          set(pct, head+ev.text, !base && !lastCount);
+          const model=ev.model?`사용 중: ${ev.model}`:'';
+          if(q('.p-model').textContent!==model) q('.p-model').textContent=model;
         }
         if (ev.type === 'start' && Number.isFinite(ev.total) && ev.total > 0 && !base && !label.includes('판정')) total=ev.total;
-        if (ev.type === 'thought' && !base) set(Math.min(14, pct + 0.5), null, true); // 생각 과정 글은 보여주지 않고 막대만 조금씩
-        if (ev.type === 'progress') {
-          const c = Math.min(total, base + ev.count);
+        if (ev.type === 'progress' && total>0 && Number.isFinite(ev.count)) {
+          const c = Math.min(total,base+ev.count);
+          if (c<lastCount) return;
+          lastCount=c;
           set(15 + 80 * (c / total), `${label} ${c} / ${total}개`, false);
         }
       },
@@ -1550,7 +1559,9 @@ ${window.WorkTitle.field('aiTitle')}
     const detail=targets.map(p=>p.name+' · '+p.situation+(p.need?' / '+p.need:'')).join('\n');
     return `<div class="ai-persona-row"><span class="chip">${Brief.TAIL_LABELS[it.tail]}</span>${isHeld(it)?` <span class="chip ai-persona-hold">${statusText(it)}</span>`:''}${it.seed?` <span class="muted">시드: ${esc(it.seed)}</span>`:''}${targets.length?`<div class="muted" title="${esc(detail)}">${esc(targets.map(p=>p.name+(p.source===Brief.SOURCE.ai?' (가설)':'')).join(' · '))}</div>`:''}</div>`;
   }
-  function draw() {
+  function draw({ reorient = false } = {}) {
+    const tableView = window.AiTableView, table = $('#aiTbl');
+    const viewport = tableView.snapshot(table, AI.cur, !reorient);
     drawFb();
     const form = readForm();
     $('#aiTabName').textContent = AI.cur && !AI.cur.draft ? `· ${AI.cur.name}` : '';
@@ -1604,33 +1615,44 @@ ${window.WorkTitle.field('aiTitle')}
       if (k === 'total') { const lab = volLabel(it.vol); return it.vol.pcLow && it.vol.moLow ? `<span class="muted" title="PC·모바일 모두 10 미만 (거의 검색 안 됨)">${lab}</span>` : `<b>${lab}</b>`; }
       return fmt(it.vol[k]);
     };
-    $('#aiTbl').innerHTML = `<thead><tr><th class="l" style="width:30px"><input type="checkbox" id="aiAll" title="표에 보이는 키워드 전체 체크 / 다시 누르면 전체 해제"></th>${COLS.map(([k, n, c]) => `<th data-k="${k}" class="${c || ''} ${key === k ? 'sorted' : ''}">${k === 'verify' ? heading : n}<span class="ar">${key === k ? (dir < 0 ? '▼' : '▲') : '↕'}</span></th>`).join('')}<th></th></tr></thead>
-      <tbody>${rows.map((it) => `<tr>
-        <td class="l"><input type="checkbox" data-sel="${esc(it.keyword)}" ${it._sel ? 'checked' : ''}></td>
-        <td class="l kwc"><a href="#" data-go="${esc(it.keyword)}">${esc(it.keyword)}</a>${it.source && it.source !== 'AI' ? ` <span class="muted" title="${it.source === '검색데이터' ? '네이버 키워드 도구에 실제로 있는 키워드' : it.source === '자동완성' ? '네이버·구글 자동완성/관련 검색어에 실제로 나온 키워드' : ''}">(${esc(it.source)})</span>` : ''}${fitChip(it)}${personaCell(it)}</td>
-        <td class="l"><span class="st" data-s="${esc(it.status)}">${esc(it.status)}</span>${it.kind ? `<div class="muted" style="font-size:11px">${esc(it.kind)}</div>` : ''}</td>
-        <td class="l" style="min-width:150px">${isHeld(it)?`<span class="muted">${statusText(it)}</span>`:verifyCell(it,form)}</td>
-        <td class="l">${esc(it.match || '')}</td>
-        <td class="l">${esc(it.intent || '')}</td>
-        <td class="l muted" style="white-space:normal;min-width:110px">${esc(it.reason || '')}</td>
-        <td>${vcell(it, 'total')}</td><td class="pc">${vcell(it, 'pc')}</td><td class="mo">${vcell(it, 'mo')}</td><td>${vcell(it, 'comp')}</td>
-        <td><a href="#" class="muted" data-x="${esc(it.keyword)}" title="삭제" style="text-decoration:none">✕</a></td></tr>`).join('') ||
-        `<tr><td colspan="12" class="l muted" style="padding:24px">${AI.items.length ? '이 조건에 맞는 키워드가 없어요' : '브리프를 작성하고 “키워드 생성”을 누르세요. 다른 주제는 왼쪽 “+ 새 탭”에서 시작할 수 있어요.'}</td></tr>`}</tbody>`;
-    $$('#aiTbl th[data-k]').forEach((th) => (th.onclick = () => { const k = th.dataset.k; AI.sort = { key: k, dir: AI.sort.key === k ? -AI.sort.dir : ['total', 'pc', 'mo', 'verify', 'comp'].includes(k) ? -1 : 1 }; draw(); }));
+    const header = `<thead><tr><th data-ai-col="check" class="l" style="width:30px"><input type="checkbox" id="aiAll" title="표에 보이는 키워드 전체 체크 / 다시 누르면 전체 해제"></th><th data-ai-col="rowNumber" class="rn">#</th>${COLS.map(([k,n,c]) => `<th data-ai-col="${k}" data-k="${k}" class="${c || ''}">${k==='verify' ? heading : n}<span class="ar">↕</span></th>`).join('')}<th data-ai-col="remove"></th></tr></thead>`;
+    const rendered = rows.map((it) => ({ key:it.keyword, checked:!!it._sel, html:`<tr>
+        <td data-ai-col="check" class="l"><input type="checkbox" data-sel="${esc(it.keyword)}" ${it._sel ? 'checked' : ''}></td><td data-ai-col="rowNumber" class="rn"></td>
+        <td data-ai-col="keyword" class="l kwc"><a href="#" data-go="${esc(it.keyword)}">${esc(it.keyword)}</a>${it.source && it.source !== 'AI' ? ` <span class="muted" title="${it.source === '검색데이터' ? '네이버 키워드 도구에 실제로 있는 키워드' : it.source === '자동완성' ? '네이버·구글 자동완성/관련 검색어에 실제로 나온 키워드' : ''}">(${esc(it.source)})</span>` : ''}${fitChip(it)}${personaCell(it)}</td>
+        <td data-ai-col="status" class="l"><span class="st" data-s="${esc(it.status)}">${esc(it.status)}</span>${it.kind ? `<div class="muted" style="font-size:11px">${esc(it.kind)}</div>` : ''}</td>
+        <td data-ai-col="verify" class="l" style="min-width:150px">${isHeld(it)?`<span class="muted">${statusText(it)}</span>`:verifyCell(it,form)}</td>
+        <td data-ai-col="match" class="l">${esc(it.match || '')}</td>
+        <td data-ai-col="intent" class="l">${esc(it.intent || '')}</td>
+        <td data-ai-col="reason" class="l muted" style="white-space:normal;min-width:110px">${esc(it.reason || '')}</td>
+        <td data-ai-col="total">${vcell(it, 'total')}</td><td data-ai-col="pc" class="pc">${vcell(it, 'pc')}</td><td data-ai-col="mo" class="mo">${vcell(it, 'mo')}</td><td data-ai-col="comp">${vcell(it, 'comp')}</td>
+        <td data-ai-col="remove"><a href="#" class="muted" data-x="${esc(it.keyword)}" title="삭제" style="text-decoration:none">✕</a></td></tr>`}));
+    tableView.paint(table, {scope:AI.cur, header, rows:rendered, sortKey:key, sortDir:dir, heading,
+      empty:AI.items.length ? '이 조건에 맞는 키워드가 없어요' : '브리프를 작성하고 “키워드 생성”을 누르세요. 다른 주제는 왼쪽 “+ 새 탭”에서 시작할 수 있어요.'}, viewport);
     const syncAll = () => {
       drawFb();
-      const n = rows.filter((it) => it._sel).length, cb = $('#aiAll');
-      cb.checked = !!rows.length && n === rows.length;
-      cb.indeterminate = n > 0 && n < rows.length;
+      const n = rows.filter(it => it._sel).length, cb = $('#aiAll');
+      cb.checked = !!rows.length && n===rows.length;
+      cb.indeterminate = n>0 && n<rows.length;
       actCount();
     };
-    $$('#aiTbl [data-sel]').forEach((c) => (c.onchange = () => { const it = AI.items.find((x) => x.keyword === c.dataset.sel); if (it) it._sel = c.checked; syncAll(); }));
-    $('#aiAll').onchange = () => { const on = !(rows.length && rows.every((it) => it._sel)); rows.forEach((it) => (it._sel = on)); draw(); };
+    table.onchange = (e) => {
+      const node=e.target;
+      if (node.id==='aiAll') { const on=!(rows.length&&rows.every(it=>it._sel)); rows.forEach(it=>it._sel=on); draw(); }
+      else if (node.hasAttribute('data-sel')) { const it=AI.items.find(x=>x.keyword===node.dataset.sel); if (it) it._sel=node.checked; syncAll(); }
+    };
+    table.onclick = (e) => {
+      const th=e.target.closest('th[data-k]');
+      if(th){const k=th.dataset.k;AI.sort={key:k,dir:AI.sort.key===k?-AI.sort.dir:['total','pc','mo','verify','comp'].includes(k)?-1:1};draw({reorient:true});return;}
+      const a=e.target.closest('a[data-x],a[data-undec],a[data-mix1],a[data-go]');
+      if(!a)return;
+      e.preventDefault();
+      const d=a.dataset;
+      if(d.x!=null){rejectItems(AI.items.filter(it=>it.keyword===d.x));AI.items=AI.items.filter(it=>it.keyword!==d.x);save();draw();}
+      else if(d.undec!=null){const it=AI.items.find(x=>x.keyword===d.undec);if(it){delete it.decision;save();draw();}}
+      else if(d.mix1!=null)openMixed(false,AI.items.filter(it=>it.keyword===d.mix1));
+      else if(d.go!=null){showAI(false);run(d.go);scrollTo({top:0});}
+    };
     syncAll();
-    $$('#aiTbl [data-x]').forEach((a) => (a.onclick = (e) => { e.preventDefault(); rejectItems(AI.items.filter((x) => x.keyword === a.dataset.x)); AI.items = AI.items.filter((x) => x.keyword !== a.dataset.x); save(); draw(); }));
-    $$('#aiTbl [data-undec]').forEach((a) => (a.onclick = (e) => { e.preventDefault(); const it = AI.items.find((x) => x.keyword === a.dataset.undec); if (it) { delete it.decision; save(); draw(); } }));
-    $$('#aiTbl [data-mix1]').forEach((a) => (a.onclick = (e) => { e.preventDefault(); openMixed(false, AI.items.filter((x) => x.keyword === a.dataset.mix1)); }));
-    $$('#aiTbl [data-go]').forEach((a) => (a.onclick = (e) => { e.preventDefault(); showAI(false); run(a.dataset.go); scrollTo({ top: 0 }); }));
     drawRejected();
   }
 

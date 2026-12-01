@@ -49,6 +49,7 @@
     const core = window.AiBrief;
     const find = selector => root.querySelector(selector);
     const doc = root.ownerDocument;
+    const reduceMotion = doc.defaultView?.matchMedia?.('(prefers-reduced-motion: reduce)');
     let state = core.blankAdaptive();
     let topicInput = state.adaptive.text;
     let composingTopic = false;
@@ -58,6 +59,7 @@
     let pickerMarkup = '';
     let busy = false;
     let invalidControl = null;
+    let stepAnimations = [];
 
     root.classList.add('ab-root');
     root.innerHTML = `
@@ -465,6 +467,24 @@
       syncBusy();
     }
 
+    function stopStepMotion() {
+      for (const animation of stepAnimations) animation.cancel();
+      stepAnimations = [];
+    }
+
+    function animateStepChange() {
+      stopStepMotion();
+      if (!state.adaptive || !reduceMotion || reduceMotion.matches) return;
+      const frames = [{ opacity: .9, transform: 'translateY(3px)' }, { opacity: 1, transform: 'none' }];
+      for (const node of [find('.ab-bubble'), nodes.fields]) {
+        if (node?.animate) stepAnimations.push(node.animate(frames, { duration: 160, easing: 'ease-out' }));
+      }
+    }
+
+    reduceMotion?.addEventListener?.('change', event => {
+      if (event.matches) stopStepMotion();
+    });
+
     function firstProblem(end = STEPS.length) {
       for (let step = 0; step < end; step++) {
         const problem = core.problem(state, step);
@@ -479,6 +499,7 @@
       const openedLinks = needsLinks && !state.showLinks;
       if (needsLinks) state.showLinks = true;
       if (changedStep) {
+        stopStepMotion();
         state.step = step;
         state.max = Math.max(state.max, step);
         render();
@@ -510,6 +531,7 @@
       state.max = Math.max(state.max, step);
       render();
       focus();
+      animateStepChange();
       reportChange();
       if (step === REVIEW) onReview?.(read());
     }
@@ -695,6 +717,7 @@
     render();
     return {
       load(briefV1) {
+        stopStepMotion();
         cancelSuggestion();
         composingTopic = false;
         const normalized = core.normalize(briefV1);

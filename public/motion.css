@@ -1,0 +1,15 @@
+/* Keep the native dialog lifecycle; only the open state is animated. */
+@media (prefers-reduced-motion: no-preference) {
+  dialog:is(#plColumnsDialog,.pl-col-modal)[open] { animation: pl-columns-enter 160ms ease-out; }
+  dialog:is(#plColumnsDialog,.pl-col-modal)[open]::backdrop { animation: pl-columns-backdrop-enter 160ms ease-out; }
+
+  @keyframes pl-columns-enter {
+    from { opacity: .9; transform: translateY(4px); }
+    to { opacity: 1; transform: none; }
+  }
+
+  @keyframes pl-columns-backdrop-enter {
+    from { opacity: .65; }
+    to { opacity: 1; }
+  }
+}
