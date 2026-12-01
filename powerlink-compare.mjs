@@ -18,13 +18,27 @@ const count = v => {
   const n = Number(s.replaceAll(',', ''));
   return Number.isSafeInteger(n) ? n : null;
 };
-export function reports(sources = []) {
-  const rows = new Map(); let tables = 0;
+function reportHeader(row) {
+  const col = plColumns.columns(row);
+  return col.kw >= 0 && col.imp >= 0 && col.clk >= 0 ? { col } : null;
+}
+function readReports(sources = [], headerOf) {
+  const rows = new Map(); let tables = 0, ambiguousTables = 0;
   for (const source of sources) for (const s of source.sheets) {
-    let col = null;
+    let col = null, counted = false;
     for (const row of s.rows) {
-      const idx = plColumns.columns(row);
-      if (idx.kw >= 0 && idx.imp >= 0 && idx.clk >= 0) { if (!col) tables++; col = idx; continue; }
+      const header = headerOf(row);
+      if (header) {
+        if (header.ambiguous) {
+          ambiguousTables++;
+          // 이전 표의 열 위치를 모호한 표에 사용하지 않는다.
+          col = null;
+        } else {
+          if (!counted) { tables++; counted = true; }
+          col = header.col;
+        }
+        continue;
+      }
       if (!col) continue;
       const kw = String(row[col.kw] ?? '').trim(), key = keyOf(kw);
       if (!kw || /^(합계|총계|소계|전체|총합계|전체합계|TOTALS?|키워드[\d,]+개결과)$/i.test(key)) continue;
@@ -32,6 +46,10 @@ export function reports(sources = []) {
       rows.set(key, { kw, imp: count(row[col.imp]), clk: count(row[col.clk]) });
     }
   }
+  return { rows, tables, ambiguousTables };
+}
+export function reports(sources) {
+  const { rows, tables } = readReports(sources, reportHeader);
   return { rows, tables };
 }
 const avgRank = x => x?.n > 0 && x.seen > 0 && Number.isFinite(x.avg) ? x.avg : null;
@@ -45,7 +63,7 @@ export function comparePowerlink(a, b, sourcesA, sourcesB, pa, pb) {
   if (pa.end >= pb.start) throw new Error('겹치지 않는 기간을 선택하세요. 기준 기간이 비교 기간보다 먼저여야 해요.');
   const scope = j => [...new Set(j.urls.map(v => String(v).trim()))].sort().join('\n');
   if (scope(a) !== scope(b)) throw new Error('두 분석의 내 광고 URL 목록이 달라요. 같은 광고 범위의 결과를 선택하세요.');
-  const A = reports(sourcesA), B = reports(sourcesB);
+  const A = readReports(sourcesA, plColumns.comparisonHeader), B = readReports(sourcesB, plColumns.comparisonHeader);
   const R = j => new Map(j.rows.filter(r => r.on !== false).map(r => [keyOf(r.kw), r]));
   const ra = R(a), rb = R(b), dev = a.devices.filter(d => b.devices.includes(d));
   const keys = new Set([...ra.keys(), ...rb.keys(), ...A.rows.keys(), ...B.rows.keys()]);
@@ -73,6 +91,7 @@ export function comparePowerlink(a, b, sourcesA, sourcesB, pa, pb) {
     return { dev: d, paired: both.length, avgA: both.length ? sum(both, 'a') / both.length : null, avgB: both.length ? sum(both, 'b') / both.length : null, down: both.filter(r => r.change > 0).length, lost: matches.filter(r => r.a != null && r.bMiss).length };
   });
   const notes = [];
+  if (A.ambiguousTables || B.ambiguousTables) notes.push(`머리글이 모호한 표는 실적 비교에서 제외했어요 (기준 ${fmt(A.ambiguousTables)}개 · 비교 ${fmt(B.ambiguousTables)}개). 키워드·노출수·클릭수 머리글은 각각 한 열에만 있어야 해요.`);
   if (!common.length) notes.push('같은 키워드의 실제 노출수·클릭수를 양쪽에서 확인할 수 없어요. 머리글과 보고서 범위를 확인하세요.');
   else if (cb < ca) {
     if (ta != null && tb != null) {

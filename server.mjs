@@ -13,6 +13,8 @@ import { DEFAULT_SETTINGS, normalizeSettings } from './settings-defaults.mjs';
 import { parseSections } from './sections.mjs';
 import { CLI, CLI_MODELS, cliPath, runCli, cliStatus, cliTest, openConsole, cliJobs, cliModels } from './ai-cli.mjs';
 import { createGitSync } from './github-sync.mjs';
+import { createSourceCatalog } from './source-catalog.mjs';
+import { BACKUP_ROUTE, createLocalBackup } from './local-backup.mjs';
 import { createGoogle } from './google-core.mjs';
 import { assertAdAllowed } from './ad-guard.mjs';
 
@@ -58,12 +60,7 @@ process.on('uncaughtException', (e) => logErr('예상 못 한 오류', e));
 process.on('unhandledRejection', (e) => logErr('처리 안 된 오류', e));
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const SOURCES_PATH = path.join(__dirname, 'data', 'existing-keywords.json');
-const writeSources = (sources) => {
-  fs.mkdirSync(path.dirname(SOURCES_PATH), { recursive: true });
-  const tmp = SOURCES_PATH + '.tmp';
-  fs.writeFileSync(tmp, JSON.stringify({ updatedAt: new Date().toISOString(), sources }));
-  fs.renameSync(tmp, SOURCES_PATH);
-};
+const SOURCES = createSourceCatalog(SOURCES_PATH);
 const SETTINGS_PATH = path.join(__dirname, 'data', 'settings.json');
 // 저장한 URL (파워링크 분석기 · 순위 추적 · 브리프 · 카피 · 목업 공통). data 폴더는 정한 파일만 GitHub에 올리므로 이 파일은 안 올라감
 const URLBOOK_PATH = path.join(__dirname, 'data', 'url-book.json');
@@ -1713,7 +1710,7 @@ function guard(req, u) {
 }
 
 // ---------------------------------------------------------------- 버전: 서버 코드가 바뀌었는지 (다시 시작 필요 여부)
-const SERVER_FILES = ['server.mjs', 'ad-guard.mjs', 'powerlink-track.mjs', 'track-report.mjs', 'bid-tracking.mjs', 'bid-diagnosis.mjs', 'public/bid-track-rules.js', 'ai-cli.mjs', 'github-sync.mjs', 'sections.mjs', 'settings-defaults.mjs', 'copy-core.mjs', 'public/copy-spec.js', 'google-core.mjs', 'powerlink-core.mjs', 'powerlink-compare.mjs', 'public/pl-columns.js', 'ai-persona.mjs', 'ai-data.mjs', 'public/ai-brief.js'];
+const SERVER_FILES = ['server.mjs', 'source-catalog.mjs', 'local-backup.mjs', 'ad-guard.mjs', 'powerlink-track.mjs', 'track-report.mjs', 'bid-tracking.mjs', 'bid-diagnosis.mjs', 'public/bid-track-rules.js', 'ai-cli.mjs', 'github-sync.mjs', 'sections.mjs', 'settings-defaults.mjs', 'copy-core.mjs', 'public/copy-spec.js', 'google-core.mjs', 'powerlink-core.mjs', 'powerlink-compare.mjs', 'public/pl-columns.js', 'ai-persona.mjs', 'ai-data.mjs', 'public/ai-brief.js'];
 const codeHash = () => {
   const h = crypto.createHash('sha1');
   for (const f of SERVER_FILES) { try { h.update(fs.readFileSync(path.join(__dirname, f))); } catch {} }
@@ -1732,6 +1729,7 @@ const server = http.createServer(async (req, res) => {
   try { blocked = guard(req, u); } catch { blocked = '요청 형식이 이상해서 막았어요'; }
   if (blocked) { console.log('  차단: ' + req.method + ' ' + u.pathname + ' (' + (req.headers.origin || req.headers.host || '') + ')'); return send(res, 403, { error: blocked }); }
   try {
+    if (u.pathname === BACKUP_ROUTE) return await LOCAL_BACKUP(req,res,u,readBody,send);
     if (u.pathname === '/api/version') {
       const now = codeHash();
       return send(res, 200, { boot: BOOT_HASH, now, stale: now !== BOOT_HASH, startedAt: STARTED_AT, working:streamingWork>0 || PL.isRunning(), canRestart: process.env.KT_LOOP === '1', node: process.version });
@@ -1879,23 +1877,8 @@ const server = http.createServer(async (req, res) => {
       }
     }
     // 중복 검사용 기존 키워드 목록: 이 폴더의 data\existing-keywords.json에 저장
-    if (u.pathname === '/api/sources/append' && req.method === 'POST') {
-      const b = await readBody(req);
-      const id = b?.id;
-      const name = typeof b?.name === 'string' ? b.name.trim() : '';
-      if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(id) || !name || name.length > 80 || !Array.isArray(b.keywords) || b.keywords.some(k => typeof k !== 'string')) return send(res, 400, { error: '목록 이름 또는 키워드 형식을 확인해 주세요' });
-      const keywords = [...new Set(b.keywords.map(k => k.trim()).filter(Boolean))];
-      if (!keywords.length) return send(res, 400, { error: '저장할 키워드가 없어요' });
-      // 읽기·추가·쓰기는 동기 처리해서 다른 저장 요청과 섞여 목록을 덮어쓰지 않도록 해요.
-      let sources = [];
-      try {
-        sources = JSON.parse(fs.readFileSync(SOURCES_PATH, 'utf8')).sources;
-        if (!Array.isArray(sources)) throw new Error('기존 목록 파일 형식이 올바르지 않아요.');
-      } catch (e) { if (e.code !== 'ENOENT') throw e; }
-      if (sources.some(s => String(s?.id) === id)) return send(res, 409, { error: '이미 존재하는 목록 ID예요' });
-      const source = { id, name, keywords, addedAt: Date.now() };
-      writeSources([...sources, source]);
-      return send(res, 200, { ok: true, source });
+    if (['/api/sources/append', '/api/sources/rename', '/api/sources/delete'].includes(u.pathname) && req.method === 'POST') {
+      return send(res, 200, SOURCES.apply(u.pathname.split('/').at(-1), await readBody(req)));
     }
     if (u.pathname === '/api/url-book') {
       if (req.method === 'GET') return send(res, 200, { items: readUrlBook() });
@@ -1903,17 +1886,8 @@ const server = http.createServer(async (req, res) => {
       try { return send(res, 200, urlBookOp(await readBody(req))); } catch (e) { return send(res, e.status || 400, { error: e.message }); }
     }
     if (u.pathname === '/api/sources') {
-      if (req.method === 'GET') {
-        let sources = [];
-        try { sources = JSON.parse(fs.readFileSync(SOURCES_PATH, 'utf8')).sources || []; } catch {}
-        return send(res, 200, { sources, file: SOURCES_PATH });
-      }
-      if (req.method === 'POST') {
-        const b = await readBody(req);
-        if (!Array.isArray(b.sources)) return send(res, 400, { error: 'sources 배열이 필요해요' });
-        writeSources(b.sources);
-        return send(res, 200, { ok: true, count: b.sources.length });
-      }
+      if (req.method === 'GET') return send(res, 200, { sources: SOURCES.read(), file: SOURCES_PATH });
+      return send(res, 405, { error: '목록 전체를 바꿀 수 없어요. 화면을 새로고침한 뒤 다시 시도해 주세요.' });
     }
     if (u.pathname === '/api/kt/query' && req.method === 'POST') { try { return send(res, 200, await ktQuery(await readBody(req))); } catch (e) { return send(res, e.status || 502, { error: e.message }); } }
     if (u.pathname === '/api/kt/channels') { try { return send(res, 200, { channels: await ktChannels() }); } catch (e) { return send(res, e.status || 502, { error: e.message }); } }
@@ -2083,6 +2057,16 @@ server.on('error', (e) => {
 });
 
 const GIT = createGitSync(__dirname);
+const LOCAL_BACKUP = createLocalBackup({
+  settingsPath: SETTINGS_PATH, sourcesPath: SOURCES_PATH,
+  getSettings: () => SETTINGS, setSettings: s => { SETTINGS = s; },
+  getSecrets: () => {
+    let token;
+    try { token = JSON.parse(fs.readFileSync(path.join(__dirname,'data','github.json'),'utf8')).token; } catch {}
+    return [config.adApiKey,config.adSecret,config.adCustomerId,config.clientId,config.clientSecret,config.geminiKey,config.youtubeKey,token];
+  },
+  canWriteServer: () => !GIT.status().includeData,
+});
 server.listen(PORT, '127.0.0.1', () => {
   console.log('');
   console.log('  키워드 분석기 실행 중:  http://localhost:' + PORT);

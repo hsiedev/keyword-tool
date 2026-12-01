@@ -68,5 +68,42 @@ try {
   const shuffledXml = unzip((await call('/api/pl/xlsx?id='+a.id)).v)['xl/worksheets/sheet1.xml'];
   assert.match(shuffledXml, /r="A4"[^>]*><v>10<\/v>.*r="B4"[^>]*><is><t[^>]*>00123/);
   assert.match(shuffledXml, /r="E4"[^>]*><is><t[^>]*>테스트 키워드.*r="F4"[^>]*><v>100<\/v>.*r="S4"[^>]*><v>2<\/v>/);
-  console.log('파워링크 테스트 통과: 기간·실적·순위·중복·원본 파일·결과 엑셀');
+  const excludedSheets = [
+    {name:'노출수 중복',rows:[['키워드','노출수','노출수','클릭수'],['테스트 키워드',900,901,90]]},
+    {name:'클릭수 별칭 중복',rows:[['Keyword','IMPRESSIONS','클릭 수 (건)','Clicks'],['제외할 클릭수',800,80,81]]},
+    {name:'키워드 별칭 중복',rows:[['키워드','등록 키워드','노출수','클릭수'],['제외할 키워드','다른 키워드',700,70]]},
+  ];
+  const excludedOriginal = buildXlsx(excludedSheets);
+  const excludedReport = {name:'중복 머리글.xlsx',sheets:excludedSheets,original:excludedOriginal.toString('base64')};
+  assert.equal((await call('/api/pl/report',{id:a.id,period:p('01','02'),reports:[excludedReport]})).s,200);
+  const onlyAmbiguous = await call('/api/pl/compare',{a:a.id,b:b.id});
+  assert.equal(onlyAmbiguous.s,200);
+  assert.equal(onlyAmbiguous.v.summary.tablesA,0);
+  assert.equal(onlyAmbiguous.v.summary.matched,0);
+  assert.equal(onlyAmbiguous.v.rank[0].down,1);
+  assert.deepEqual(onlyAmbiguous.v.rows.find(r=>r.kw==='테스트 키워드').ai,null);
+  assert.ok(!onlyAmbiguous.v.rows.some(r=>r.kw.startsWith('제외할')));
+  assert.match(onlyAmbiguous.v.notes.join(' '),/머리글.*기준 3개.*비교 0개.*키워드.*노출수.*클릭수/);
+  assert.deepEqual((await call('/api/pl/report-file?id='+a.id+'&i=0')).v,excludedOriginal);
+  const excludedColumns = await call('/api/pl/report-columns?id='+a.id);
+  assert.deepEqual(excludedColumns.v.rows,[['테스트키워드',{0:null,1:90}]]);
+  const excludedXml = unzip((await call('/api/pl/xlsx?id='+a.id)).v)['xl/worksheets/sheet3.xml'];
+  assert.match(excludedXml, /r="B2"[^>]*><v>900<\/v>.*r="C2"[^>]*><v>90<\/v>/);
+
+  const mixed = {name:'혼합 보고서',sheets:[{name:'유효한 표와 모호한 표',rows:[
+    ['Clicks','등록 키워드','노출 수 (회)','메모','메모'], ['12','테스트 키워드','1,200','A','B'],
+    ['Keyword','Impressions','Clicks','전체 노출 횟수 (회)'], ['테스트 키워드',8000,80,9000],
+    ['노출수','클릭수','KEYWORD'], [20,2,'다음 표 키워드'],
+  ]},excludedSheets[2]]};
+  assert.equal((await call('/api/pl/report',{id:a.id,period:p('01','02'),reports:[mixed]})).s,200);
+  assert.equal((await call('/api/pl/report',{id:b.id,period:p('03','06'),reports:[...sb,{name:'별도 보고서',sheets:[excludedSheets[1]]}]})).s,200);
+  const mixedCompare = await call('/api/pl/compare',{a:a.id,b:b.id});
+  assert.equal(mixedCompare.s,200);
+  const {summary,rows,notes} = mixedCompare.v;
+  assert.deepEqual([summary.tablesA,summary.tablesB,summary.matched,summary.ai,summary.ac,summary.bi,summary.bc],[1,1,1,1200,12,100,4]);
+  assert.equal(rows.find(r=>r.kw==='테스트 키워드').duplicate,false);
+  assert.equal(rows.find(r=>r.kw==='다음 표 키워드').ai,20);
+  assert.ok(!rows.some(r=>r.kw.startsWith('제외할')));
+  assert.match(notes.join(' '),/머리글.*기준 2개.*비교 1개/);
+  console.log('파워링크 테스트 통과: 기간·실적·순위·중복 행·모호한 머리글·원본 파일·결과 엑셀');
 } finally { fs.rmSync(tmp,{recursive:true,force:true}); }

@@ -275,7 +275,7 @@ await test('자동완성: 네이버 관련·자동완성·구글을 합치고 �
 });
 await test('중복 검사: 붙여넣기 목록 추가는 기존 목록을 보존하고 동시 추가도 유지', async () => {
   const keep = {id:'orig',name:'기존',keywords:['보험'],addedAt:1};
-  eq((await post('/api/sources', {sources:[keep]})).status, 200);
+  eq((await post('/api/sources/append', keep)).status, 200);
   const item = {id:'paste-test',name:'텍스트 목록',keywords:[' 카드발급 ', '카드발급', '', '카드 신청']};
   const pair = await Promise.all([post('/api/sources/append', item), post('/api/sources/append', {...item,id:'paste-second'})]);
   eq(pair.map(r=>r.status),[200,200]);
@@ -285,6 +285,23 @@ await test('중복 검사: 붙여넣기 목록 추가는 기존 목록을 보존
   eq((await post('/api/sources/append', item)).status,409);
   eq((await post('/api/sources/append', {...item,id:'bad-test',keywords:[' ',null]})).status,400);
   eq((await (await get('/api/sources')).json()).sources,saved);
+});
+
+await test('기존 목록: 오래된 창은 다른 ID를 덮어쓰지 않고 같은 ID의 변경을 감지한다', async () => {
+  const before=(await (await get('/api/sources')).json()).sources;
+  const original=before.find(s=>s.id==='orig');
+  const append=await Promise.all([
+    post('/api/sources/append',{id:'concurrent-add',name:'다른 창',keywords:['추가키워드']}),
+    post('/api/sources/rename',{id:original.id,name:'기존 수정',expectedName:original.name}),
+  ]);
+  eq(append.map(r=>r.status),[200,200]);
+  eq((await post('/api/sources',{sources:before})).status,405);
+  eq((await post('/api/sources/delete',{id:original.id,expectedName:original.name})).status,409);
+  eq((await post('/api/sources/rename',{id:'no-item',name:'수정',expectedName:'없음'})).status,404);
+  eq((await post('/api/sources/delete',{id:original.id,expectedName:'기존 수정'})).status,200);
+  const after=(await (await get('/api/sources')).json()).sources;
+  eq(after.filter(s=>s.id!=='concurrent-add'),before.filter(s=>s.id!==original.id));
+  eq(after.find(s=>s.id==='concurrent-add').keywords,['추가키워드']);
 });
 
 await test('설정 저장·읽기 (임시 폴더 안에서만)', async () => {

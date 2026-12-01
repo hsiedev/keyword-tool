@@ -142,13 +142,12 @@
   window.__hideDup = () => { if (!$('#dupView').classList.contains('hidden')) { $('#dupView').classList.add('hidden'); $('#dupBtn').textContent = '키워드 중복 검사'; } };
 
   // 기존 키워드 목록 파일(AI 생성기 ②와 같은 파일) 저장 · 다른 화면에 알림
-  async function saveSaved() {
-    try {
-      const r = await (await fetch('/api/sources', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sources: D.saved }) })).json();
-      if (r.error) throw new Error(r.error);
-      window.dispatchEvent(new CustomEvent('sources-changed', { detail: 'dup' }));
-      return true;
-    } catch (e) { window.toast?.('기존 키워드 목록을 저장하지 못했어요: ' + e.message, 'err'); return false; }
+  async function changeSaved(operation) {
+    let result;
+    try { result = await operation(); }
+    catch (e) { window.toast?.('기존 키워드 목록을 저장하지 못했어요: ' + e.message, 'err'); }
+    await loadSaved();
+    return result;
   }
   async function savePastedKeywords() {
     if (D.savingPaste) return;
@@ -160,21 +159,14 @@
     try {
       const name = (await uiPrompt('기존 키워드 목록 이름', { value: '붙여넣은 키워드', max: 80 }))?.trim();
       if (!name) return;
-      const id = crypto.randomUUID();
-      const res = await fetch('/api/sources/append', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id, name, keywords }),
-      });
-      const j = await res.json();
-      if (!res.ok || !j.ok || j.source?.id !== id) throw new Error(j.error || '저장 응답을 확인할 수 없어요.');
-      if (!D.saved.some(s => s.id === id)) D.saved.push(j.source);
-      D.savedOn.add(id);
+      const saved = await changeSaved(() => SourceCatalog.add(name, keywords, 'dup'));
+      if (!saved) return;
+      D.savedOn.add(saved.source.id);
       if (D.sides.old.paste === paste) {
         D.sides.old.paste = '';
         $('#dp_old').value = '';
       }
       D.result = null; drawSide('old'); drawResult();
-      window.dispatchEvent(new CustomEvent('sources-changed', { detail: 'dup' }));
       window.toast?.(`'${name}'에 키워드 ${keywords.length.toLocaleString('ko-KR')}개를 저장했어요.`, 'ok');
     } catch (e) { window.toast?.('기존 키워드 목록을 저장하지 못했어요: ' + e.message, 'err'); }
     finally { D.savingPaste = false; drawCount('old'); }
@@ -189,12 +181,15 @@
     link.href = URL.createObjectURL(blob); link.download = base + (fmt === 'xlsx' ? '.xlsx' : '.txt');
     document.body.appendChild(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(link.href), 3000);
   }
+  let savedRead = 0;
   async function loadSaved() {
+    const read = ++savedRead;
     try {
-      const j = await (await fetch('/api/sources')).json();
-      D.saved = (j.sources || []).map((s) => ({ ...s, id: String(s.id) }));
-    } catch { D.saved = []; }
-    drawSide('old');
+      const j = await SourceCatalog.read();
+      if (read !== savedRead) return;
+      D.saved = j.sources.map(s => ({...s,id:String(s.id)}));
+      D.result = null; drawSide('old'); drawResult();
+    } catch (e) { if (read===savedRead) window.toast?.('기존 키워드 목록을 읽지 못했어요: '+e.message,'err'); }
   }
 
   function drawCount(side) {
@@ -223,10 +218,12 @@
         e.preventDefault();
         if (!f.keywords.length) return window.toast?.('저장할 키워드가 없어요', 'warn');
         const name = f.name + (f.sheets.length > 1 ? ` (${f.sheets[f.si].name})` : '');
-        const item = { id: String(Date.now()) + Math.floor(Math.random() * 1000), name, keywords: [...new Set(f.keywords)], addedAt: Date.now() };
-        D.saved.push(item);
-        if (!await saveSaved()) { D.saved = D.saved.filter((y) => y !== item); return; }
-        D.savedOn.add(item.id);
+        if (keepA.dataset.saving) return;
+        keepA.dataset.saving = '1';
+        const saved = await changeSaved(() => SourceCatalog.add(name, f.keywords, 'dup'));
+        delete keepA.dataset.saving;
+        if (!saved) return;
+        D.savedOn.add(saved.source.id);
         D.sides.old.files = D.sides.old.files.filter((x) => x !== f); // 같은 키워드가 두 번 들어가지 않게 올린 파일 쪽은 뺌
         D.result = null; drawSide('old'); drawResult();
         window.toast?.(`'${name}'을 기존 키워드 목록으로 저장했어요 (AI 키워드 생성기 ②에도 보여요)`, 'ok');
@@ -251,8 +248,7 @@
         const s = find(x.dataset.srn); if (!s) return;
         const v = await window.uiPrompt('기존 키워드 목록 이름', { value: s.name, max: 80 });
         if (!v || v === s.name) return;
-        const old = s.name; s.name = v.slice(0, 80);
-        if (!await saveSaved()) s.name = old; else window.toast?.('이름을 바꿨어요', 'ok');
+        if (await changeSaved(() => SourceCatalog.change('rename', { id:s.id, name:v, expectedName:s.name }, 'dup'))) window.toast?.('이름을 바꿨어요', 'ok');
         drawSide('old');
       }));
       $$('[data-sdl]', $('#dsaved')).forEach((x) => (x.onclick = (e) => { e.preventDefault(); const s = find(x.dataset.sdl); if (s) dlSaved(s, x.dataset.fmt); }));
@@ -260,9 +256,8 @@
         e.preventDefault();
         const s = find(x.dataset.srm); if (!s) return;
         if (!await window.uiConfirm(`'${s.name}' 목록(${s.keywords.length}개)을 파일에서 삭제할까요? AI 키워드 생성기에서도 사라져요.`)) return;
-        const keep = D.saved;
-        D.saved = D.saved.filter((y) => y !== s); D.savedOn.delete(String(s.id));
-        if (!await saveSaved()) D.saved = keep;
+        if (!await changeSaved(() => SourceCatalog.change('delete', { id:s.id, expectedName:s.name }, 'dup'))) return;
+        D.savedOn.delete(s.id);
         D.result = null; drawSide('old'); drawResult();
       }));
     }

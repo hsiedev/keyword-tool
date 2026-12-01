@@ -71,16 +71,18 @@ start.bat → server.mjs (127.0.0.1:8787)
 | 위치 | 내용 |
 |---|---|
 | `config.json`, `cache.json` | API 설정·비밀키 / 조회 캐시. 둘 다 백업 제외. |
-| `data/settings.json`, `data/existing-keywords.json` | 화면·규칙 / 기존 키워드 원본. |
+| `data/settings.json`, `data/existing-keywords.json` | 화면·규칙 / 기존 키워드 원본. `source-catalog.mjs`는 목록 ID 하나씩만 동기적으로 읽고 바꿔 오래된 화면이 전체 목록을 덮어쓰지 못하게 한다. |
 | `data/bulk-history/`, `data/copy-projects/`, `data/ad-mock/` | 작업별 JSON과 목록 인덱스. 대량 분석의 체크포인트는 작업의 `info.resume`에 저장한다. 이전 내역은 이 필드가 없어도 읽을 수 있다. |
 | `data/powerlink/`, `data/google/`, `data/emb-cache.json` | 파워링크 작업·캡처 / Google 수입 데이터 / 의미 유사도 벡터 캐시. |
 | `data/server.log` | 서버 기록: 켜진 시각, 예상 못 한 오류(`uncaughtException` · `unhandledRejection` · 요청 처리 오류). 2MB 넘으면 `.1`로 넘김. GitHub 업로드 대상 아님. |
 | `data/url-book.json` | 저장한 URL 목록 `{items:[{id, name, urls[], at, usedAt}]}`. 모든 화면 공통, GitHub 업로드 대상 아님. |
 | `data/powerlink/track/<id>/` | 순위 추적 설정·최근 상태(`tracker.json`)와 확인 기록(`p-YYYYMMDD.jsonl`, 한 줄 = [시각, 키워드키, 기기, 순위|null, 광고 수]). 30일 지난 기록은 서버가 지운다. |
 | 브라우저 localStorage | 테마·모드·최근 검색·AI 키워드 세션 등. 브라우저 프로필이 다르면 동일하지 않다. |
-| `github-sync.mjs`, `data/github*.json` | 파일 변경을 감시해 선택적 자동 백업. 소스·문서·화면 규칙은 기본 대상, 기존 키워드·대량 내역은 선택 대상. 토큰·기타 업무 데이터는 제외. |
+| `github-sync.mjs`, `data/github*.json` | 파일 변경을 감시해 선택적 자동 백업. 소스·문서는 기본 대상, 기존 키워드·대량 내역은 선택 대상. 토큰·사용자 설정·기타 업무 데이터는 제외. 원격의 독립 변경과 원격에만 있는 파일을 보존한다. |
 
 로컬 주소에서만 실행하고 서버의 Host·Origin 검사로 다른 사이트의 요청을 막는다. `ad-guard.mjs`는 검색광고 조회·추정 호출만 허용한다. 소스·문서에 키나 사용자 데이터를 넣지 않는다.
+
+`local-backup.mjs`의 `/api/local-backup`은 설정·기존 키워드 목록·현재 브라우저의 AI 탭을 버전과 함께 JSON으로 내보내고 병합 복원을 지원한다. 미리보기 이후 원본이 바뀌면 적용하지 않는다. 기존 ID와 사용자 설정을 덮어쓰지 않고, 인증정보·기타 작업 폴더는 제외한다.
 
 ## 5. 유지보수와 검증
 

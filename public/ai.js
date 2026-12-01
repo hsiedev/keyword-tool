@@ -11,7 +11,7 @@
     sort: { key: '', dir: 1 },
     pending: null,
     busy: '',
-    briefMode:'direct', tailFilter:'', targetFilter:'', reviewFilter:'',
+    briefMode:'direct', tailFilter:'', targetFilter:'', reviewFilter:'', volumeFilter:'',
   };
   Object.defineProperty(AI, 'items', { get: () => AI.cur.items, set: (v) => (AI.cur.items = v) });
 
@@ -48,7 +48,10 @@
           s.name = autoName(s);
           AI.sessions.unshift(s);
         }
-        if (old.sources?.length && !AI.sources.length) AI.sources = old.sources;
+        if (old.sources?.length) {
+          const pending = JSON.parse(localStorage.getItem('aiSources') || '[]');
+          localStorage.setItem('aiSources', JSON.stringify([...pending, ...old.sources]));
+        }
         localStorage.removeItem('aiState');
         persist();
       }
@@ -125,10 +128,24 @@
   const isBad = (it) => vsum(it).group === '부적합';
   const isHeld = it => ['hold','exclude'].includes(it.discovery);
   const isPersonaItem = it => Object.hasOwn(Brief.TAIL_LABELS,it.tail) && !!it.discovery;
-  const dataState = (it,cutoff) => !it.vol&&AI.hasAd===false?'미표시':Brief.volumeState(it.vol,cutoff);
+  const volumeReview = (it, cutoff) => {
+    const state = !it.vol && AI.hasAd === false ? '미표시' : Brief.volumeState(it.vol, cutoff);
+    if (state === '기준 미달') return { group:'below', label:state };
+    if (state === '소량·판정 보류') return { group:'uncertain', label:'기준 충족 여부 미확인' };
+    if (state === '조회됨' || state === '소량 표기 있음') {
+      return { group:cutoff > 0 ? 'met' : 'checked', label:cutoff > 0 ? '기준 충족' : state };
+    }
+    return { group:'missing', label:state };
+  };
+  const personaTotal = it => {
+    const v = it.vol;
+    if (!v || v.error || v.notFound || Brief.volumeState(v) === '일부 미확인') return '';
+    const singleLowWithZero = v.pcLow && !v.moLow && v.mo === 0 || v.moLow && !v.pcLow && v.pc === 0;
+    return singleLowWithZero ? '<10' : volLabel(v);
+  };
   const statusText = it => it.discovery==='exclude'?'제외 검토':it.discovery==='hold'?'보류':'검증 대기';
   const targetNames = it => (Array.isArray(it.personas)?it.personas:[]).map(t=>t.name).filter(Boolean);
-  const exportFilters = () => [AI.filter,AI.vfilter,Brief.TAIL_LABELS[AI.tailFilter],AI.targetFilter,({candidate:'탐색',volume:'검색량검토',hold:'보류'})[AI.reviewFilter],({core:'핵심',adjacent:'주변',gap:'AI새표현'})[AI.fitFilter]].filter(x=>x&&x!=='전체').join('_').replace(/[\\/:*?"<>|]/g,'').slice(0,68);
+  const exportFilters = () => [AI.filter,AI.vfilter,Brief.TAIL_LABELS[AI.tailFilter],AI.targetFilter,({candidate:'검토후보',hold:'보류'})[AI.reviewFilter],({met:'검색량충족',below:'검색량미달',uncertain:'검색량불확실',missing:'검색량미확인',checked:'검색량조회'})[AI.volumeFilter],({core:'핵심',adjacent:'주변',gap:'AI새표현'})[AI.fitFilter]].filter(x=>x&&x!=='전체').join('_').replace(/[\\/:*?"<>|]/g,'').slice(0,68);
   // 부적합 판정 키워드를 탭의 제외 목록에 저장 (다음 생성 때 Gemini에 알려주고, PC에서도 걸러냄)
   // 수동 제외: 체크한 키워드를 판정과 상관없이 제외 목록에 넣고 결과에서 뺌
   async function rejectChecked() {
@@ -245,33 +262,47 @@
   }
 
   // ---------------------------------------------------------------- 기존 키워드 파일 저장 (분석기 폴더 data\existing-keywords.json)
-  let srcFile = '';
-  async function loadSources() {
-    try {
-      const j = await (await fetch('/api/sources')).json();
-      AI.sources = (j.sources || []).map((s) => ({ ...s, id: String(s.id) }));
-      srcFile = j.file || '';
-      // 예전 버전이 브라우저에 저장해 둔 목록을 파일로 옮김
-      const old = JSON.parse(localStorage.getItem('aiSources') || '[]');
-      if (old.length) {
-        const have = new Set(AI.sources.map((s) => s.name + '|' + s.keywords.length));
-        for (const s of old) if (!have.has(s.name + '|' + s.keywords.length)) AI.sources.push({ ...s, id: String(s.id), addedAt: s.addedAt || Date.now() });
-        if (await saveSources()) localStorage.removeItem('aiSources');
+  let srcFile = '', sourcesRead = 0, migratingSources = null;
+  async function migrateSources() {
+    const old = JSON.parse(localStorage.getItem('aiSources') || '[]');
+    if (!old.length) return;
+    const left=[];
+    for (const s of old) {
+      const body={ id:String(s?.id ?? ''), name:s?.name, keywords:s?.keywords, addedAt:s?.addedAt };
+      try { await SourceCatalog.change('append', body, 'ai'); }
+      catch (e) {
+        if (e.status!==409) { left.push(s); continue; }
+        let current;
+        try { current=(await SourceCatalog.read()).sources.find(x=>String(x.id)===body.id); } catch {}
+        if (!current || current.name!==body.name || JSON.stringify(current.keywords)!==JSON.stringify(body.keywords)) left.push(s);
       }
-    } catch (e) {
-      $('#aiSources').innerHTML = `<div style="color:#b91c1c">기존 키워드 파일을 읽지 못했어요: ${esc(e.message)}</div>`;
-      return;
     }
-    recheckAll(); drawSources(); draw();
+    if (left.length) {
+      localStorage.setItem('aiSources',JSON.stringify(left));
+      toast('옮기지 못한 이전 키워드 목록 '+left.length+'개는 브라우저에 보관했어요.', 'warn');
+    } else localStorage.removeItem('aiSources');
+  }
+  async function loadSources({ migrate = false } = {}) {
+    const n = ++sourcesRead;
+    try {
+      if (migrate) {
+        migratingSources ??= migrateSources();
+        await migratingSources;
+      }
+      const j = await SourceCatalog.read();
+      if (n!==sourcesRead) return;
+      AI.sources = j.sources.map(s => ({...s,id:String(s.id)}));
+      srcFile = j.file || '';
+      recheckAll(); drawSources(); draw();
+    } catch (e) { if (n===sourcesRead) toast('기존 키워드 목록을 읽지 못했어요: '+e.message,'err'); }
   }
   window.addEventListener('sources-changed', (e) => { if (e.detail !== 'ai') loadSources(); });
-  async function saveSources() {
-    try {
-      const r = await (await fetch('/api/sources', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sources: AI.sources }) })).json();
-      if (r.error) throw new Error(r.error);
-      window.dispatchEvent(new CustomEvent('sources-changed', { detail: 'ai' })); // 중복 검사 화면 등에 알림
-      return true;
-    } catch (e) { alert('기존 키워드를 파일에 저장하지 못했어요: ' + e.message); return false; }
+  async function changeSource(operation) {
+    let result;
+    try { result=await operation(); }
+    catch (e) { toast('기존 키워드 목록을 저장하지 못했어요: '+e.message,'err'); }
+    await loadSources();
+    return result;
   }
   let IDX = buildIndex([]);
   function recheckAll() {
@@ -285,7 +316,7 @@
 
   // ---------------------------------------------------------------- 조건 재검증 결과 요약
   function vsum(it) {
-    const cs = it.checks || [];
+    const cs = activeChecks(it);
     const n = cs.length, p = cs.filter((c) => c.pass).length;
     // 엇갈림을 사용자가 직접 정한 경우 그 결정이 최종
     if (it.decision) return it.decision.pass ? { n, p, label: '적합 (직접)', cls: 'ok man', group: '일관 적합', manual: true } : { n, p, label: '부적합 (직접)', cls: 'bad man', group: '부적합', manual: true };
@@ -297,6 +328,20 @@
     return { n, p, label: '판정 엇갈림', cls: 'mix', group: '엇갈림' };
   }
   const VGROUPS = ['전체', '일관 적합', '적합 (1회)', '엇갈림', '부적합', '미검증'];
+  const BRIEF_LABEL = {'적합':'관련 있음','일관 적합':'일관 관련 있음','부적합':'관련성 낮음','일관 부적합':'일관 관련성 낮음','판정 엇갈림':'관련성 엇갈림','미검증':'미검토','적합 (1회)':'관련 있음 (1회)','엇갈림':'관련성 엇갈림'};
+  const briefChecks = it => (it.checks || []).filter(c => c.scope === 'brief');
+  const historicalChecks = it => (it.checks || []).filter(c => c.scope !== 'brief');
+  const activeChecks = it => {
+    const scoped = briefChecks(it);
+    return scoped.length ? scoped : it.checks || [];
+  };
+  const reviewProjection = it => ({ ...it, checks:activeChecks(it), get decision() { return it.decision; }, set decision(value) { it.decision = value; } });
+  const briefVerdict = it => BRIEF_LABEL[vsum({checks:briefChecks(it)}).label];
+  const reviewMode = () => {
+    const persona = AI.items.some(isPersonaItem);
+    if (!persona) return !AI.items.length && isGuided() ? 'brief' : 'direct';
+    return AI.items.some(it => !isPersonaItem(it) || historicalChecks(it).length || it.decision) ? 'mixed' : 'brief';
+  };
 
   // ---------------------------------------------------------------- 화면
   const STATUS = ['전체', '신규', '유사', '중복', '의미 중복'];
@@ -352,14 +397,14 @@ ${window.WorkTitle.field('aiTitle')}
                 <div class="gscale"><span>2자</span><span>30자</span></div>
               </div>
               <label class="muted" style="display:flex;gap:6px;align-items:center;margin-top:10px"><input type="checkbox" id="aiSendExisting"> 기존 키워드도 AI에 보내 처음부터 피하게 하기 (②에서 켜 둔 목록, 최대 2,000개)</label>
-              <div class="av-row"><label class="muted" style="display:flex;gap:6px;align-items:center" title="생성이 끝나면 새로 들어온 키워드를 바로 이 탭의 주제·예시·요청 사항과 최소 월간 검색량으로 한 번 판정해요 (AI를 한 번 더 써요)"><input type="checkbox" id="aiAutoVerify"> 생성하면서 조건 재검증까지 하기 (진행은 막대 하나로)</label><label class="av-mv muted" title="이 값보다 월간 검색량(PC+Mobile)이 적으면 부적합으로 처리해요. 0이면 검색량 기준 없이 AI 판단만 써요. 아래 결과의 '최소 월간 검색량'과 같은 값이에요.">최소 월간 검색량 <input type="number" id="aiMinVol2" min="0" step="10"></label></div>
+              <div class="av-row"><label class="muted" style="display:flex;gap:6px;align-items:center" title="생성이 끝나면 새로 들어온 키워드를 바로 이 탭의 주제·예시·요청 사항과 최소 월간 검색량으로 한 번 판정해요 (AI를 한 번 더 써요)"><input type="checkbox" id="aiAutoVerify"> <span id="aiAutoVerifyText">생성하면서 조건 재검증까지 하기 (진행은 막대 하나로)</span></label><label class="av-mv muted" title="이 값보다 월간 검색량(PC+Mobile)이 적으면 부적합으로 처리해요. 0이면 검색량 기준 없이 AI 판단만 써요. 아래 결과의 '최소 월간 검색량'과 같은 값이에요."><span id="aiMinVol2Text">최소 월간 검색량</span> <input type="number" id="aiMinVol2" min="0" step="10"></label></div>
               <label class="muted" style="display:flex;gap:6px;align-items:center;margin-top:6px" title="AI가 브리프에서 뽑은 씨앗 단어마다 네이버 키워드 도구·자동완성·관련 검색어를 조회해 실제 검색 데이터를 모으고, AI가 그 안에서 고르고 빈 각도를 채워요"><input type="checkbox" id="aiSeed"> 네이버 실제 검색 데이터로 서칭하기 (키워드 도구 · 자동완성 · 관련 검색어)</label>
               <label class="muted" style="display:flex;gap:6px;align-items:center;margin-top:6px" title="웹 검색이 되는 로그인형 AI(Claude 또는 GPT)가 브리프 주제를 먼저 조사해요: 공식 페이지·이벤트 조건, 후기·커뮤니티 표현, 경쟁 광고 문구. 그 결과로 씨앗 단어를 정해요. 1~3분 더 걸리고 구독 사용량을 더 써요"><input type="checkbox" id="aiWeb"> AI가 웹을 먼저 조사하기 (1~3분 더)<span id="aiWebWho" style="font-size:12px"></span></label>
               </details>
               <div id="aiGuideSendNote" class="muted hidden">생성을 누르면 브리프가 선택한 AI로 전송돼요. 광고 등록·입찰 변경은 하지 않아요.</div>
               <div id="aiModel" class="ai-model-row"></div>
               <div class="ai-gen-method"><label class="ai-gen-count" for="aiMethod" title="AI가 목록 작성: 지금까지 쓰던 방식이에요 (AI가 실제 데이터를 참고해 목록을 직접 써요). 실제 데이터 우선: 네이버에서 실제 키워드를 전부 모아 규칙으로 거른 뒤, AI는 브리프에 맞는지 분류만 해요">생성 방식 <select id="aiMethod" class="inp"><option value="ai">AI가 목록 작성</option><option value="data">실제 데이터 우선 (새)</option></select></label><label class="ai-gen-count hidden" for="aiPoolMax" id="aiPoolWrap">AI 분류 최대 <select id="aiPoolMax" class="inp" aria-describedby="aiCountHint">${[300, 600, 1000].map((n) => `<option value="${n}">${n.toLocaleString('ko-KR')}개</option>`).join('')}</select></label></div>
-              <div id="aiDataOpts" class="ai-data-opts hidden"><label class="inl"><input type="checkbox" id="aiDataHop"> 핵심 키워드로 한 번 더 넓히기</label><label class="inl"><input type="checkbox" id="aiDataGap"> 빈 의도는 AI가 새로 짓기 <span class="muted">(검색량이 최소 기준을 넘는 것만 넣어요)</span></label></div>
+              <div id="aiDataOpts" class="ai-data-opts hidden"><label class="inl"><input type="checkbox" id="aiDataHop"> 핵심 키워드로 한 번 더 넓히기</label><label class="inl"><input type="checkbox" id="aiDataGap"> 빈 의도는 AI가 새로 짓기 <span class="muted" id="aiDataGapHint">(검색량이 최소 기준을 넘는 것만 넣어요)</span></label></div>
               <div class="ai-gen-actions">
                 <label class="ai-gen-count" for="aiCount" id="aiCountWrap">생성 개수 <select id="aiCount" class="inp" aria-describedby="aiCountHint">${[30, 50, 80, 100, 150].map((n) => `<option value="${n}">${n}개</option>`).join('')}</select></label>
                 <button class="btn pri" id="aiGen">키워드 생성</button>
@@ -405,18 +450,20 @@ ${window.WorkTitle.field('aiTitle')}
             <div class="verify-bar vb-first">
               <button class="btn pri" id="aiVerify">조건 재검증 (AI)</button>
               <button class="btn hidden" id="aiVStop">중지</button>
-              <label class="mv" title="이 값보다 월간 검색량(PC+Mobile)이 적으면 부적합으로 처리해요. 0이면 검색량 기준 없이 AI 판단만 써요.">최소 월간 검색량 <input type="number" id="aiMinVol" min="0" step="10"></label>
+              <label class="mv" title="이 값보다 월간 검색량(PC+Mobile)이 적으면 부적합으로 처리해요. 0이면 검색량 기준 없이 AI 판단만 써요."><span id="aiMinVolText">최소 월간 검색량</span> <input type="number" id="aiMinVol" min="0" step="10"></label>
               <button class="btn" id="aiVReset">검증 기록 지우기</button>
-              <span class="muted" id="aiVMsg" style="flex-basis:100%">체크한 키워드만, 체크가 없으면 전체를 이 탭의 주제·예시·요청 사항과 월간 검색량으로 다시 판정해요. 여러 번 눌러 판정이 계속 같으면 "일관 적합"이 돼요.</span>
+              <span class="muted" id="aiVHelp" style="flex-basis:100%"></span>
+               <span class="muted" id="aiVMsg" style="flex-basis:100%" aria-live="polite"></span>
               <div style="flex-basis:100%">${progHTML('aiVProg')}</div>
             </div>
             <div class="frow"><span class="flabel">중복 검사</span><div class="chips" id="aiFilters"></div></div>
-            <div class="frow"><span class="flabel">조건 검증</span><div class="chips" id="aiVFilters"></div></div>
+            <div class="frow"><span class="flabel" id="aiVHeading">조건 검증</span><div class="chips" id="aiVFilters"></div></div>
             <div id="aiFitFilters" class="frow hidden"><span class="flabel">AI 분류</span><div class="chips" id="aiFitChips"></div></div>
             <div id="aiPersonaFilters" class="frow ai-persona-filters hidden" aria-label="페르소나 결과 필터">
               <label>유형 <select class="hsel" id="aiTailFilter"><option value="">전체</option><option value="short">숏테일</option><option value="long">롱테일</option></select></label>
               <label>타깃 <select class="hsel" id="aiTargetFilter"><option value="">전체</option></select></label>
-              <label>상태 <select class="hsel" id="aiReviewFilter"><option value="">전체</option><option value="candidate">검색량 기준 충족</option><option value="volume">소량·미조회·기준 미달</option><option value="hold">보류·제외 검토</option></select></label>
+              <label>발굴 상태 <select class="hsel" id="aiReviewFilter"><option value="">전체</option><option value="candidate">검토 후보</option><option value="hold">보류·제외 검토</option></select></label>
+               <label>월간 검색량 상태 <select class="hsel" id="aiVolumeFilter"><option value="">전체</option><option value="met">기준 충족</option><option value="below">기준 미달</option><option value="uncertain">기준 충족 여부 미확인</option><option value="missing">검색량 미확인</option><option value="checked">조회됨 (기준 끔)</option></select></label>
               <span class="muted" id="aiPersonaCount"></span>
             </div>
               <div id="aiFbar" style="margin-top:8px"></div>
@@ -490,7 +537,7 @@ ${window.WorkTitle.field('aiTitle')}
       }});
     $('#aiModeGuided').onclick = () => changeBriefMode('guided');
     $('#aiModeDirect').onclick = () => changeBriefMode('direct');
-    for (const [id,key] of [['aiTailFilter','tailFilter'],['aiTargetFilter','targetFilter'],['aiReviewFilter','reviewFilter']]) $('#'+id).onchange = e => { AI[key]=e.target.value; draw(); };
+    for (const [id,key] of [['aiTailFilter','tailFilter'],['aiTargetFilter','targetFilter'],['aiReviewFilter','reviewFilter'],['aiVolumeFilter','volumeFilter']]) $('#'+id).onchange = e => { AI[key]=e.target.value; draw(); };
     $('#aiGen').onclick = () => generate(false);
     $('#aiMore').onclick = () => generate(true);
     $('#aiMethod').onchange = () => { localStorage.setItem('aiMethod', $('#aiMethod').value); setMethod(); saveNow(); };
@@ -500,13 +547,18 @@ ${window.WorkTitle.field('aiTitle')}
     drop.ondragover = (e) => { e.preventDefault(); drop.classList.add('over'); };
     drop.ondragleave = () => drop.classList.remove('over');
     drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove('over'); handleFiles([...e.dataTransfer.files]); };
-    $('#aiPasteAdd').onclick = () => {
-      const ks = splitList($('#aiPaste').value);
-      if (!ks.length) return;
-      const nm = $('#aiPasteName').value.trim().slice(0, 80);
-      addSource(nm || '붙여넣기 ' + new Date().toLocaleTimeString('ko-KR'), ks);
-      $('#aiPaste').value = ''; $('#aiPasteName').value = '';
-      toast(`'${nm || '붙여넣기'}' 목록에 ${ks.length.toLocaleString('ko-KR')}개를 추가했어요`, 'ok');
+    $('#aiPasteAdd').onclick = async () => {
+      const button=$('#aiPasteAdd'), paste=$('#aiPaste'), input=$('#aiPasteName');
+      const raw=paste.value, rawName=input.value, ks=splitList(raw);
+      if (!ks.length || button.disabled) return;
+      const nm=rawName.trim().slice(0,80) || '붙여넣기 '+new Date().toLocaleTimeString('ko-KR');
+      button.disabled=true;
+      const saved=await addSource(nm,ks);
+      button.disabled=false;
+      if (!saved) return;
+      if (paste.value===raw) paste.value='';
+      if (input.value===rawName) input.value='';
+      toast("'"+nm+"' 목록에 "+saved.source.keywords.length.toLocaleString('ko-KR')+'개를 추가했어요','ok');
     };
     $('#aiManualAdd').onclick = async () => {
       const ks = splitList($('#aiManual').value);
@@ -548,7 +600,7 @@ ${window.WorkTitle.field('aiTitle')}
     mvB.addEventListener('change', () => { mvA.value = mvB.value; mvA.dispatchEvent(new Event('change', { bubbles: true })); });
     mvA.addEventListener('input', () => { mvB.value = mvA.value; });
     mvA.addEventListener('change', () => { mvB.value = mvA.value; });
-    const avDim = () => mvB.closest('.av-mv').classList.toggle('off', !$('#aiAutoVerify').checked);
+    const avDim = () => mvB.closest('.av-mv').classList.toggle('off', !isGuided() && !$('#aiAutoVerify').checked);
     $('#aiAutoVerify').addEventListener('change', avDim); setTimeout(avDim);
     // 기존 키워드를 Gemini에 보내기: 기본 켜짐, 마지막 선택을 기억
     AI.fb = FilterBar($('#aiFbar'), { ranges: [['total', '월간 검색량'], ['pc', 'PC 검색량'], ['mo', '모바일 검색량'], ['len', '글자 수']], main: ['total', 'len'], onChange: () => draw() });
@@ -599,7 +651,7 @@ ${window.WorkTitle.field('aiTitle')}
     load();
     openTab(newDraft()); // 들어올 때는 항상 새 탭
     drawSources();
-    loadSources();
+    loadSources({migrate:true});
     refreshModel();
     if (location.hash === '#ai') showAI(true);
   }
@@ -645,7 +697,7 @@ ${window.WorkTitle.field('aiTitle')}
     $('#aiPoolWrap').classList.toggle('hidden', !data);
     $('#aiDataOpts').classList.toggle('hidden', !data);
     $('#aiSeed').closest('label').classList.toggle('hidden', data);
-    $('#aiCountHint').textContent = COUNT_HINT[data ? 'data' : 'ai'];
+    $('#aiCountHint').textContent = data && isGuided() ? '네이버에서 모은 실제 키워드를 AI가 브리프로 분류해요. 검색량 미달·미확인 표현은 버리지 않고 결과에서 따로 확인해요.' : COUNT_HINT[data ? 'data' : 'ai'];
     $('#aiMore').title = data ? '아직 분류하지 않은 실제 키워드를 이어서 분류하고, 다른 핵심 키워드로 더 넓혀요' : '';
   }
   function syncGuidePreferences() {
@@ -666,7 +718,16 @@ ${window.WorkTitle.field('aiTitle')}
     $('#aiModeGuided').classList.toggle('on',guided);
     $('#aiModeDirect').classList.toggle('on',!guided);
     $('#aiGenDetails').open=!guided;
-    $('#aiMinVol2').closest('label').title=guided?'검색량 기준 미달·미조회 후보는 삭제하지 않고 별도로 볼 수 있어요.':'이 값보다 월간 검색량이 적으면 재검증에서 부적합으로 처리해요.';
+    const minVol2 = $('#aiMinVol2');
+    minVol2.closest('label').classList.toggle('off', !guided && !$('#aiAutoVerify').checked);
+    minVol2.closest('label').title = guided ? '검색량 상태를 나눠 보는 기준이에요. 0이면 기준을 끄고, 미달·미확인 후보도 남겨요.' : '이 값보다 월간 검색량이 적으면 재검증에서 부적합으로 처리해요.';
+    $('#aiMinVol2Text').textContent = guided ? '월간 검색량 검토 기준' : '최소 월간 검색량';
+    const auto = $('#aiAutoVerify');
+    $('#aiAutoVerifyText').textContent = guided ? '생성한 후보의 브리프 관련성도 AI로 재검토' : '생성하면서 조건 재검증까지 하기 (진행은 막대 하나로)';
+    auto.closest('label').title = guided ? '브리프 관련성만 AI로 한 번 더 확인해요. 월간 검색량은 별도로 표시해요.' : '생성이 끝나면 새 키워드를 이 탭의 주제·예시·요청 사항과 최소 월간 검색량으로 판정해요.';
+    $('#aiDataGapHint').textContent = guided ? '(검색량 미달·미확인 후보도 남겨요)' : '(검색량이 최소 기준을 넘는 것만 넣어요)';
+    $('#aiVMsg').textContent = '';
+    setMethod();
     syncGuidePreferences();
   }
   function changeBriefMode(mode) {
@@ -703,7 +764,7 @@ ${window.WorkTitle.field('aiTitle')}
   // ---------------------------------------------------------------- 탭 (왼쪽 사이드바)
   function openTab(s) {
     AI.cur = s;
-    AI.filter = '전체'; AI.vfilter = '전체'; AI.sort = { key: '', dir: 1 }; AI.tailFilter=AI.targetFilter=AI.reviewFilter=''; AI.fitFilter=''; AI.fb?.reset();
+    AI.filter = '전체'; AI.vfilter = '전체'; AI.sort = { key: '', dir: 1 }; AI.tailFilter=AI.targetFilter=AI.reviewFilter=AI.volumeFilter=''; AI.fitFilter=''; AI.fb?.reset();
     fillForm(s.form);
     $('#aiTitle').value = s.custom ? s.name : '';
     drawPlan();
@@ -940,7 +1001,7 @@ ${window.WorkTitle.field('aiTitle')}
     msg('');
     AI.busy = turn ? '의견 반영' : '키워드 생성';
     lockBrief(true); save(); drawFb();
-    const auto = form.autoVerify;
+    const auto = form.autoVerify, checkLabel = REVIEW_NAME[guided ? 'brief' : 'direct'];
     const writeEnd = auto ? 60 : AI.hasAd ? 86 : 98;
     const useData = $('#aiSeed').checked;
     const useWeb = $('#aiWeb').checked && !$('#aiWeb').disabled;
@@ -997,10 +1058,10 @@ ${window.WorkTitle.field('aiTitle')}
           session, guided, Brief, intents:guided?Brief.INTENTS:window.AiData.INTENTS, plan:plan0, excluded:guided?Brief.payload(state).excludeIntents.map(Brief.key):[],
           seeds:seeds1, refs, common, genBody:{...common,existing,rejected,minLen:form.minLen,maxLen:form.maxLen},
           more:more&&!redo, keepKeys:(more?session.items:keep).map(it=>it.keyword), poolMax:Math.max(100,Number(form.poolMax)||600), hop:form.dataHop!==false, gap:form.dataGap!==false,
-          minVol:form.minVol, minLen:form.minLen, maxLen:form.maxLen, charLen,
+          minVol:guided ? 0 : form.minVol, minLen:form.minLen, maxLen:form.maxLen, charLen,
           isExisting:k=>IDX.exact.has(norm(k))||exN0.has(norm(k)), isRejected:k=>isRejected(k,rejIdx0), isNeg:k=>{const n=norm(k);return banExact0.has(n)||negW0.some(w=>n.includes(w));},
           addItems, items:()=>AI.items, volumes, streamPost, P, signal:ctrl.signal, holder, span:[useWeb?22:10, auto?66:97],
-          onFirst:()=>{if(replacing){const ks=new Set(keep);rejectItems(session.items.filter(x=>!ks.has(x)));session.items=keep;AI.tailFilter=AI.targetFilter=AI.reviewFilter='';}},
+          onFirst:()=>{if(replacing){const ks=new Set(keep);rejectItems(session.items.filter(x=>!ks.has(x)));session.items=keep;AI.tailFilter=AI.targetFilter=AI.reviewFilter=AI.volumeFilter='';}},
           onAdded:n=>{savedCandidates=`${n}개 추가`;},
         });
         save(); draw();
@@ -1009,13 +1070,13 @@ ${window.WorkTitle.field('aiTitle')}
         const needVol=added0.filter(it=>!it.vol).map(it=>it.keyword);
         if (needVol.length&&!stopped) { P.stage(auto?66:97, auto?72:99, needVol.length, '검색량 조회'); volFail=await attachVolumes(needVol,P,ctrl.signal); }
         const forCheck=added0.filter(it=>!isHeld(it));
-        if (auto&&forCheck.length&&!stopped) { P.stage(72,100,forCheck.length,'조건 재검증'); AI.busy='조건 재검증'; vr=await verify({items:forCheck,P,stop}); }
+        if (auto&&forCheck.length&&!stopped) { P.stage(72,100,forCheck.length,checkLabel); AI.busy=checkLabel; vr=await verify({items:forCheck,P,stop}); }
         const interrupted=stopped||vr?.stopped;
         const head0=[webFail?`웹 조사 실패(${webFail}) → 웹 없이 진행`:web?`${web.by}가 웹 조사 (사실 ${web.findings.length}개 · 표현 ${web.terms.length}개)`:'',planFail?`브리프 해석 실패(${planFail}) → 브리프 단어로 진행`:''].filter(Boolean).join(' · ');
-        const text=(head0?head0+' · ':'')+window.AiData.summary(st)+(volFail?` · 검색량 조회 실패: ${volFail}`:'')+(vr?(vr.error?` · 조건 재검증 실패: ${vr.error}`:vr.stopped?' · 조건 재검증은 중지했어요':` · 조건 재검증: 적합 ${vr.pass} · 부적합 ${vr.fail}`):'');
+        const text=(head0?head0+' · ':'')+window.AiData.summary(st)+(volFail?` · 검색량 조회 실패: ${volFail}`:'')+reviewNotice(vr,checkLabel);
         if (turn) turn.result=`${st.added}개 추가${interrupted?' · 중지':''}`;
         if (!st.added&&replacing) { P.finish('조건에 맞는 새 후보 없음'); msg('조건에 맞는 새 후보가 없어 기존 결과를 그대로 뒀어요 · '+text); return; }
-        P.finish(interrupted?'중지했어요 · 받은 후보는 저장했어요':`완료 · ${st.added}개 추가 (핵심 ${st.core} · 주변 ${st.adjacent}${st.gap?.kept?` · AI 새 표현 ${st.gap.kept}`:''})${vr&&!vr.error?` · 재검증 적합 ${vr.pass} · 부적합 ${vr.fail}`:''}`, interrupted?'stop':undefined);
+        P.finish(interrupted?'중지했어요 · 받은 후보는 저장했어요':`완료 · ${st.added}개 추가 (핵심 ${st.core} · 주변 ${st.adjacent}${st.gap?.kept?` · AI 새 표현 ${st.gap.kept}`:''})${vr && !vr.error ? reviewNotice(vr,checkLabel) : ''}`, interrupted?'stop':undefined);
         msg(text);
         return;
       }
@@ -1068,7 +1129,7 @@ ${window.WorkTitle.field('aiTitle')}
         return {...x,source:'AI'};
       });
       if (replacing && !ready.length) {P.finish('조건에 맞는 새 후보 없음'); msg('조건에 맞는 새 후보가 없어 기존 결과를 그대로 뒀어요.'); if (turn) turn.result='새 후보 없음 · 기존 결과 유지'; return;}
-      if (replacing) {const ks=new Set(keep);rejectItems(session.items.filter(x=>!ks.has(x)));session.items=keep;AI.tailFilter=AI.targetFilter=AI.reviewFilter='';}
+      if (replacing) {const ks=new Set(keep);rejectItems(session.items.filter(x=>!ks.has(x)));session.items=keep;AI.tailFilter=AI.targetFilter=AI.reviewFilter=AI.volumeFilter='';}
       const r=addItems(ready);
       const addedText=`${r.added}개 추가${redo&&keepN?` (남긴 ${keepN}개 포함 ${session.items.length}개)`:''}`;
       savedCandidates = addedText;
@@ -1087,16 +1148,16 @@ ${window.WorkTitle.field('aiTitle')}
       let vr = null;
       const forCheck=AI.items.filter(it=>fresh.has(it.keyword)&&!isHeld(it));
       if (auto && forCheck.length && !stopped) {
-        P.stage(72,100,forCheck.length,'조건 재검증');
-        AI.busy = '조건 재검증';
+        P.stage(72,100,forCheck.length,checkLabel);
+        AI.busy = checkLabel;
         vr=await verify({ items:forCheck, P, stop });
       }
       const interrupted = stopped || vr?.stopped;
-      const warning = [volFail && '검색량 조회 실패', vr?.error && '조건 재검증 실패'].filter(Boolean).join(' · ');
+      const warning = [volFail && '검색량 조회 실패', vr?.error && checkLabel+' 실패'].filter(Boolean).join(' · ');
       if (turn) turn.result = `${addedText}${interrupted ? ' · 중지' : warning ? ' · '+warning : ''}`;
-      P.finish(interrupted ? '중지했어요 · 받은 후보는 저장했어요' : `완료 · ${r.added}개 추가 (실제 검색 데이터 ${nData + nSug} · AI 새 표현 ${r.added - nData - nSug})${vr && !vr.error ? ` · 재검증 적합 ${vr.pass} · 부적합 ${vr.fail}` : ''}${warning ? ' · '+warning : ''}`, interrupted ? 'stop' : undefined);
+      P.finish(interrupted ? '중지했어요 · 받은 후보는 저장했어요' : `완료 · ${r.added}개 추가 (실제 검색 데이터 ${nData + nSug} · AI 새 표현 ${r.added - nData - nSug})${vr && !vr.error ? reviewNotice(vr,checkLabel) : ''}${warning ? ' · '+warning : ''}`, interrupted ? 'stop' : undefined);
       const head = [webFail ? `웹 조사 실패(${webFail}) → 웹 없이 진행` : web ? `${web.by}가 웹 조사 (사실 ${web.findings.length}개 · 표현 ${web.terms.length}개)` : '', planFail ? `브리프 해석 실패(${planFail}) → 브리프 단어로 진행` : '', useData ? (dataFail ? `서칭 실패(${dataFail}) → AI만으로 생성` : data ? `씨앗 ${data.seeds.length}개로 실제 검색 데이터 ${(data.list.length + data.suggest.length).toLocaleString('ko-KR')}개를 모아 AI에 보여줌` : '') : ''].filter(Boolean).join(' · ');
-      msg(`${head ? head + ' · ' : ''}AI ${j.items.length}개 받음 → ${r.added}개 추가 (실제 검색 데이터에 있던 것 ${nData + nSug}개)${outLen ? `, 글자 수 범위 밖 ${outLen}개 제외` : ''}${rejN ? `, 제외 목록과 같은 ${rejN}개 제외` : ''}${sameN ? `, 기존 키워드와 동일한 ${sameN}개 제외` : ''}${negN ? `, Negative 단어가 들어간 ${negN}개 제외` : ''}${dupEx ? `, 참고 키워드·결과와 겹친 ${dupEx}개 제외` : ''}${existing.length ? ` · 기존 키워드 ${existing.length.toLocaleString('ko-KR')}개를 AI에 알려줌` : ''}${j.fallback ? ` (선택한 모델이 바빠서 ${j.model}(으)로 대신 생성)` : ''}${guided && data?.errors?.length ? ` · 검색 자료 일부 미확인 (${data.errors.length}건)` : ''}${volFail ? ` · 검색량 조회 실패: ${volFail}` : ''}${!AI.hasAd ? ' · 검색량은 검색광고 API 키를 넣으면 자동으로 붙어요' : ''}${vr ? (vr.error ? ` · 조건 재검증 실패: ${vr.error}` : vr.stopped ? ' · 조건 재검증은 중지했어요' : ` · 조건 재검증: 적합 ${vr.pass} · 부적합 ${vr.fail}`) : ''}`);
+      msg(`${head ? head + ' · ' : ''}AI ${j.items.length}개 받음 → ${r.added}개 추가 (실제 검색 데이터에 있던 것 ${nData + nSug}개)${outLen ? `, 글자 수 범위 밖 ${outLen}개 제외` : ''}${rejN ? `, 제외 목록과 같은 ${rejN}개 제외` : ''}${sameN ? `, 기존 키워드와 동일한 ${sameN}개 제외` : ''}${negN ? `, Negative 단어가 들어간 ${negN}개 제외` : ''}${dupEx ? `, 참고 키워드·결과와 겹친 ${dupEx}개 제외` : ''}${existing.length ? ` · 기존 키워드 ${existing.length.toLocaleString('ko-KR')}개를 AI에 알려줌` : ''}${j.fallback ? ` (선택한 모델이 바빠서 ${j.model}(으)로 대신 생성)` : ''}${guided && data?.errors?.length ? ` · 검색 자료 일부 미확인 (${data.errors.length}건)` : ''}${volFail ? ` · 검색량 조회 실패: ${volFail}` : ''}${!AI.hasAd ? ' · 검색량은 검색광고 API 키를 넣으면 자동으로 붙어요' : ''}${reviewNotice(vr,checkLabel)}`);
     } catch (e) {
       const aborted = isAbort(e);
       const note = savedCandidates ? ' · 받은 후보는 저장했어요' : aborted ? ' · 기존 결과 유지' : '';
@@ -1163,6 +1224,9 @@ ${window.WorkTitle.field('aiTitle')}
   }
 
   // ---------------------------------------------------------------- 조건 재검증
+  const REVIEW_NAME = { brief:'브리프 관련성', direct:'조건 재검증' };
+  const reviewTally = vr => [vr.brief.n ? `브리프 관련성: 관련 ${vr.brief.pass} · 낮음 ${vr.brief.fail}` : '', vr.direct.n ? `조건 재검증: 적합 ${vr.direct.pass} · 부적합 ${vr.direct.fail}` : ''].filter(Boolean).join(' · ');
+  const reviewNotice = (vr, label) => !vr ? '' : vr.error ? ' · '+label+' 실패: '+vr.error : vr.stopped ? ' · '+label+' 중지' : ' · '+(reviewTally(vr) || '판정 응답 없음');
   async function verify(opts = {}) {
     if (opts instanceof Event) opts = {}; // 버튼 클릭으로 불릴 때
     const inGen = !!opts.items; // 키워드 생성에 이어서 부른 경우
@@ -1172,55 +1236,61 @@ ${window.WorkTitle.field('aiTitle')}
     const targets=(inGen?opts.items:sel.length?sel:AI.items.filter(it=>!it.decision)).filter(it=>!isHeld(it));
     if (!targets.length) return vmsg('재검증할 후보가 없어요. 보류·제외 후보는 이 판정으로 바뀌지 않아요.',true);
     const form = readForm();
-    const conditions = { topic: effectiveTopic(form), examples: form.briefMode!=='guided' && form.refMode==='expand' ? splitList(form.examples) : [], extra: fbTexts().length ? '사용자가 결과를 보고 준 의견 (번호가 클수록 최근이고 우선):\n' + fbTexts().map((x, i) => `${i + 1}) ${x}`).join('\n') : '', brief: true, pos: splitList(form.pos), neg:[...negAll(form),...(form.briefMode==='guided'?Brief.payload(form.briefV1).excludeIntents:[])], judged: MixedReview.judged(AI.items) };
+    const conditions = { topic: effectiveTopic(form), examples: form.briefMode!=='guided' && form.refMode==='expand' ? splitList(form.examples) : [], extra: fbTexts().length ? '사용자가 결과를 보고 준 의견 (번호가 클수록 최근이고 우선):\n' + fbTexts().map((x, i) => `${i + 1}) ${x}`).join('\n') : '', brief: true, pos: splitList(form.pos), neg:[...negAll(form),...(form.briefMode==='guided'?Brief.payload(form.briefV1).excludeIntents:[])] };
     if (!conditions.topic.trim() && !conditions.examples.length && !conditions.extra.trim()) { vmsg('이 탭에 주제·예시·요청 사항이 없어서 판정 기준이 없어요', true); return { error: '판정 기준 없음' }; }
+    const groups = [true, false].map(brief => ({ brief, items:targets.filter(t => isPersonaItem(t) === brief) })).filter(g => g.items.length);
+    const label = groups.map(g => REVIEW_NAME[g.brief ? 'brief' : 'direct']).join(' / ');
     const btn = $('#aiVerify'), stop = opts.stop || $('#aiVStop');
     btn.disabled = true;
     stop.classList.remove('hidden');
-    AI.busy = '조건 재검증';
+    AI.busy = label;
     const runNo = Math.max(0, ...targets.map((t) => (t.checks || []).length)) + 1;
-    vmsg(`${runNo}회차 재검증 중... (${targets.length}개${sel.length ? ', 체크한 것만' : ''})`);
+    vmsg(`${runNo}회차 ${label} 중... (${targets.length}개${sel.length ? ', 체크한 것만' : ''})`);
     const P = opts.P || progress($('#aiVProg'), targets.length, `${runNo}회차 판정 중`);
     if (opts.P) P.stage(72, 100, targets.length, `${runNo}회차 판정 중`);
     const ctrl = new AbortController();
     const holder = {};
     let stopped = false;
     stop.onclick = () => { stopped = true; ctrl.abort(); holder.reader?.cancel().catch(() => {}); };
-    let pass = 0, fail = 0, missing = 0, lowVol = 0, model = '', done = 0;
+    const stats = { brief:{n:0,pass:0,fail:0}, direct:{n:0,pass:0,fail:0} };
+    let missing = 0, lowVol = 0, model = '', done = 0;
     const minVol = form.minVol;
     // 검색량 하한값: -1 = 네이버 데이터 없음, null = 모름, '<10'은 0으로 셈
-    const volOf=t=>isPersonaItem(t)?t.vol?.total??null:(!t.vol||t.vol.error?null:t.vol.notFound?-1:volLB(t.vol));
+    const directVol = t => !t.vol || t.vol.error ? null : t.vol.notFound ? -1 : volLB(t.vol);
     try {
       // 검색량이 없는 키워드는 판정 전에 먼저 조회
       const need = targets.filter((t) => !t.vol || t.vol.error).map((t) => t.keyword);
       if (AI.hasAd && need.length) { P.phase(`판정 전에 검색량 조회 중 0/${need.length}`, 3); await attachVolumes(need,{phase:txt=>P.phase('판정 전에 '+txt,4)},ctrl.signal); }
       if (stopped) throw Object.assign(new Error('aborted'), { name: 'AbortError' });
-      const B = 50;
-      const batches = Math.ceil(targets.length / B);
-      for (let i = 0; i < targets.length; i += B) {
-        const part = targets.slice(i, i + B);
-        P.setBase(done, batches > 1 ? `묶음 ${i / B + 1} / ${batches} (${part.length}개)` : '');
-        const j = await streamPost('/api/ai/verify-stream', { conditions, minVol, keywords:part.map(t=>({keyword:t.keyword,volume:isPersonaItem(t)?null:volOf(t),comp:isPersonaItem(t)?null:t.vol?.comp||null,label:isPersonaItem(t)?null:t.vol&&!t.vol.error?volLabel(t.vol,true):null})) }, (ev) => P.event(ev), ctrl.signal, holder);
+      const B = 50, batches = groups.reduce((n,g) => n + Math.ceil(g.items.length / B), 0);
+      let batch = 0;
+      for (const {brief,items} of groups) for (let i = 0; i < items.length; i += B) {
+        const part = items.slice(i, i + B), tally = stats[brief ? 'brief' : 'direct'];
+        P.setBase(done, batches > 1 ? `묶음 ${++batch} / ${batches} (${part.length}개)` : '');
+        const keywords = part.map(t => brief ? {keyword:t.keyword} : {keyword:t.keyword,volume:directVol(t),comp:t.vol?.comp||null,label:t.vol&&!t.vol.error?volLabel(t.vol,true):null});
+        const j = await streamPost('/api/ai/verify-stream', { conditions:{ ...conditions, judged:MixedReview.judged(AI.items.filter(it => isPersonaItem(it) === brief)) }, minVol:brief ? 0 : minVol, keywords }, ev => P.event(ev), ctrl.signal, holder);
         model = j.model || model;
-        const byN = new Map(j.results.map((r) => [norm(r.keyword), r]));
-        part.forEach((it, k) => {
+        const byN = new Map(j.results.map(r => [norm(r.keyword), r]));
+        part.forEach((it,k) => {
           const r = byN.get(norm(it.keyword)) || (j.results.length === part.length ? j.results[k] : null);
           if (!r) { missing++; return; }
-          // 최소 검색량 기준은 PC에서 정확히 적용 (Gemini 판정과 합쳐서 최종 판정)
-          const v = volOf(it);
-          const g=isPersonaItem(it)?{pass:r.pass,reason:r.reason}:window.volGate(v,minVol,it.vol?.comp,r,volLabel(it.vol,true));
-          if (g.low) lowVol++;
-          const ok = g.pass, reason = g.reason;
-          (it.checks = it.checks || []).push({ pass: ok, reason, ai: r.pass, vol: v, minVol, comp: it.vol?.comp || null, at: Date.now(), model: j.model, ...(g.mix ? { mix: true } : {}) });
-          ok ? pass++ : fail++;
+          const v = brief ? null : directVol(it);
+          const g = brief ? r : window.volGate(v,minVol,it.vol?.comp,r,volLabel(it.vol,true));
+          if (!brief && g.low) lowVol++;
+          const check = {pass:g.pass, reason:g.reason, ai:r.pass, at:Date.now(), model:j.model};
+          Object.assign(check, brief ? {scope:'brief'} : {vol:v,minVol,comp:it.vol?.comp||null,...(g.mix ? {mix:true} : {})});
+          (it.checks = it.checks || []).push(check);
+          tally.n++;
+          tally[g.pass ? 'pass' : 'fail']++;
         });
         done += part.length;
         draw();
       }
-      const consistent = targets.filter((t) => vsum(t).cls === 'ok').length;
-      if (!inGen) P.finish(`${runNo}회차 완료 · 적합 ${pass} · 부적합 ${fail}`);
-      const noVol = minVol > 0 ? targets.filter((t) => volOf(t) === null).length : 0;
-      vmsg(`${runNo}회차 검증 완료 (${targets.length}개${sel.length ? ', 체크한 것만' : ''}): 이번 판정 적합 ${pass} · 부적합 ${fail}${lowVol ? ` (그중 검색량 ${minVol} 미만 ${lowVol}개)` : ''}${missing ? ` · 응답 누락 ${missing}` : ''} → 일관 적합 ${consistent}개${model ? ` · ${model}` : ''}${noVol ? ` · 검색량을 모르는 ${noVol}개는 검색량 기준 없이 판정${AI.hasAd ? '' : ' (검색광고 API 키 필요)'}` : ''}`);
+      const result = reviewTally(stats) || '판정 응답 없음';
+      const consistent = targets.filter(t => !isPersonaItem(t) && vsum(t).cls === 'ok').length;
+      if (!inGen) P.finish(`${runNo}회차 완료 · ${result}`);
+      const noVol = minVol > 0 ? targets.filter(t => !isPersonaItem(t) && directVol(t) === null).length : 0;
+      vmsg(`${runNo}회차 검증 완료 (${targets.length}개${sel.length ? ', 체크한 것만' : ''}): ${result}${lowVol ? ` (검색량 ${minVol} 미만 ${lowVol}개)` : ''}${missing ? ` · 응답 누락 ${missing}` : ''}${stats.direct.n ? ` · 일관 적합 ${consistent}개` : ''}${model ? ` · ${model}` : ''}${noVol ? ` · 검색량을 모르는 ${noVol}개는 검색량 기준 없이 판정${AI.hasAd ? '' : ' (검색광고 API 키 필요)'}` : ''}`);
     } catch (e) {
       const aborted = stopped || e.name === 'AbortError';
       if (!inGen) P.finish(aborted ? `중지했어요 (${done}/${targets.length}개 반영)` : '실패', aborted ? 'stop' : 'fail');
@@ -1230,15 +1300,15 @@ ${window.WorkTitle.field('aiTitle')}
       AI.busy = inGen ? AI.busy : ''; btn.disabled = false; stop.classList.add('hidden');
       save(); draw();
     }
-    if (!stopped && MixedReview.opt.auto && targets.some(MixedReview.isMixed)) openMixed(true, targets);
-    return { pass, fail };
+    if (!stopped && MixedReview.opt.auto && targets.some(t => MixedReview.isMixed(reviewProjection(t)))) openMixed(true, targets);
+    return stats;
   }
 
   // 판정 엇갈림 → 사용자에게 물어서 확정
   function openMixed(auto, items) {
     return MixedReview.open({
-      items: items || AI.items, auto,
-      volText: (it) => (it.vol && !it.vol.error ? '월 ' + volLabel(it.vol) : ''),
+      items: (items || AI.items).map(reviewProjection), auto,
+      volText: it => isPersonaItem(it) ? '' : (it.vol && !it.vol.error ? '월 ' + volLabel(it.vol) : ''),
       onApply: (n) => { save(); draw(); vmsg(n ? `${n}개를 직접 판정했어요. 부적합은 [부적합 선택]으로 지울 수 있어요.${MixedReview.opt.teach ? ' 다음 재검증 때 이 결정을 AI에게 예시로 알려줘요.' : ''}` : '바꾼 판정이 없어요 (모두 보류).'); },
     });
   }
@@ -1303,14 +1373,20 @@ ${window.WorkTitle.field('aiTitle')}
     if ($('#pkSheet')) $('#pkSheet').onchange = (e) => { p.si = +e.target.value; p.col = null; drawPicker(); };
     $('#pkCol').onchange = (e) => { p.col = +e.target.value; drawPicker(); };
     $('#pkHead').onchange = (e) => { p.header = e.target.checked; drawPicker(); };
-    $('#pkAdd').onclick = () => { const name = ($('#pkName')?.value.trim() || p.file + (p.sheets.length > 1 ? ` (${p.sheets[p.si].name})` : '')).slice(0, 80); addSource(name, p.keywords); const d = p.done; AI.pending = null; drawPicker(); d && d(); };
+    $('#pkAdd').onclick = async () => {
+      const button=$('#pkAdd');
+      const name=($('#pkName').value.trim() || p.file + (p.sheets.length>1 ? ' ('+p.sheets[p.si].name+')' : '')).slice(0,80);
+      button.disabled=true;
+      const saved=await addSource(name,p.keywords);
+      button.disabled=false;
+      if (!saved || AI.pending!==p) return;
+      AI.pending=null; drawPicker(); p.done?.();
+    };
     $('#pkName').oninput = (e) => (p.nameOverride = e.target.value);
     $('#pkCancel').onclick = () => { const d = p.done; AI.pending = null; drawPicker(); d && d(); };
   }
   async function addSource(name, keywords) {
-    AI.sources.push({ id: String(Date.now()) + Math.floor(Math.random() * 1000), name, keywords, addedAt: Date.now() });
-    await saveSources();
-    recheckAll(); drawSources(); draw();
+    return changeSource(() => SourceCatalog.add(name, keywords, 'ai'));
   }
   function srcChanged() { recheckAll(); save(); drawSources(); draw(); }
   function drawSources() {
@@ -1342,10 +1418,7 @@ ${window.WorkTitle.field('aiTitle')}
       if (!s) return;
       const v = await uiPrompt('기존 키워드 목록 이름', { value: s.name, max: 80 });
       if (!v || v === s.name) return;
-      const old = s.name;
-      s.name = v.slice(0, 80);
-      if (await saveSources() === false) { s.name = old; return; }
-      drawSources();
+      if (!await changeSource(() => SourceCatalog.change('rename',{id:s.id,name:v,expectedName:s.name},'ai'))) return;
       toast('이름을 바꿨어요', 'ok');
     };
     $$('[data-rn]', box).forEach((a) => (a.onclick = (e) => { e.preventDefault(); rename(a.dataset.rn); }));
@@ -1366,9 +1439,7 @@ ${window.WorkTitle.field('aiTitle')}
       e.preventDefault();
       const s = AI.sources.find((x) => String(x.id) === a.dataset.rm);
       if (!await uiConfirm(`'${s?.name}' 목록(${s?.keywords.length}개)을 파일에서 삭제할까요? 모든 탭에서 사라져요.\n잠깐 안 쓰려면 삭제 대신 체크를 끄세요.`)) return;
-      AI.sources = AI.sources.filter((x) => String(x.id) !== a.dataset.rm);
-      await saveSources();
-      recheckAll(); drawSources(); draw();
+      if (s) await changeSource(() => SourceCatalog.change('delete',{id:s.id,expectedName:s.name},'ai'));
     }));
   }
 
@@ -1431,18 +1502,22 @@ ${window.WorkTitle.field('aiTitle')}
     return it[k];
   };
   function verifyCell(it, form) {
-    const v = vsum(it);
+    const stored = vsum(it), scoped = briefChecks(it);
+    const v = scoped.length && !it.decision ? vsum({checks:scoped}) : stored;
+    const label = scoped.length && !it.decision ? briefVerdict(it) : isPersonaItem(it) && !stored.n && !it.decision ? '미검토' : stored.label;
+    const history = isPersonaItem(it) ? historicalChecks(it) : [];
     const L = charLen(it.keyword);
     const lenBad = L < form.minLen || L > form.maxLen;
-    const cs = it.checks || [];
-    const tip = cs.map((c, i) => `${i + 1}회: ${c.pass ? '적합' : '부적합'} - ${c.reason}`).join('\n');
+    const cs = scoped.length && !it.decision ? scoped : it.checks || [];
+    const tip = cs.map((c, i) => `${i + 1}회: ${c.scope === 'brief' ? (c.pass ? '관련 있음' : '관련성 낮음') : (c.pass ? '적합' : '부적합')} - ${c.reason}`).join('\n');
     const dots = cs.slice(-10).map((c) => `<i class="${c.pass ? 'p' : 'f'}"></i>`).join('');
     const last = cs[cs.length - 1];
-    return `<div title="${esc(tip)}"><span class="vb ${v.cls}">${v.label}</span>${v.n ? ` <span class="muted" style="font-size:11px">AI ${v.p}/${v.n}</span><span class="dots">${dots}</span>` : ''}</div>
-      ${v.manual ? `<div class="muted" style="font-size:11px">${it.decision.pass ? '' : esc(it.decision.reason) + ' · '}<a href="#" class="undec" data-undec="${esc(it.keyword)}">직접 판정 취소</a></div>` : last ? `<div class="muted" style="font-size:11px;white-space:normal">${esc(last.reason)}</div>` : ''}${v.cls === 'mix' ? `<div><a href="#" class="undec" data-mix1="${esc(it.keyword)}">어느 쪽으로 할지 정하기</a></div>` : ''}
+    return `<div title="${esc(tip)}"><span class="vb ${v.cls}">${label}</span>${v.n ? ` <span class="muted" style="font-size:11px">AI ${v.p}/${v.n}</span><span class="dots">${dots}</span>` : ''}</div>
+      ${v.manual ? `<div class="muted" style="font-size:11px">${it.decision.pass ? '' : esc(it.decision.reason) + ' · '}<a href="#" class="undec" data-undec="${esc(it.keyword)}">직접 판정 취소</a></div>` : last ? `<div class="muted" style="font-size:11px;white-space:normal">${esc(last.reason)}</div>` : ''}${stored.cls === 'mix' ? `<div><a href="#" class="undec" data-mix1="${esc(it.keyword)}">어느 쪽으로 할지 정하기</a></div>` : ''}
+      ${history.length && scoped.length ? `<div class="muted" style="font-size:11px">기존 조건 검증: ${vsum({checks:history}).label} · ${esc(history.at(-1).reason)}</div>` : ''}
       ${lenBad ? `<div style="font-size:11px;color:#b91c1c">글자 수 범위 밖 (${L}자)</div>` : ''}`;
   }
-  function personaFilters(rows) {
+  function personaFilters(rows, minVol) {
     const panel=$('#aiPersonaFilters'), guided=AI.items.some(isPersonaItem);
     panel.classList.toggle('hidden',!guided);
     if(!guided)return;
@@ -1455,16 +1530,20 @@ ${window.WorkTitle.field('aiTitle')}
     select.value=AI.targetFilter;
     $('#aiTailFilter').value=AI.tailFilter;
     $('#aiReviewFilter').value=AI.reviewFilter;
-    $('#aiPersonaCount').textContent=`표시 ${rows.length.toLocaleString('ko-KR')}개 · 실제 검색 결과와 랜딩 확인 전에는 집행 추천이 아니에요`;
+    $('#aiVolumeFilter').value=AI.volumeFilter;
+    const counts = {met:0, below:0, uncertain:0, missing:0, checked:0};
+    for (const it of AI.items.filter(isPersonaItem)) counts[volumeReview(it,minVol).group]++;
+    const cutoff = minVol > 0 ? `월 ${fmt(minVol)}회 기준: 충족 ${counts.met} · 미달 ${counts.below} · 충족 여부 미확인 ${counts.uncertain}` : `검색량 기준 끔: 조회됨 ${counts.checked}`;
+    $('#aiPersonaCount').textContent = `표시 ${fmt(rows.length)}개 · 페르소나 후보 전체 검색량(PC+모바일): ${cutoff} · 검색량 미확인 ${counts.missing} · 집행 추천 아님 (검색 결과·랜딩 별도 확인)`;
   }
-  const rankPersona = (it,minVol) => isHeld(it)?4:!isPersonaItem(it)?3:Brief.needsVolumeReview(it.vol,minVol)?2:it.fit==='core'?0:1;
+  const rankPersona = (it,minVol) => isHeld(it)?4:!isPersonaItem(it)?3:['below','uncertain','missing'].includes(volumeReview(it,minVol).group)?2:it.fit==='core'?0:1;
   const intentOrder = name => Brief.INTENTS.indexOf(name)+1||5;
   function sortPersona(a,b,minVol) {
     return rankPersona(a,minVol)-rankPersona(b,minVol) || (a.fit==='core'?0:1)-(b.fit==='core'?0:1) || intentOrder(a.intent)-intentOrder(b.intent) || (b.vol?.total??-1)-(a.vol?.total??-1);
   }
   // 실제 데이터 우선 방식으로 들어온 키워드: AI 분류(핵심·주변) 또는 AI가 새로 지은 표현
   const fitOf = it => it.via==='gap' ? 'gap' : it.via==='data' ? (it.fit==='core'?'core':'adjacent') : '';
-  const fitChip = it => it.via==='gap' ? ' <span class="chip ai-fit gap" title="실제 데이터에 없어서 AI가 새로 지은 표현이에요. 검색량을 확인하고 넣었어요">AI 새 표현</span>' : it.via==='data' ? ` <span class="chip ai-fit ${it.fit==='core'?'core':'adj'}" title="${it.fit==='core'?'AI 분류: 브리프 타깃이 직접 검색할 표현':'AI 분류: 간접 관련 · 검토 후보'}">${it.fit==='core'?'핵심':'주변'}</span>` : '';
+  const fitChip = it => it.via==='gap' ? ` <span class="chip ai-fit gap" title="실제 데이터에 없어서 AI가 새로 지은 표현이에요. ${isPersonaItem(it) ? '검색량은 별도 표시해요.' : '검색량을 확인하고 넣었어요'}">AI 새 표현</span>` : it.via==='data' ? ` <span class="chip ai-fit ${it.fit==='core'?'core':'adj'}" title="${it.fit==='core'?'AI 분류: 브리프 타깃이 직접 검색할 표현':'AI 분류: 간접 관련 · 검토 후보'}">${it.fit==='core'?'핵심':'주변'}</span>` : '';
   function personaCell(it) {
     if(!isPersonaItem(it)) return '';
     const targets=it.personas||[];
@@ -1478,8 +1557,16 @@ ${window.WorkTitle.field('aiTitle')}
     const counts = Object.fromEntries(STATUS.map((s) => [s, s === '전체' ? AI.items.length : AI.items.filter((it) => it.status === s).length]));
     $('#aiFilters').innerHTML = STATUS.map((s) => `<span class="chip click ${AI.filter === s ? 'on' : ''}" data-f="${s}">${s} (${counts[s]})</span>`).join('');
     $$('#aiFilters [data-f]').forEach((c) => (c.onclick = () => { AI.filter = c.dataset.f; draw(); }));
+    const mode = reviewMode(), heading = mode === 'mixed' ? '브리프 관련성 / 조건 검증' : mode === 'brief' ? '브리프 관련성' : '조건 검증';
+    $('#aiVHeading').textContent = heading;
+    $('#aiVerify').textContent = mode === 'mixed' ? '관련성·조건 재검증 (AI)' : mode === 'brief' ? '브리프 관련성 검토 (AI)' : '조건 재검증 (AI)';
+    $('#aiMinVolText').textContent = mode === 'direct' ? '최소 월간 검색량' : '월간 검색량 검토 기준';
+    $('#aiMinVol').closest('label').title = mode === 'direct' ? '이 값보다 월간 검색량(PC+Mobile)이 적으면 부적합으로 처리해요. 0이면 검색량 기준 없이 AI 판단만 써요.' : '0이면 검색량 기준을 끄고, 미달·미확인 후보도 남겨요.';
+    const directHelp = '체크한 키워드만, 체크가 없으면 전체를 이 탭의 주제·예시·요청 사항과 월간 검색량으로 다시 판정해요. 여러 번 눌러 판정이 계속 같으면 "일관 적합"이 돼요.';
+    const briefHelp = 'AI는 브리프 관련성만 판단해요. 월간 검색량(PC+모바일)은 별도 표시하며, 확인된 0회, 10회 미만, 미확인을 구분해요. 검색량 기준 미달·미확인 후보도 남겨요.';
+    $('#aiVHelp').textContent = mode === 'direct' ? directHelp : briefHelp + (mode === 'mixed' ? ' 직접 입력 후보는 기존처럼 조건과 검색량을 함께 판정해요. 기존 판정은 그대로 표시해요.' : ' 체크한 후보만, 체크가 없으면 전체를 검토해요.');
     const vcounts = Object.fromEntries(VGROUPS.map((g) => [g, g === '전체' ? AI.items.length : AI.items.filter((it) => vsum(it).group === g).length]));
-    $('#aiVFilters').innerHTML = VGROUPS.map((g) => `<span class="chip click ${AI.vfilter === g ? 'on' : ''}" data-v="${g}">${g} (${vcounts[g]})</span>`).join('');
+    $('#aiVFilters').innerHTML = VGROUPS.map((g) => `<span class="chip click ${AI.vfilter === g ? 'on' : ''}" data-v="${g}">${mode === 'brief' ? BRIEF_LABEL[g] || g : g} (${vcounts[g]})</span>`).join('');
     $$('#aiVFilters [data-v]').forEach((c) => (c.onclick = () => { AI.vfilter = c.dataset.v; draw(); }));
     // 실제 데이터 우선 방식 결과가 있을 때만: 핵심 · 주변 · AI 새 표현으로 나눠 보기
     const fitN = { core: 0, adjacent: 0, gap: 0 };
@@ -1489,9 +1576,11 @@ ${window.WorkTitle.field('aiTitle')}
     $('#aiFitFilters').classList.toggle('hidden', !hasFit);
     $('#aiFitChips').innerHTML = hasFit ? [['', '전체', AI.items.length], ['core', '핵심', fitN.core], ['adjacent', '주변', fitN.adjacent], ['gap', 'AI 새 표현', fitN.gap]].filter(([k, , n]) => !k || n).map(([k, name, n]) => `<span class="chip click ${(AI.fitFilter || '') === k ? 'on' : ''}" data-fit="${k}">${name} (${n})</span>`).join('') : '';
     $$('#aiFitChips [data-fit]').forEach((c) => (c.onclick = () => { AI.fitFilter = c.dataset.fit; draw(); }));
-    $('#aiSummary').textContent = AI.items.length ? `후보 ${AI.items.length}개 · 신규 ${counts['신규']}개 · 일관 적합 ${vcounts['일관 적합']}개` : '';
+    const related = AI.items.filter(it => briefChecks(it).some(c => c.pass) && briefChecks(it).every(c => c.pass)).length;
+    const directConsistent = AI.items.filter(it => !isPersonaItem(it) && vsum(it).group === '일관 적합').length;
+    $('#aiSummary').textContent = AI.items.length ? `후보 ${AI.items.length}개 · 신규 ${counts['신규']}개${mode !== 'direct' ? ` · 브리프 관련 있음 ${related}개` : ''}${mode !== 'brief' ? ` · 일관 적합 ${directConsistent}개` : ''}` : '';
     const rows=viewRows();
-    personaFilters(rows);
+    personaFilters(rows,form.minVol);
     const {key,dir}=AI.sort;
     if(!key&&rows.some(isPersonaItem)) rows.sort((a,b)=>sortPersona(a,b,form.minVol));
     if (key) rows.sort((a, b) => { const x = val(a, key), y = val(b, key); return typeof x === 'number' || typeof y === 'number' ? ((x ?? -1) - (y ?? -1)) * dir : String(x ?? '').localeCompare(String(y ?? ''), 'ko') * dir; });
@@ -1499,7 +1588,7 @@ ${window.WorkTitle.field('aiTitle')}
       if (isPersonaItem(it)) {
         const v=it.vol;
         if(k==='total') {
-          const state=dataState(it,form.minVol), label=(!v||v.error||v.notFound||state==='일부 미확인')?'':volLabel(v);
+          const {label:state} = volumeReview(it,form.minVol), label = personaTotal(it);
           return `${label ? `<b>${esc(label)}</b><br>` : ''}<span class="muted" title="${esc(v?.checkedAt||'')}">${esc(state)}</span>`;
         }
         if(!v||v.error||v.notFound) return '';
@@ -1515,7 +1604,7 @@ ${window.WorkTitle.field('aiTitle')}
       if (k === 'total') { const lab = volLabel(it.vol); return it.vol.pcLow && it.vol.moLow ? `<span class="muted" title="PC·모바일 모두 10 미만 (거의 검색 안 됨)">${lab}</span>` : `<b>${lab}</b>`; }
       return fmt(it.vol[k]);
     };
-    $('#aiTbl').innerHTML = `<thead><tr><th class="l" style="width:30px"><input type="checkbox" id="aiAll" title="표에 보이는 키워드 전체 체크 / 다시 누르면 전체 해제"></th>${COLS.map(([k, n, c]) => `<th data-k="${k}" class="${c || ''} ${key === k ? 'sorted' : ''}">${n}<span class="ar">${key === k ? (dir < 0 ? '▼' : '▲') : '↕'}</span></th>`).join('')}<th></th></tr></thead>
+    $('#aiTbl').innerHTML = `<thead><tr><th class="l" style="width:30px"><input type="checkbox" id="aiAll" title="표에 보이는 키워드 전체 체크 / 다시 누르면 전체 해제"></th>${COLS.map(([k, n, c]) => `<th data-k="${k}" class="${c || ''} ${key === k ? 'sorted' : ''}">${k === 'verify' ? heading : n}<span class="ar">${key === k ? (dir < 0 ? '▼' : '▲') : '↕'}</span></th>`).join('')}<th></th></tr></thead>
       <tbody>${rows.map((it) => `<tr>
         <td class="l"><input type="checkbox" data-sel="${esc(it.keyword)}" ${it._sel ? 'checked' : ''}></td>
         <td class="l kwc"><a href="#" data-go="${esc(it.keyword)}">${esc(it.keyword)}</a>${it.source && it.source !== 'AI' ? ` <span class="muted" title="${it.source === '검색데이터' ? '네이버 키워드 도구에 실제로 있는 키워드' : it.source === '자동완성' ? '네이버·구글 자동완성/관련 검색어에 실제로 나온 키워드' : ''}">(${esc(it.source)})</span>` : ''}${fitChip(it)}${personaCell(it)}</td>
@@ -1569,10 +1658,10 @@ ${window.WorkTitle.field('aiTitle')}
     return null;
   };
   function viewRows() {
-    const minVol=Math.max(0,Number($('#aiMinVol').value)||0);
-    const personaMatch=it=>(!AI.tailFilter||it.tail===AI.tailFilter)&&(!AI.targetFilter||targetNames(it).includes(AI.targetFilter))&&(
-      !AI.reviewFilter || AI.reviewFilter==='hold'&&isHeld(it) || AI.reviewFilter==='volume'&&isPersonaItem(it)&&!isHeld(it)&&Brief.needsVolumeReview(it.vol,minVol) ||
-      AI.reviewFilter==='candidate'&&isPersonaItem(it)&&!isHeld(it)&&!Brief.needsVolumeReview(it.vol,minVol));
+    const minVol = Math.max(0, Math.round(Number($('#aiMinVol').value) || 0));
+    const personaMatch = it => (!AI.tailFilter || it.tail === AI.tailFilter) && (!AI.targetFilter || targetNames(it).includes(AI.targetFilter)) &&
+      (!AI.reviewFilter || isPersonaItem(it) && (AI.reviewFilter === 'hold' ? isHeld(it) : !isHeld(it))) &&
+      (!AI.volumeFilter || isPersonaItem(it) && volumeReview(it,minVol).group === AI.volumeFilter);
     return AI.items.filter(it=>(AI.filter==='전체'||it.status===AI.filter)&&(AI.vfilter==='전체'||vsum(it).group===AI.vfilter)&&personaMatch(it)&&(!AI.fitFilter||fitOf(it)===AI.fitFilter)&&(!AI.fb||AI.fb.pass(it.keyword,k=>fval(it,k))));
   }
 
@@ -1580,15 +1669,16 @@ ${window.WorkTitle.field('aiTitle')}
     if (!AI.items.length) return alert('내보낼 결과가 없어요');
     const rows = viewRows();
     const guided=AI.items.some(isPersonaItem), minVol=readForm().minVol;
-    const extra=guided?['유형','부모 시드','페르소나','발굴 상태','검색량 상태','발견일','검색량 조회일','PC 검색 결과 확인','모바일 검색 결과 확인']:[];
+    const extra=guided?['유형','부모 시드','페르소나','발굴 상태','브리프 관련성 (AI)','관련성 검토 횟수','마지막 관련성 사유','월간 검색량 검토 기준','검색량 상태','발견일','검색량 조회일','PC 검색 결과 확인','모바일 검색 결과 확인']:[];
     const dataCol=AI.items.some(it=>it.via);
     const head = ['키워드', '글자 수', '중복 상태', '구분', '겹치는 기존 키워드', '조건 검증', '적합 횟수', '검증 횟수', '마지막 판정 사유', '의도', '이유', '출처', '월간 검색량', 'PC', 'Mobile', '경쟁 정도', ...extra, ...(dataCol?['실제 데이터 우선 분류']:[])];
-    const num=(it,k)=>it.vol&&!it.vol.error&&!it.vol.notFound?(k==='total'?Vol.out(it.vol):it.vol[k+'Low']?'<10':it.vol[k]??''):'';
+    const num=(it,k)=>it.vol&&!it.vol.error&&!it.vol.notFound?(k==='total'?(isPersonaItem(it)?(personaTotal(it)===''?'':it.vol.pcLow||it.vol.moLow?personaTotal(it):it.vol.pc+it.vol.mo):Vol.out(it.vol)):it.vol[k+'Low']?'<10':it.vol[k]??''):'';
     const data = [head, ...rows.map((it) => {
-      const v = vsum(it), cs = it.checks || [];
-      return [it.keyword, charLen(it.keyword), it.status, it.kind || '', it.match || '', v.label, v.p, v.n, cs.length ? cs[cs.length - 1].reason : '', it.intent || '', it.reason || '', it.source || '', num(it, 'total'), num(it, 'pc'), num(it, 'mo'), it.vol?.comp&&!it.vol.notFound?it.vol.comp:'', ...(guided?(isPersonaItem(it)?[Brief.TAIL_LABELS[it.tail],it.seed||'',(it.personas||[]).map(p=>p.name+(p.source===Brief.SOURCE.ai?' (가설)':'')).join(' · '),statusText(it),dataState(it,minVol),it.foundAt||'',it.vol?.checkedAt||'','미확인','미확인']:extra.map(()=>'')):[]), ...(dataCol?[it.via==='gap'?'AI 새 표현':it.via==='data'?(it.fit==='core'?'핵심':'주변'):'']:[])];
+      const cs = historicalChecks(it), scoped = briefChecks(it);
+      const v = vsum({...it, checks:cs});
+      return [it.keyword, charLen(it.keyword), it.status, it.kind || '', it.match || '', isPersonaItem(it) && !cs.length && !it.decision ? '' : v.label, v.p, v.n, cs.length ? cs[cs.length - 1].reason : '', it.intent || '', it.reason || '', it.source || '', num(it, 'total'), num(it, 'pc'), num(it, 'mo'), it.vol?.comp&&!it.vol.notFound?it.vol.comp:'', ...(guided?(isPersonaItem(it)?[Brief.TAIL_LABELS[it.tail],it.seed||'',(it.personas||[]).map(p=>p.name+(p.source===Brief.SOURCE.ai?' (가설)':'')).join(' · '),statusText(it),isHeld(it)?'':briefVerdict(it),scoped.length,scoped.at(-1)?.reason||'',minVol,volumeReview(it,minVol).label,it.foundAt||'',it.vol?.checkedAt||'','미확인','미확인']:extra.map(()=>'')):[]), ...(dataCol?[it.via==='gap'?'AI 새 표현':it.via==='data'?(it.fit==='core'?'핵심':'주변'):'']:[])];
     })];
-    const blob = XlsxLite.writeXlsx([{ name: 'AI 키워드', rows: data, widths: [28,8,10,22,22,12,9,9,22,10,22,15,12,10,10,10,...(guided?[10,24,25,14,14,24,24,18,18]:[]),...(dataCol?[16]:[])] }]);
+    const blob = XlsxLite.writeXlsx([{ name: 'AI 키워드', rows: data, widths: [28,8,10,22,22,12,9,9,22,10,22,15,12,10,10,10,...(guided?[10,24,25,14,20,14,24,20,21,24,24,18,18]:[]),...(dataCol?[16]:[])] }]);
     const a = document.createElement('a');
     const name = (AI.cur.name || 'AI키워드').replace(/[\\/:*?"<>|]/g, '').slice(0, 30);
     const tag=exportFilters();
@@ -1603,7 +1693,7 @@ ${window.WorkTitle.field('aiTitle')}
     Object.assign(draft.form,{briefMode:'direct',topic:String(topic||''),examples:(examples||[]).slice(0,30).join(', ')});
     openTab(draft); save(); return true;
   }
-  window.__AI = { AI, openDirectBrief, norm, checkOne, buildIndex, recheckAll, addItems, draw, refreshModel, handleFiles, vsum, openTab, newDraft, streamPost, progress, progHTML };
+  window.__AI = { AI, drawSide, openDirectBrief, norm, checkOne, buildIndex, recheckAll, addItems, draw, refreshModel, handleFiles, vsum, openTab, newDraft, streamPost, progress, progHTML };
   mount();
 })();
 

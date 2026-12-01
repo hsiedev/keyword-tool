@@ -38,9 +38,9 @@
 - 동기화 순서 (`sync()`):
   1. `GET /git/ref/heads/main` → 최신 커밋 → 그 커밋의 tree를 `?recursive=1`로 받음
   2. 올릴 파일 목록(`listFiles()`)을 만들고, 각 파일의 **git blob SHA-1** (`"blob <길이>\0" + 내용`)을 계산
-  3. 원격과 SHA가 다른 파일 = 바뀐 파일, 원격에만 있는 파일 = 삭제할 파일
+  3. 이전에 확인한 SHA를 기준으로 로컬·원격을 비교. 원격에서 따로 변경된 파일은 덮어쓰지 않고, 원격에만 있는 파일도 보존
   4. 바뀐 게 없으면 아무것도 안 함
-  5. 바뀐 파일만 `POST /git/blobs` → 전체 목록으로 `POST /git/trees` (base_tree 없이 → 로컬에 없는 파일은 원격에서 삭제됨)
+  5. 충돌 없는 변경만 `POST /git/blobs` → 현재 원격 tree를 `base_tree`로 두고 변경 항목만 `POST /git/trees`
   6. `POST /git/commits` (부모 = 현재 main) → `PATCH /git/refs/heads/main`
 - 커밋 메시지:
   - `data\next-commit.txt`가 있으면 그 내용을 쓰고, 올린 뒤 그 파일을 지움
@@ -63,7 +63,7 @@
 |-|-|
 | 루트의 `*.mjs` `*.js` `*.bat` `*.md` `*.json`(아래 제외) `.gitignore` | `config.json` (네이버·Gemini API 키) |
 | `public\` 전체 (화면) | `cache.json` (분석 캐시, 수 MB) |
-| `data\settings.json` (화면·규칙 설정, 비밀 아님) | `data\github.json` (**GitHub 토큰**), `data\github-state.json`, `data\next-commit.txt` |
+| `tests\` 테스트 코드 | `data\settings.json` (사용자 화면·규칙), `data\github.json` (**GitHub 토큰**), `data\github-state.json`, `data\next-commit.txt` |
 | (옵션 켜면) `data\existing-keywords.json`, `data\bulk-history\` | `data\` 나머지 (사용자 키워드 목록, 대량 분석 내역), `backup\`, `*.tmp` |
 
 **새 비밀 파일을 만들면 반드시 `github-sync.mjs`의 `listFiles()`와 `.gitignore` 둘 다에서 제외하세요.**

@@ -134,6 +134,7 @@
     const pane = $(`.mpane[data-pane="${tab}"]`);
     if (!pane) return;
     pane.innerHTML = tab === 'ui' ? renderUI() : renderRules();
+    if (tab === 'ui') window.LocalBackup?.mount(pane);
     $$('[data-p]', pane).forEach((el) => {
       el.oninput = el.onchange = () => {
         let v = el.dataset.t === 'bool' ? el.checked : el.value;
@@ -216,7 +217,18 @@
   window.openSettings = async (tab) => { DRAFT = null; dirty = false; await _open(tab); };
   $('#setBtn').onclick = () => window.openSettings();
 
-  window.__SET = { render, get draft() { return DRAFT; } };
+  window.__SET = {
+    render, get draft() { return DRAFT; },
+    canApplyLocalBackup: () => !dirty,
+    applyLocalBackup(settings) {
+      if (dirty) return;
+      window.SETTINGS = settings;
+      DRAFT = clone(settings);
+      applyUI();
+      if (MTAB === 'ui' || MTAB === 'rules') render(MTAB);
+      window.__AI?.recheckAll?.(); window.__AI?.draw?.(); window.__AI_banCount?.();
+    },
+  };
 
   // ---------------------------------------------------------------- 시작
   applyUI();

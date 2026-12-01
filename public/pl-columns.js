@@ -14,6 +14,18 @@
     const h = row.map(clean);
     return Object.fromEntries(Object.entries(names).map(([k,re]) => [k,h.findIndex(v => re.test(v))]));
   }
+  // 기간 비교에서만 사용: 세 필수 머리글이 모두 있고 각각 한 열이어야 한다.
+  function comparisonHeader(row) {
+    const h = row.map(clean), col = {};
+    let ambiguous = false;
+    for (const k of ['kw', 'imp', 'clk']) {
+      const i = h.findIndex(v => names[k].test(v));
+      if (i < 0) return null;
+      col[k] = i;
+      if (h.some((v, j) => j > i && names[k].test(v))) ambiguous = true;
+    }
+    return { col, ambiguous };
+  }
   function find(rows) {
     let fallback = null;
     for (const [at,row] of rows.entries()) {
@@ -25,7 +37,7 @@
     }
     return fallback;
   }
-  const api = { clean, columns, find };
+  const api = { clean, columns, find, comparisonHeader };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else window.PowerlinkColumns = api;
 })();
