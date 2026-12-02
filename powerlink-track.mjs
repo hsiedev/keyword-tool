@@ -77,6 +77,25 @@ export function cleanTracker(b, old) {
   return { name, urls, devices, cap, interval, items, sched, notify: b.notify !== false };
 }
 
+// 추가만: 현재 목록을 기준으로 중복·상한 검사. 기존 키워드 객체와 순서를 유지.
+function addedKeywords(t, text) {
+  if (typeof text !== 'string' || text.length > 20000) throw new Error('키워드만 20,000자 이내로 넣어 주세요');
+  const seen = new Set(t.items.map(i => i.key)), items = [];
+  let skipped = 0;
+  for (const raw of text.split(/[\r\n,]+/)) {
+    const kw = raw.replace(/\s+/g, ''), key = trackKey(kw);
+    if (!key) continue;
+    if (kw.length > 60) throw new Error('키워드는 하나에 60자까지 넣을 수 있어요');
+    if (seen.has(key)) { skipped++; continue; }
+    seen.add(key);
+    items.push({ key, kw, on: true, bid0: null, target: { pc: null, mo: null } });
+  }
+  if (!items.length && !skipped) throw new Error('추가할 키워드를 넣어 주세요');
+  const remaining = Math.max(0, t.cap - t.items.length);
+  if (items.length > remaining) throw new Error(`새 키워드 ${items.length}개 중 최대 ${remaining}개를 더 넣을 수 있어요. 개수를 줄이거나 [설정]에서 키워드 상한(${t.cap}개)을 올려 주세요. 아무것도 추가하지 않았어요.`);
+  return { items, skipped };
+}
+
 // 목표 상태 판정: 순위가 검색마다 흔들리므로 같은 상태가 2번 연속일 때만 바뀐 것으로 봄
 // 반환: 새로 확정된 상태 변화 { from, to } 또는 null. 첫 확인은 기준만 잡고 알림 없음
 export function judge(L, r, target) {
@@ -494,6 +513,10 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
         const old = b.id ? get(b.id) : null;
         const v = cleanTracker(b, old);
         if (old) {
+          if (Array.isArray(b.baseKeys)) {
+            const before = new Set(b.baseKeys), after = new Set(v.items.map(i => i.key));
+            if (old.items.some(i => !before.has(i.key) && !after.has(i.key))) throw new Error('설정을 연 뒤 키워드가 추가됐어요. 새 키워드를 지우지 않도록 설정을 다시 열어 주세요.');
+          }
           const devChanged = v.devices.join() !== old.devices.join() || v.urls.join() !== old.urls.join();
           Object.assign(old, v);
           if (devChanged) old.last = {};
@@ -510,6 +533,23 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
         if (t.saveErr) { T.delete(t.id); throw new Error('추적을 저장하지 못했어요: ' + t.saveErr); }
         fetchPos(t).catch(() => {});
         return send(res, 200, { id: t.id });
+      }
+      if (p === '/api/pl/track/add-keywords') {
+        const t = get(b.id), { items, skipped } = addedKeywords(t, b.keywords);
+        if (items.length) {
+          const before = t.items;
+          t.items = [...before, ...items];
+          // 현재 바퀴는 이미 고른 목록으로 끝내고, 새 키워드는 다음 바퀴부터 확인.
+          // 추적 시간, 진행 상태, 순위 및 입찰 기록에는 손대지 않음.
+          save(t, true);
+          if (t.saveErr) {
+            const error = t.saveErr;
+            t.items = before;
+            save(t); // 진행 상태의 저장을 다시 예약
+            throw new Error('키워드를 저장하지 못했어요. 다시 시도해 주세요: ' + error);
+          }
+        }
+        return send(res, 200, { added: items.length, skipped, total: t.items.length, on: !!t.on });
       }
       if (p === '/api/pl/track/start') { const t = get(b.id); if (!t.on) start(t); return send(res, 200, { ok: true }); }
       if (p === '/api/pl/track/stop') { const t = get(b.id); if (t.on) stop(t); return send(res, 200, { ok: true }); }

@@ -216,6 +216,7 @@
       <div class="plt-acts">
         <label class="inl" title="목표 순위 도달·이탈, 미노출일 때 화면 알림과 윈도 알림"><input type="checkbox" id="pltNotify" ${t.notify ? 'checked' : ''}> 알림</label>
         <button class="btn" id="pltNow" ${t.on && !t.waiting ? '' : 'disabled'} title="다음 확인을 기다리지 않고 지금 한 바퀴 확인">지금 확인</button>
+        <button type="button" class="btn" id="pltAdd" title="추적 설정과 기록은 그대로 두고 새 키워드만 추가">+ 키워드 추가</button>
         <button class="btn" id="pltEdit">설정</button>
         <button class="btn" id="pltXlsx" title="입찰 조정 현황(일자 · 기존/변경 입찰가 · 기존/변경 순위) 또는 확인 기록 전체를 엑셀로">엑셀</button>
         <button class="btn" id="pltDel">삭제</button>
@@ -428,6 +429,7 @@
     };
     const now = $('#pltNow', S.root);
     if (now) now.onclick = async () => { try { const j = await api('/api/pl/track/now', { id: t.id }); toast(j.inRound ? '지금 확인 중이에요' : '지금 확인할게요', 'ok'); } catch (e) { toast(e.message, 'warn'); } setTimeout(() => refresh(true), 1500); };
+    const add = $('#pltAdd', S.root); if (add) add.onclick = () => addKeywordsDialog(t);
     const ed = $('#pltEdit', S.root); if (ed) ed.onclick = () => openForm(t);
     const xl = $('#pltXlsx', S.root); if (xl) xl.onclick = () => xlsxDialog(t);
     const del = $('#pltDel', S.root);
@@ -618,6 +620,45 @@
     refresh(true);
   }
   // 엑셀 내려받기: 입찰 조정 현황(사용자 양식) / 확인 기록 전체
+  function addKeywordsDialog(t) {
+    const dlg = document.createElement('dialog');
+    dlg.className = 'pl-modal plt-add-dialog';
+    dlg.setAttribute('aria-labelledby', 'pltAddTitle');
+    dlg.innerHTML = `<form class="cfm">
+      <h2 id="pltAddTitle">키워드 추가</h2>
+      <p><b>${e2(t.name)}</b><br><span class="muted">현재 ${t.items.length}/${t.cap}개 · 기존 설정과 기록은 그대로예요.</span></p>
+      <label class="plt-f">추가할 키워드
+        <textarea id="pltAddText" class="inp" rows="6" maxlength="20000" aria-describedby="pltAddHint" placeholder="키워드만 한 줄에 하나씩 붙여넣기" required autofocus></textarea>
+      </label>
+      <p id="pltAddHint" class="muted">줄바꿈 또는 쉼표로 구분해 주세요. 중복은 건너뛰고, 새 키워드는 다음 순위 확인부터 대상에 들어가요.</p>
+      <p id="pltAddError" class="plt-add-error" role="alert" hidden></p>
+      <div class="cfm-btns"><button type="button" class="btn" data-cancel>취소</button><button type="submit" class="btn pri">추가</button></div>
+    </form>`;
+    document.body.appendChild(dlg);
+    const form = $('form', dlg), cancel = $('[data-cancel]', dlg), submit = $('button[type=submit]', dlg), text = $('#pltAddText', dlg), error = $('#pltAddError', dlg);
+    let pending = false;
+    dlg.addEventListener('close', () => dlg.remove(), { once: true });
+    dlg.addEventListener('cancel', (e) => { if (pending) e.preventDefault(); });
+    cancel.onclick = () => dlg.close();
+    form.onsubmit = async (event) => {
+      event.preventDefault();
+      if (pending) return;
+      pending = submit.disabled = cancel.disabled = text.readOnly = true;
+      error.hidden = true;
+      try {
+        const j = await api('/api/pl/track/add-keywords', { id: t.id, keywords: text.value });
+        dlg.close();
+        toast(j.added ? `키워드 ${j.added}개를 추가했어요${j.skipped ? ` (중복 ${j.skipped}개 제외)` : ''}.` : '모두 이미 있는 키워드예요. 추가한 키워드는 없어요.', j.added ? 'ok' : 'warn');
+        if (S.sel === t.id) await refresh(true);
+      } catch (e) {
+        error.textContent = e.message;
+        error.hidden = false;
+        text.focus();
+      } finally { pending = submit.disabled = cancel.disabled = text.readOnly = false; }
+    };
+    dlg.showModal();
+  }
+
   function xlsxDialog(t) {
     let O = {}; try { O = JSON.parse(localStorage.getItem('pltRep') || '{}') || {}; } catch {}
     const ymdL = (ms) => { const d = new Date(ms); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
@@ -700,7 +741,7 @@
   // ---------------------------------------------------------------- 새 추적 · 설정
   function openForm(t) {
     const f = t ? {
-      id: t.id, name: t.name, urls: t.urls.join('\n'), devices: [...t.devices], interval: t.interval, cap: t.cap,
+      id: t.id, baseKeys: t.items.map(i => i.key), name: t.name, urls: t.urls.join('\n'), devices: [...t.devices], interval: t.interval, cap: t.cap,
       kws: t.items.map((i) => fmtLine({ kw: i.kw, pc: i.target?.pc ?? '', mo: i.target?.mo ?? '', bid: i.bid0 ?? null })).join('\n'),
       sched: { ...t.sched }, notify: t.notify, on: t.on, bid0: Object.fromEntries(t.items.filter((i) => i.bid0 != null).map((i) => [i.key, i.bid0])),
     } : { bid0: {}, id: '', name: '', urls: localStorage.getItem('plUrls') || '', devices: ['pc', 'mo'], interval: 5, cap: 30, kws: '', sched: { mode: 'always', from: '09:00', to: '24:00', minutes: 60 }, notify: true, on: false };
@@ -915,7 +956,7 @@
       const f = readForm(), items = parseKws(f.kws);
       if (f.notify) await askPermission();
       try {
-        const j = await api('/api/pl/track/save', { id: f.id || undefined, name: f.name, urls: f.urls, devices: f.devices, interval: f.interval, cap: f.cap, items, sched: f.sched, notify: f.notify, start });
+        const j = await api('/api/pl/track/save', { id: f.id || undefined, baseKeys: f.baseKeys, name: f.name, urls: f.urls, devices: f.devices, interval: f.interval, cap: f.cap, items, sched: f.sched, notify: f.notify, start });
         if (f.urls.trim()) localStorage.setItem('plUrls', f.urls.trim());
         S.edit = null; select(j.id); S.row = ''; S.ptsKey = '';
         toast(start && !f.on ? '추적을 시작했어요. 첫 확인을 바로 해요' : '저장했어요', 'ok');
