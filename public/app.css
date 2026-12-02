@@ -1229,3 +1229,10 @@ table.rel.plt tr.plt-drop-a td.plt-pin2{box-shadow:inset 0 -2px 0 var(--accent),
   .app-side{overflow-y:auto;overscroll-behavior:contain;width:min(268px,calc(100vw - 8px))}
   .app-side .as-slot{flex:1 0 auto;overflow:visible}
 }
+
+/* AI 모델 설정: 실행 파일 경로와 안내가 필드셋의 최소 폭을 밀어내지 않게 함 */
+.modal fieldset{min-inline-size:0}
+.modal .cli-card,.modal .cli-opts,.modal .cli-opts>*{min-width:0;max-width:100%;overflow-wrap:anywhere}
+#cliBox [data-k="path"]{min-width:0;max-width:100%}
+#cliBox summary,#cliBox .cli-st,#cliBox .cli-out{overflow-wrap:anywhere}
+@media(max-width:600px){#cliBox .cli-opts label.inl{display:flex;flex-wrap:wrap;width:100%}#cliBox .cli-opts details{min-width:0;width:100%}#cliBox [data-k="path"]{width:100%!important}}
