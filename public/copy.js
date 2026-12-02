@@ -41,13 +41,13 @@
     const d = D();
     if (!d) return;
     d.updatedAt = Date.now();
-    if (!d.custom) d.name = autoName(d);
     if (d.draft && !d.custom && !d.items.length && !F().keywords.trim() && !F().brand.name.trim()) { drawSide(); return; }
     clearTimeout(saveT);
     const run = async () => {
       try {
+        window.WorkTitle.assign(d, d.updatedAt);
+        const { meta } = await api({ doc: { ...d, draft: false } });
         d.draft = false;
-        const { meta } = await api({ doc: d });
         H.list = [meta, ...H.list.filter((m) => m.id !== d.id)];
         H.cache.set(d.id, d); H.err = '';
         if (H.cur === d) localStorage.setItem('copyCur', d.id); // 새로고침해도 이 탭을 다시 엶
@@ -56,10 +56,6 @@
     };
     if (now) run(); else saveT = setTimeout(run, 600);
     drawSide();
-  }
-  function autoName(d) {
-    const k = kwList()[0] || d.form.brand.name || '새 카피';
-    return `${k} · ${S.CHANNELS[S.FORMATS[d.form.format]?.ch] || ''}`.slice(0, 60);
   }
   async function loadList() {
     try { const j = await (await fetch('/api/copy-projects')).json(); if (j.error) throw new Error(j.error); H.list = j.list || []; H.err = ''; }

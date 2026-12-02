@@ -778,7 +778,7 @@
       <h3>${f.id ? '추적 설정' : '새 추적'}<span class="muted" style="font-size:12px">${f.id && f.on ? '저장하면 바로 다시 확인해요' : ''}</span></h3>
       <div class="grid g2 plt-fgrid">
         <div>
-          <label class="plt-f">이름 <input class="inp" id="pfName" maxlength="60" placeholder="비우면 첫 키워드로 지어요" value="${e2(f.name)}"></label>
+          <label class="plt-f">이름 <input class="inp" id="pfName" maxlength="60" placeholder="비우면 날짜와 시간으로 지정 (예: 1202 11:49)" value="${e2(f.name)}"></label>
           ${jobs.length ? `<label class="plt-f">분석에서 가져오기 <select class="inp" id="pfJob"><option value="">파워링크 분석 내역에서 URL·기기·키워드 불러오기</option>${jobs.map((m) => `<option value="${e2(m.id)}">${e2(m.name)} (${m.total}개)</option>`).join('')}</select></label>` : ''}
           <label class="plt-f">내 파워링크 URL <span class="muted" style="font-size:12px">한 줄에 하나 · 분석기와 같은 방식으로 찾아요</span><textarea class="inp" id="pfUrls" rows="2" placeholder="https://www.example.com/event">${e2(f.urls)}</textarea></label>
           <div class="plt-f">키워드 파일 <span class="muted" style="font-size:12px">광고관리 키워드 다운로드나 입찰 조정 현황 같은 엑셀을 넣으면 줄마다 키워드와 <b>최초 입찰가</b>를 맞춰 읽어요 ('노출가능'만) · DRM으로 못 열면 표를 복사해 아래 키워드 칸에 붙여넣기 (머리글 없어도 돼요)</span>
@@ -845,7 +845,6 @@
         const rows = (jb.rows || []).filter((x) => x.on !== false);
         const cap = +$('#pfCap', r).value;
         $('#pfKws', r).value = rows.slice(0, 100).map((x) => fmtLine({ kw: x.kw, pc: '', mo: '', bid: won0(x.bid) })).join('\n');
-        if (!$('#pfName', r).value.trim()) $('#pfName', r).value = jb.name || '';
         toast(rows.length > cap ? `키워드 ${rows.length}개를 불러왔어요. 상한 ${cap}개에 맞게 추적할 키워드만 남겨 주세요` : `키워드 ${rows.length}개를 불러왔어요`, rows.length > cap ? 'warn' : 'ok');
       } catch (e) { toast(e.message, 'warn'); }
       estimate();

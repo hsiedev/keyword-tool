@@ -446,11 +446,11 @@ await test('파워링크 열 맞춤: 네이티브 팝업과 기존 브라우저 
   ok(source.includes("'plResultColumns.v2'") && !source.includes('plColumnsPanel'));
 });
 
-await test('새 작업 제목: 다섯 화면에 공통 입력 사용 및 공백은 자동 제목', () => {
+await test('새 작업 제목: 한국 시간 형식, 기존 제목 유지, 공통 입력', () => {
   const ctx = { window: {} };
   vm.runInNewContext(fs.readFileSync(path.join(TMP, 'public', 'work-title.js'), 'utf8'), ctx);
-  const { field, apply } = ctx.window.WorkTitle;
-  for (const [file, id] of [['pl','plName'],['bulk','bTitle'],['ai','aiTitle'],['copy','cpTitle'],['admock','mkTitle']]) {
+  const { field, apply, resolve, dateTitle, assign } = ctx.window.WorkTitle;
+  for (const [file, id] of [['pl','plName'],['bulk','bTitle'],['ai','aiTitle'],['copy','cpTitle'],['admock','mkTitle'],['bid','bidTitle']]) {
     ok(fs.readFileSync(path.join(TMP, 'public', file + '.js'), 'utf8').includes("WorkTitle.field('" + id + "')"));
     ok(field(id).includes('for="' + id + '"'));
   }
@@ -459,6 +459,21 @@ await test('새 작업 제목: 다섯 화면에 공통 입력 사용 및 공백�
   eq(doc, { custom: true, name: '11월 PC 이벤트' });
   eq(apply(doc, '   '), ''); eq(doc.custom, false);
   eq(apply(doc, '가'.repeat(61)).length, 60);
+  const at = Date.parse('2026-12-02T02:49:54Z');
+  eq(dateTitle(at),'1202 11:49'); eq(dateTitle(at+446*60000),'1202 19:15');
+  eq(dateTitle('2026-12-31T15:05:00Z'),'0101 00:05');
+  eq(resolve('   ', at),'1202 11:49'); eq(resolve(' 내 제목 ',at),'내 제목');
+  const draft={draft:true, name:'새 작업'};eq(assign(draft,at),'1202 11:49');
+  draft.draft=false;eq(assign(draft,at+3600000),'1202 11:49');
+  const old={name:'예전 키워드 이름',custom:false};eq(assign(old,at),old.name);eq(apply(old,' '),'');eq(old.name,'예전 키워드 이름');
+  apply(draft,'다른 제목');eq(draft.name,'다른 제목');apply(draft,' ');eq(draft.name,'1202 11:49');
+});
+
+await test('순위 추적 제목: 비우면 날짜, 기존 이름과 직접 입력 보존', async()=>{
+  const {cleanTracker}=await import(pathToFileURL(path.join(TMP,'powerlink-track.mjs')).href);
+  const b={urls:['https://example.com/'],items:['테스트키워드']};
+  ok(/^\d{4} \d{2}:\d{2}$/.test(cleanTracker(b).name));
+  eq(cleanTracker(b,{name:'기존 추적'}).name,'기존 추적');eq(cleanTracker({...b,name:' 직접 지정 '}).name,'직접 지정');
 });
 // ---------------------------------------------------------------- 입찰 검토 / 네이버 원본 CSV
 {

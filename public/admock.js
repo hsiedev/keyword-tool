@@ -521,8 +521,7 @@ function safeUrl(u) { u = String(u || '').trim(); if (!/^(data:image\/|https?:\/
     });
   }
   async function createCampaign(type, title) {
-    const n = H.list.filter((m) => m.type === type).length + 1;
-    const d = newCampaign(type, window.WorkTitle.clean(title) || `${CH[type]} 캠페인 ${n}`);
+    const d = newCampaign(type, window.WorkTitle.resolve(title));
     H.cur = d; M.group = d.groups[0].id; M.tab = type === 'pl' ? 'ads' : 'bs'; M.edit = null;
     if (type === 'pl') { const ad = newAd(); d.groups[0].ads.push(ad); M.edit = ad.id; }
     await save(true, d);
@@ -890,7 +889,7 @@ ${window.WorkTitle.field('mkTitle')}
     if (items.some((x) => S.FORMATS[x.format].ch !== type)) return { ok: false, msg: '파워링크와 브랜드검색 카피는 따로 넣어주세요' };
     const want0 = type === 'bs' ? BS_MAP[items[0].format] || 'pc_light' : null;
     let d = D() && D().type === type ? D() : null;
-    if (!d) { d = newCampaign(type, `AI 카피 · ${CH[type]}`); if (type === 'bs') d.groups[0] = newGroup('bs', `${kw ? ' · ' + kw : ''}`, want0); d.groups[0].name = type === 'pl' ? kw || 'AI 카피' : d.groups[0].name; d.groups[0].keyword = kw; H.cur = d; }
+    if (!d) { d = newCampaign(type, window.WorkTitle.dateTitle()); if (type === 'bs') d.groups[0] = newGroup('bs', `${kw ? ' · ' + kw : ''}`, want0); d.groups[0].name = type === 'pl' ? kw || 'AI 카피' : d.groups[0].name; d.groups[0].keyword = kw; H.cur = d; }
     let g = d.groups.find((x) => x.id === M.group) || d.groups[0];
     if (!g) { g = newGroup(type, kw || 'AI 카피'); d.groups.push(g); }
     if (!g.keyword && kw) g.keyword = kw;

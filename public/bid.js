@@ -86,7 +86,7 @@
   }
   function openDB(){return new Promise((ok,no)=>{const r=indexedDB.open('kt-bid-review',1);r.onupgradeneeded=()=>r.result.createObjectStore('cases',{keyPath:'id'});r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error);});}
   async function dbCall(mode,fn){const db=await openDB();try{return await new Promise((ok,no)=>{const tx=db.transaction('cases',mode);const r=fn(tx.objectStore('cases'));tx.oncomplete=()=>ok(r.result);tx.onerror=()=>no(tx.error);tx.onabort=()=>no(tx.error);});}finally{db.close();}}
-  const title=d=>window.WorkTitle.clean(d.title)||d.settings.group||'입찰가 조정';
+  const title=d=>window.WorkTitle.clean(d.title)||d.defaultTitle||d.settings.group||'입찰가 조정';
   // 목록은 이름·시각만 따로(localStorage 'bidCases') 둬서, 앱을 켤 때마다 저장된 검토 전체(파일 행까지)를 읽지 않음. 없으면 한 번만 전체에서 만듦
   const META='bidCases';
   const readMeta=()=>{try{const m=JSON.parse(localStorage.getItem(META)||'null');return Array.isArray(m)?m:null;}catch{return null;}};
@@ -112,8 +112,11 @@
       if(save)$('bidMatchPreview').focus();
       return;
     }
+    // 기존 기록의 제목은 유지하고, 새 검토는 첫 저장 시각을 기억해요.
+    if(save&&!doc.defaultTitle)doc.defaultTitle=doc.at?(doc.settings.group||'입찰가 조정'):window.WorkTitle.dateTitle();
     invalidate(); result=R.evaluate({daily:get('daily'),naver:get('naver'),previous:get('previous'),settings:doc.settings}); say(''); paint();
-    if(save){doc.at=Date.now(); const saved=doc, rev=serial; dbCall('readwrite',s=>s.put(saved)).then(()=>touchMeta(m=>[metaOf(saved),...m.filter(x=>x.id!==saved.id)])).then(listCases).catch(()=>{if(rev===serial)say('이 브라우저에 내역을 저장하지 못했어요. 이번 결과는 계속 사용할 수 있어요.');});}
+    if(save){
+      doc.at=Date.now(); const saved=doc, rev=serial; dbCall('readwrite',s=>s.put(saved)).then(()=>touchMeta(m=>[metaOf(saved),...m.filter(x=>x.id!==saved.id)])).then(listCases).catch(()=>{if(rev===serial)say('이 브라우저에 내역을 저장하지 못했어요. 이번 결과는 계속 사용할 수 있어요.');});}
   }
   $('bidRun').onclick=()=>run();
   const draft=r=>edits.has(r.n?.id)?edits.get(r.n.id):String(r.bid??'');

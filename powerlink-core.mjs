@@ -1,4 +1,5 @@
 import plColumns from './public/pl-columns.js';
+import WorkTitle from './public/work-title.js';
 import { comparePowerlink, keyOf, periodOf, reports } from './powerlink-compare.mjs';
 // 파워링크 분석기 (AI 없이 이 PC에서 크롤링)
 // - 순위: 로그아웃 상태의 네이버 '광고 더보기' 페이지 HTML을 받아 광고 순서를 읽음 (PC 최대 25위, 모바일 최대 15위). 가볍고 빠름
@@ -396,7 +397,7 @@ export function createPowerlink({ dataDir, adRequest, hasAd, getRules }) {
     clearTimeout(saveT.get(j.id));
     if (now) w(); else saveT.set(j.id, setTimeout(w, 1500));
   }
-  const meta = (j) => ({ id: j.id, name: j.name, urls: j.urls || [], custom: !!j.custom, pinned: !!j.pinned, parentId: j.parentId || null, thread: j.thread || 0, createdAt: j.createdAt, updatedAt: j.updatedAt, status: j.status, purged: !!j.purged, total: j.rows.filter((r) => r.on !== false).length, done: j.rows.filter((r) => r.on !== false && r.done).length, devices: j.devices, period: j.report?.period || null });
+  const meta = (j) => ({ id: j.id, name: j.name, urls: j.urls || [], custom: !!j.custom, dateNamed: !!j.dateNamed, pinned: !!j.pinned, parentId: j.parentId || null, thread: j.thread || 0, createdAt: j.createdAt, updatedAt: j.updatedAt, status: j.status, purged: !!j.purged, total: j.rows.filter((r) => r.on !== false).length, done: j.rows.filter((r) => r.on !== false && r.done).length, devices: j.devices, period: j.report?.period || null });
   function list() {
     const out = [];
     for (const d of fs.readdirSync(ROOT)) { if (!okId(d)) continue; const j = load(d); if (j) out.push(meta(j)); }
@@ -621,7 +622,7 @@ export function createPowerlink({ dataDir, adRequest, hasAd, getRules }) {
     if (!rows.some((r) => r.on)) throw new Error('검사할 키워드를 골라주세요');
     if (RUN) throw new Error('다른 파워링크 분석이 진행 중이에요. 끝나거나 중지한 뒤에 시작하세요');
     const now = Date.now();
-    const j = { id: 'pl' + now + Math.random().toString(36).slice(2, 6), name: String(b.name || '').trim().slice(0, 60) || `${rows.find((r) => r.on).kw} 외 ${rows.filter((r) => r.on).length - 1}개`,
+    const j = { id: 'pl' + now + Math.random().toString(36).slice(2, 6), name: WorkTitle.resolve(b.name, now), dateNamed: !WorkTitle.clean(b.name),
       parentId: b.parentId || null, thread: b.thread || 0, custom: !!b.custom,
       createdAt: now, updatedAt: now, urls, devices, runs: Math.min(5, Math.max(1, Number(R().runs) || 4)), nPc: Math.min(10, Math.max(1, Number(b.nPc) || 3)), nMo: Math.min(5, Math.max(1, Number(b.nMo) || 3)), rows, status: 'ready' };
     saveReports(j, b.reports, b.period);
@@ -794,7 +795,7 @@ export function createPowerlink({ dataDir, adRequest, hasAd, getRules }) {
         });
         const known = new Set(src.rows.map((r) => nk(r.kw)));
         const extra = upd ? [...upd.keys()].filter((k2) => !known.has(k2)).length : 0;
-        const j = create({ urls: src.urls, devices: src.devices, nPc: b.nPc || src.nPc, nMo: b.nMo || src.nMo, rows, reports: b.reports, period: b.period, name: `${root.name} · 재분석 ${k}`, parentId: root.id, thread: k });
+        const j = create({ urls: src.urls, devices: src.devices, nPc: b.nPc || src.nPc, nMo: b.nMo || src.nMo, rows, reports: b.reports, period: b.period, parentId: root.id, thread: k });
         if (upd) { j.source = { file: String(b.file || '새 파일').slice(0, 80), changed, missing, extra }; save(j, true); }
         await runJob(j);
         return send(res, 200, { id: j.id, changed, missing, extra, updated: !!upd });

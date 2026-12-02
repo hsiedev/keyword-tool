@@ -81,9 +81,8 @@
     const c = AI.cur;
     if (!c) return;
     c.form = readForm();
-    if (!c.custom) c.name = autoName(c);
     c.updatedAt = Date.now();
-    if (c.draft && hasContent(c)) { delete c.draft; AI.sessions.unshift(c); }
+    if (c.draft && hasContent(c)) { window.WorkTitle.assign(c, c.updatedAt); delete c.draft; AI.sessions.unshift(c); }
     if (!c.draft) persist();
     drawSide();
   }

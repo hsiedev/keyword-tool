@@ -150,7 +150,7 @@
       const s = H.cur, kws = inputKeywords();
       let msg = '초기화했어요 (지난 분석은 왼쪽 내역에 있어요)';
       if (s?.draft && kws.length) {
-        delete s.draft; if (!s.custom) s.name = '작성 중 · ' + autoName(kws); s.input = kws.join('\n');
+        window.WorkTitle.assign(s); delete s.draft; s.input = kws.join('\n');
         persist(true);
         msg = `넣어 둔 키워드 ${kws.length.toLocaleString('ko-KR')}개를 '${s.name}' 탭으로 저장하고 초기화했어요`;
       }
@@ -419,8 +419,8 @@ ${window.WorkTitle.field('bTitle')}
       if (B.order.length || !H.cur) { const vc = { ...B.vc }; clearTimeout(saveT); loadInto(newSession()); B.vc = vc; }
       B.rows = new Map(kws.map((k) => [k, { keyword: k, skipped: true }]));
       B.order = kws; B.page = 1; B.sel = new Set(); B.f.v = '';
-      delete H.cur.draft; $('#bTitle').closest('.work-title').classList.add('hidden'); H.cur.createdAt = Date.now();
-      if (!H.cur.custom) H.cur.name = autoName(kws);
+      H.cur.createdAt = Date.now(); window.WorkTitle.assign(H.cur, H.cur.createdAt);
+      delete H.cur.draft; $('#bTitle').closest('.work-title').classList.add('hidden');
       B.info = { at: Date.now(), partial: true, resume: { next: 0, opt: { ...B.opt }, summary: {} } };
     }
     const job = B.info?.resume;

@@ -8,6 +8,7 @@
 // - 키워드마다 추적 켜기/끄기(on), 여러 키워드 한 번에: 목표 순위 · 목표 입찰가(입찰가 기록) · 켜기/끄기 (/api/pl/track/bulk)
 // - 순위별 평균 입찰가: 검색광고 API estimate/average-position-bid (PC 1~10위, 모바일 1~5위, 최근 4주), 6시간마다 새로
 import fs from 'node:fs';
+import WorkTitle from './public/work-title.js';
 import path from 'node:path';
 import { buildXlsx } from './powerlink-core.mjs';
 import { bidReport, buildBidXlsx, parseDay, dayStart, ymd } from './track-report.mjs';
@@ -71,7 +72,7 @@ export function cleanTracker(b, old) {
   const sched = { mode, from: hm(s.from) != null ? String(s.from).trim() : '09:00', to: hm(s.to) != null ? String(s.to).trim() : '24:00',
     minutes: Math.min(1440, Math.max(10, Math.round(Number(s.minutes) || 60))) };
   if (mode === 'hours' && hm(sched.from) === hm(sched.to)) throw new Error('추적 시작 시각과 끝 시각이 같아요');
-  const name = String(b.name || '').trim().slice(0, 60) || `${items[0].kw}${items.length > 1 ? ` 외 ${items.length - 1}개` : ''}`;
+  const name = WorkTitle.clean(b.name) || old?.name || WorkTitle.dateTitle();
   return { name, urls, devices, cap, interval, items, sched, notify: b.notify !== false };
 }
 
