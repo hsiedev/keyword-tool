@@ -407,6 +407,18 @@ await test('브리프 생성: 씨앗마다 키워드 도구 조회 후 번갈아
   const PLM = await import(pathToFileURL(path.join(TMP, 'powerlink-core.mjs')).href);
   const p = (rank, url, id = 'nad-a001-01-0000' + rank) => `<li><a data-nlog-params='{"gdid":"${id}","ad_id":"${id}","cr_rank_legacy":"${rank}","display_url":"${url}"}'>x</a><a data-nlog-params="{&quot;ad_id&quot;:&quot;${id}&quot;,&quot;cr_rank_legacy&quot;:&quot;${rank}&quot;,&quot;display_url&quot;:&quot;${url}&quot;}">y</a></li>`;
   const html = p(1, 'http://direct.samsungfire.com') + p(2, 'https://www.carrotins.com/long-term/driver') + p(3, 'http://www.hi.co.kr') + p(1, 'https://blog.naver.com/x', 'nad-a001-03-1') + p(4, 'http://direct.hi.co.kr');
+  await test('순위 추적: 키워드만 복사하고 실패를 알려 줌',async()=>{
+    const {runInNewContext}=await import('node:vm');
+    const src=fs.readFileSync(path.join(TMP,'public','pl-track.js'),'utf8');
+    const copy=src.slice(src.indexOf('  async function copyKeyword'),src.indexOf('  function bindRows'));
+    const got=[],messages=[];
+    const button={textContent:'검증&카드<특가>'};
+    const context={navigator:{clipboard:{writeText:async v=>got.push(v)}},toast:(...v)=>messages.push(v)};
+    const run=runInNewContext(copy+'\ncopyKeyword',context);
+    await run(button);eq(got,[button.textContent]);eq(messages[0][1],'ok');
+    context.navigator.clipboard.writeText=async()=>{throw Error('blocked');};
+    await run(button);eq(messages[1][1],'warn');
+  });
   await test('파워링크: 광고 순서 읽기 (파워컨텐츠·중복 제외)', () => {
     const ads = PLM.parseAds(html);
     eq(ads.map((a) => a.rank + ':' + a.display), ['1:direct.samsungfire.com', '2:www.carrotins.com/long-term/driver', '3:www.hi.co.kr', '4:direct.hi.co.kr']);

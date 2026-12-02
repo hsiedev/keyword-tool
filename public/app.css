@@ -1097,6 +1097,8 @@ table.rel.plt thead th{z-index:3}
 table.rel.plt .plt-pin{position:sticky;left:0;z-index:2;background:var(--card);padding-left:8px;padding-right:6px;text-align:left}
 table.rel.plt .plt-pin2{position:sticky;left:var(--plt-kl,52px);z-index:2;background:var(--card);box-shadow:inset -1px 0 0 var(--border)}
 table.rel.plt thead th.plt-pin,table.rel.plt thead th.plt-pin2{z-index:4;background:var(--muted)}
+.plt-kw-copy{font:inherit;font-weight:700;color:inherit;background:none;border:0;padding:0;cursor:pointer;text-align:left}
+.plt-kw-copy:hover,.plt-kw-copy:focus-visible{color:var(--accent);text-decoration:underline;text-underline-offset:2px}
 table.rel.plt tbody tr:hover td.plt-pin,table.rel.plt tbody tr:hover td.plt-pin2{background:color-mix(in oklab,var(--muted) 60%,var(--card))}
 table.rel.plt tbody tr.sel td.plt-pin,table.rel.plt tbody tr.sel td.plt-pin2{background:color-mix(in oklab,var(--accent) 9%,var(--card))}
 .plt-tbl.sx .plt-pin2{box-shadow:inset -1px 0 0 var(--border),8px 0 10px -8px rgba(0,0,0,.28)}

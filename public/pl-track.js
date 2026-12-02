@@ -260,7 +260,7 @@
     const now = !r.on ? `<span class="muted" title="${r.at ? '마지막 ' + clock(r.at) + ' ' + rankText(r.r, r.dev) : ''}">꺼짐</span>` : r.blank ? '<span class="muted" title="광고가 하나도 안 읽혔어요. 이 키워드에 광고가 없거나 네이버 화면 문제일 수 있어요. 순위로 기록하지 않았어요">확인 불가</span>' : (r.partial || r.legacyMiss) ? `<span class="muted" title="${e2(how)}">확인 범위에서 못 찾음</span>` : r.at ? `<span class="plt-rk ${r.r == null || r.r > MAXN[r.dev] ? 'dim' : hit ? 'ok' : ''}">${rankText(r.r, r.dev)}</span>` : '<span class="muted">아직</span>';
     return `<tr data-row="${e2(k)}" data-key="${e2(r.key)}" class="${k === S.row ? 'sel' : ''} ${r.on ? '' : 'plt-off'}">
           <td class="plt-pin"><span class="plt-grip" title="끌어서 순서 바꾸기 · 체크한 키워드가 여럿이면 같이 옮겨요">⠿</span><input type="checkbox" data-pick="${e2(r.key)}" ${S.pick.has(r.key) ? 'checked' : ''} title="체크하면 위에서 한 번에 바꿀 수 있어요"></td>
-          <td class="l plt-pin2"><b>${e2(r.kw)}</b>${r.focus ? ' <span class="plt-tag" title="입찰가 기록 뒤 20분 동안 1분마다 확인">집중 확인</span>' : ''}</td>
+          <td class="l plt-pin2"><button type="button" class="plt-kw-copy" title="클릭해서 키워드 복사" aria-label="${e2(r.kw)} 복사">${e2(r.kw)}</button>${r.focus ? ' <span class="plt-tag" title="입찰가 기록 뒤 20분 동안 1분마다 확인">집중 확인</span>' : ''}</td>
           <td class="l muted">${DEVN[r.dev]}</td>
           <td class="plt-swc"><input type="checkbox" class="sw" data-onkey="${e2(r.key)}" ${r.on ? 'checked' : ''} title="${r.on ? '추적 끄기' : '추적 켜기'} (${e2(r.kw)} · PC·모바일 같이)"></td>
           <td>${now}</td><td>${ch}</td>
@@ -456,9 +456,18 @@
     $('#pbkOn', bar).onclick = () => bulk(cur(), { on: true }, (j) => `${S.pick.size}개 키워드 추적을 켰어요`);
     $('#pbkOff', bar).onclick = () => bulk(cur(), { on: false }, (j) => `${S.pick.size}개 키워드 추적을 껐어요`);
   }
+  async function copyKeyword(button) {
+    const keyword = button.textContent;
+    try {
+      await navigator.clipboard.writeText(keyword);
+      toast('‘'+keyword+'’ 복사했어요', 'ok', 1800);
+    } catch { toast('복사하지 못했어요. 브라우저의 클립보드 권한을 확인해 주세요.', 'warn'); }
+  }
   function bindRows(trs) {
     for (const tr of trs) {
-      // 줄 누르면 아래 그래프
+      const kw = tr.querySelector('.plt-kw-copy');
+      if (kw) kw.onclick = () => copyKeyword(kw);
+      // 키워드 버튼 외의 줄을 누르면 아래 그래프
       tr.onclick = (e) => {
         if (e.target.closest('input,button,select,label,.plt-grip') || Date.now() - (S.dragEnd || 0) < 300) return;
         S.row = tr.dataset.row; S.ptsKey = '';
