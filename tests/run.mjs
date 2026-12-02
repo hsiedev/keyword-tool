@@ -466,13 +466,30 @@ await test('새 작업 제목: 다섯 화면에 공통 입력 사용 및 공백�
     eq(a.rows[0].roas,0);eq(a.rows[0].d.conv,0);eq(a.rows[1].cpa,2000);eq(a.rows[1].allowed,600);eq(run({},naver,daily,[]).rows[1].state,'keep');
   });
   await test('입찰: 기간·날짜·최근 수정·중복·미집계·노출 제한 가드',()=>{
-    for(const o of [{to:'2026-11-18'},{cpa:''},{scopeOK:false},{download:'2026-11-18'},{from:'2026-11-31'},{device:''},{download:'2026-11-26'}]) ok(run(o).rows.every(r=>r.state==='hold'));
+    for(const o of [{to:'2026-11-16'},{cpa:''},{scopeOK:false},{download:'2026-11-18'},{from:'2026-11-31'},{device:''},{download:'2026-11-26'}]) ok(run(o).rows.every(r=>r.state==='hold'));
     for(const n of [{modified:'2026-11-17T23:59:00+09:00'},{modified:''},{status:'중지: 키워드 노출 제한'},{type:'기본'}]) eq(run({},[{...naver[0],...n},...naver.slice(1)]).rows[0].state,'hold');
     eq(run({},[...naver,{...naver[0],id:id(9)}]).rows[0].state,'hold');
     eq(run({},naver,[{...daily[0],conv:null},...daily.slice(1)]).rows[0].state,'hold');
-    eq(run({pFrom:'2026-11-15'}).rows[1].state,'keep');
+    eq(run({pFrom:'2026-11-15'}).rows[1].state,'up');
+    eq(run({pTo:'2026-11-17'}).rows[1].state,'keep');
     eq(run({},[{...naver[0],bid:70},...naver.slice(1)]).rows[0].state,'keep');
     ok(B.period({...cfg,from:'2026-11-12',to:'2026-11-15',nFrom:'2026-11-12',nTo:'2026-11-15',download:'2026-11-16'},today).errors.some(x=>x.includes('7일')));
+  });
+  await test('입찰: 7일 대 14일, 네이버 기간 독립, 일평균과 실제 표본 분리',()=>{
+    const ns=naver.map(n=>({...n,modified:'2026.11.1. 오전 9:00',clicks:9999}));
+    const opts={from:'2026-11-13',nFrom:'2026-10-22',nTo:'2026-11-19',pFrom:'2026-10-30',pTo:'2026-11-12'};
+    const daily2=daily.map((d,i)=>i===1?{...d,imp:140,value:null}:d);
+    const prev=previous.map(d=>({...d,imp:280,clicks:80,conv:8,cost:16000}));
+    const a=run(opts,ns,daily2,prev); eq([a.p.dailyDays,a.p.priorDays,a.p.naverDays],[7,14,29]);eq(a.p.errors,[]);eq(a.discrep,0);
+    eq(a.rows.map(r=>r.state),['down','up','keep']);eq(a.rows[1].cpa,2000);eq(a.rows[1].roas,null);
+    eq(a.rows[1].dailyAverage.imp,{before:20,after:20});eq(a.rows[1].dailyAverage.conv,{before:8/14,after:4/7});eq(a.rows[1].notes.some(s=>s.includes('노출이')),false);
+    eq(run({...opts,nFrom:'',nTo:''},ns).rows[0].state,'down');
+    ok(run({...opts,nFrom:''},ns).p.exportErrors.length);
+    ok(run({...opts,download:'2026-11-18'},ns).p.exportErrors.length);
+    eq(run(opts,[{...ns[0],modified:''},...ns.slice(1)]).rows[0].holdCode,'modifiedUnknown');
+    eq(run({...opts,stableOK:true},[{...ns[0],modified:''},...ns.slice(1)]).rows[0].state,'down');
+    eq(run({...opts,stableOK:true},[{...ns[0],modified:'2026-11-12T17:00:00Z'},...ns.slice(1)]).rows[0].holdCode,'modified');
+    const minimal=B.parseSheet([['키워드','클릭수','총비용(VAT포함)','전환건수'],['검증',30,18000,0]],'daily');eq(minimal.rows[0].value,null);
   });
   await test('입찰: CSV 원본 538바이트 유지 · CP949 · 10,000행 분할과 중복 차단',()=>{
     const t=fs.readFileSync(path.join(TMP,'public','ko_edit_keyword_bid_template.csv'));
@@ -492,7 +509,9 @@ await test('입찰 트래킹: 다음 달 동일 일수 제안, ID 연결과 누�
   const b={...a,from:'2025-12-01',to:'2025-12-24',nFrom:'2025-12-01',nTo:'2025-12-24',download:'2025-12-24',rows:[{kw:'테스트',id:id(1),bid:450,metric:{conv:5,cost:20000}},{kw:'새로있음',id:id(3),bid:650}]};
   eq(T.suggest(a),{from:b.from,to:b.to});eq(T.suggest({...a,from:'2025-01-01',to:'2025-01-31'}),null);
   const x=T.compare(T.normalize(a),T.normalize(b));eq(x.comparable,true);eq(x.rows.map(r=>r.status),['both','absent','new','unknown']);eq(x.rows[0].delta,-50);eq(x.rows[0].before.csv,450);eq(x.rows[0].before.metric.conv,0);eq(x.rows[1].after,undefined);
-  eq(T.compare(T.normalize(a),{...T.normalize(b),to:'2025-12-20'}).comparable,false);
+  const unequal=T.compare(T.normalize(a),T.normalize({...b,to:'2025-12-20'}));eq(unequal.comparable,true);eq([unequal.beforeDays,unequal.afterDays],[24,20]);
+  eq(T.compare(T.normalize(a),T.normalize({...b,from:'2025-11-24'})).comparable,false);
+  eq(T.normalize({...b,nFrom:'',nTo:''}).nTo,'');
   for (const other of [{...b,device:'pc'},{...b,group:'다른그룹'},{...b,rows:b.rows.slice(1)}]){let rejected=false;try{T.compare(T.normalize(a),T.normalize(other));}catch{rejected=true;}ok(rejected);}
   let duplicate=false;try{T.normalize({...a,rows:[a.rows[0],a.rows[0]]});}catch{duplicate=true;}ok(duplicate);
 });
@@ -504,7 +523,8 @@ await test('입찰 트래킹: 다음 달 동일 일수 제안, ID 연결과 누�
   const data=[...Array.from({length:7},(_,i)=>({period:'2026-10-0'+(i+1),ratio:40})),...Array.from({length:7},(_,i)=>({period:'2026-11-0'+(i+1),ratio:20}))];
   await test('입찰 진단: 같은 조건의 두 기간만 비교하며 관측 누락은 0으로 바꾸지 않음',()=>{
     const p=readRequest(q,today);eq(p.keyword,'CC테스트');eq(p.comparable,true);eq(trendSummary(data,p).delta,-.5);eq(trendSummary(data.slice(1),p).delta,null);
-    eq(readRequest({...q,prior:{...prior,to:'2026-10-31'}},today).prior,null);
+    eq(readRequest({...q,prior:{...prior,to:'2026-10-31'}},today).comparable,true);
+    eq(readRequest({...q,prior:{...prior,to:'2026-11-01'}},today).prior,null);
     eq(readRequest({...q,prior:{from:'2026-02-01',to:'2026-02-07'}},today).comparable,false);
   });
   await test('입찰 진단: 현재 경쟁 수준과 이력 분리·소량 검색수·허용된 AI 후보만 표시',async()=>{
@@ -531,7 +551,7 @@ await test('입찰 수동 검토: 보류와 편집, CSV 보호 분리', async()=
   const normal=run(),r=normal.rows[0];eq(r.holdCode,'modified');eq(R.finalBid(r,'450'),450);eq(normal.p.exportErrors,[]);
   for(const v of ['','455','0','69','100010','4.5e2','450.0','500'])eq(R.finalBid(r,v),null);
   eq(run([{...d,clicks:0,cost:0,conv:null}]).rows[0].holdCode,'noSample');eq(run([{...d,conv:null}]).rows[0].holdCode,'missingConversion');
-  for(const patch of [{cpa:''},{nFrom:'2026-11-02'}]){const x=run([d],[n],{...cfg,...patch});eq(x.rows[0].holdCode,'settings');eq(x.p.exportErrors,[]);}
+  for(const patch of [{cpa:''}]){const x=run([d],[n],{...cfg,...patch});eq(x.rows[0].holdCode,'settings');eq(x.p.exportErrors,[]);}
   for(const patch of [{scopeOK:false},{nTo:'2026-11-01',download:'2026-11-02'}])ok(run([d],[n],{...cfg,...patch}).p.exportErrors.length>0);
   ok(run([d],[{...n,gid:'grp-a001-01-000000000000002'}]).p.exportErrors.length>0);
   for(const ns of [[n,{...n}],[{...n,status:'중지'}],[{...n,bid:455}],[{...n,type:'기본'}]])eq(R.finalBid(run([d],ns).rows[0],'450'),null);

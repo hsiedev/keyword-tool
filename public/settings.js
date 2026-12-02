@@ -206,15 +206,29 @@
 
   // 상단·하단 [저장]: API 탭이면 키 저장, 화면/규칙 탭이면 설정 저장
   $$('.act-save').forEach((b) => (b.onclick = () => (MTAB === 'api' ? saveSettings() : saveRules())));
-  // 닫을 때 저장 안 한 변경 확인
-  $$('.act-close').forEach((b) => (b.onclick = async () => {
-    if (dirty && !await uiConfirm('화면·규칙 설정에 저장하지 않은 변경이 있어요. 저장하지 않고 닫을까요?')) return;
-    if (dirty) { DRAFT = null; dirty = false; applyUI(); }
-    closeSettings();
-  }));
+  // 닫기 버튼과 창 바깥 클릭은 같은 미저장 확인을 거쳐요.
+  const backdrop = $('#modalBg');
+  let closing = false, startedOutside = false, returnFocus;
+  async function requestClose() {
+    if (closing || backdrop.classList.contains('hidden')) return;
+    closing = true;
+    try {
+      const apiDirty = CFG.some(k => $('#c_' + k).value !== SET_LOADED[k]) || $('#c_openProvider').value !== SET_LOADED_PROVIDER;
+      if ((dirty || apiDirty) && !await uiConfirm('저장하지 않은 설정 변경이 있어요. 저장하지 않고 닫을까요?', { danger: true, ok: '저장하지 않고 닫기' })) return;
+      if (dirty) { DRAFT = null; dirty = false; applyUI(); }
+      closeSettings();
+      if (returnFocus?.isConnected) returnFocus.focus({preventScroll:true});
+    } finally { closing = false; }
+  }
+  $$('.act-close').forEach(b => b.onclick = requestClose);
+  backdrop.addEventListener('pointerdown', e => { startedOutside = e.target === backdrop; });
+  backdrop.addEventListener('click', e => {
+    if (e.target === backdrop && startedOutside) void requestClose();
+    startedOutside = false;
+  });
   // 설정 창을 열 때마다 저장된 값에서 다시 시작
   const _open = window.openSettings;
-  window.openSettings = async (tab) => { DRAFT = null; dirty = false; await _open(tab); };
+  window.openSettings = async (tab) => { returnFocus = document.activeElement; DRAFT = null; dirty = false; await _open(tab); backdrop.querySelector(".act-close")?.focus({preventScroll:true}); };
   $('#setBtn').onclick = () => window.openSettings();
 
   window.__SET = {

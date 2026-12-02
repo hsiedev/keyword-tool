@@ -21,7 +21,7 @@ export function readRequest(b,today){
   const keyword=clean(b?.keyword);
   if(!keyword||[...keyword].length>60||!/^[\p{L}\p{N}][\p{L}\p{N}\-_.+'·&]*$/u.test(keyword)||!['pc','mo','both'].includes(b?.device))throw Object.assign(Error('진단하려면 키워드와 조회 기기를 확인해 주세요.'),{status:400});
   const current=period(b.current,today), prior=period(b.prior,today);
-  const comparable=Boolean(current&&prior&&prior.to<current.from&&length(prior)===length(current)&&(Date.parse(current.to)-Date.parse(prior.from))/DAY+1<=MAX_RANGE);
+  const comparable=Boolean(current&&prior&&prior.to<current.from&&(Date.parse(current.to)-Date.parse(prior.from))/DAY+1<=MAX_RANGE);
   return {keyword,device:b.device,current,prior:comparable?prior:null,metrics:{before:comparable?metrics(b.before):null,after:current?metrics(b.after):null},comparable};
 }
 export function trendSummary(data,{current,prior}){
@@ -32,7 +32,7 @@ export function trendSummary(data,{current,prior}){
     return {...r,days:length(r),observed:values.length,avg:values.length?values.reduce((a,b)=>a+b,0)/values.length:null};
   };
   const before=part(prior),after=part(current);
-  return {before,after,delta:before.observed===before.days&&after.observed===after.days&&before.days>=7&&before.avg>=5?change(before.avg,after.avg):null};
+  return {before,after,delta:before.observed===before.days&&after.observed===after.days&&Math.min(before.days,after.days)>=7&&before.avg>=5?change(before.avg,after.avg):null};
 }
 const TYPES={
   demand_down:['검색 수요 감소 가능성','동일 기기의 검색 지수가 낮아졌어요. 광고 노출 감소가 함께 나타났는지 확인하세요.','다음 동일 기간의 검색 지수와 광고 노출을 다시 비교하세요.'],
@@ -127,11 +127,11 @@ export function createBidDiagnosis({dataDir,lookup,series,interpret,hasAd,hasTre
         market={current,previous};
         if(!previous)messages.push('이전 경쟁 조회가 없어 현재 경쟁 수준만 표시해요.');
       }
-      if(!q.comparable)messages.push('검색 수요 변화는 같은 기기의 겹치지 않는 동일 일수 두 기간이 있어야 표시해요. (조회 범위 최대 185일)');
+      if(!q.comparable)messages.push('검색 수요 변화는 같은 기기의 겹치지 않는 두 기간이 있어야 표시해요. (조회 범위 최대 185일)');
       else if(!hasTrend())messages.push('검색·데이터랩 API가 연결되지 않았어요.');
       else if(trendRes.status!=='fulfilled')messages.push('데이터랩 검색 지표를 가져오지 못했어요.');
       else {trend=trendSummary(trendRes.value,q);if(trend.delta==null)messages.push('검색 지수의 관측일 또는 표본이 부족해 증감률은 표시하지 않아요.');}
-      const evidence={device:q.device,market,trend,metrics:q.metrics,metricsPeriod:{prior:q.prior,current:q.current}};const codes=allowed(evidence);
+      const evidence={device:q.device,market,trend,metrics:q.metrics,metricsPeriod:{prior:q.prior,current:q.current,beforeDays:q.prior?length(q.prior):null,afterDays:q.current?length(q.current):null}};const codes=allowed(evidence);
       const ai=availability();let ticket=null;
       if(codes.length&&ai.ai){
         // Only numeric evidence and closed labels reach the AI; no keyword, account or workbook.

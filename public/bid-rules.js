@@ -4,13 +4,14 @@
   const key = v => text(v).normalize('NFKC').toLowerCase().replace(/\s+/g, '');
   const head = v => key(v).replace(/[\p{P}\p{S}]/gu, '');
   const defs = {
-    daily: { kw:['키워드','검색키워드','그룹'], id:['키워드ID'], gid:['광고그룹ID'], group:['광고그룹','광고그룹명'], imp:['노출','노출수'], clicks:['클릭','클릭수'], cost:['비용(VAT별도/마크업 포함)','비용','광고비','총비용'], visits:['순방문','순방문수'], conv:['신청하기','신청수','전환수','전환'], value:['추정 실적','추정 전환가치','전환가치'], rank:['순위','평균노출순위'], roas:['ROAS','ROAS(%)'] },
+    daily: { kw:['키워드','검색키워드','그룹'], id:['키워드ID'], gid:['광고그룹ID'], group:['광고그룹','광고그룹명'], imp:['노출','노출수'], clicks:['클릭','클릭수'], cost:['비용(VAT별도/마크업 포함)','비용','광고비','총비용(VAT포함)','총비용(VAT별도)','총비용'], visits:['순방문','순방문수'], conv:['신청하기','신청수','신청건수','전환수','전환건수','전환'], value:['추정 실적','추정 전환가치','전환가치'], rank:['순위','평균노출순위'], roas:['ROAS','ROAS(%)'] },
     naver: { kw:['키워드'], id:['키워드ID','키워드 ID (필수)'], gid:['광고그룹ID','광고그룹ID (선택)'], group:['광고그룹','광고그룹명'], bid:['입찰가','키워드입찰가'], type:['입찰가 유형','입찰가유형'], status:['상태','키워드 상태'], modified:['수정시각','수정일시','최종수정시각'], imp:['노출','노출수'], clicks:['클릭','클릭수'], rank:['평균노출순위'], pc:['PC통검평균노출순위'], mo:['모바일통검평균노출순위'], quality:['광고 연관지수'], expected:['클릭 기대지수'] }
   };
-  const req={daily:['kw','clicks','cost','conv','value'], naver:['kw','id','bid','status']};
+  const req={daily:['kw','clicks','cost','conv'], naver:['kw','id','bid','status']};
   function header(row, kind) {
     const cols = row.map(head), found = {};
     for (const [k, labels] of Object.entries(defs[kind])) {
+      if (k==='cost' && cols.includes(head('총비용(VAT포함)')) && cols.includes(head('총비용(VAT별도)')) && !labels.slice(0,3).some(label=>cols.includes(head(label)))) { found[k]=-1; continue; }
       for (const alias of new Set(labels.map(head))) {
         const hits = cols.flatMap((c,i) => c === alias && c ? [i] : []);
         if (!hits.length) continue;
@@ -56,28 +57,34 @@
   }
   const dayKst = (d = new Date()) => new Date(+d + 9*3600000).toISOString().slice(0,10);
   const days=(a,b)=>(Date.parse(a)-Date.parse(b))/86400000;
+  const duration=(a,b)=>a&&b&&a<=b?days(b,a)+1:0;
   function modDay(value) {
-    const s=text(value), date=iso(s.slice(0,10).replace(/[./]/g,'-'));
-    if(date) return date;
+    const s=text(value);
+    // Explicit timestamps map to KST; local spreadsheet dates are already KST.
+    if (/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})$/i.test(s) && iso(s.slice(0,10)) && Number.isFinite(Date.parse(s))) return dayKst(new Date(s));
+    const m=/^(\d{4})\s*[-./년]\s*(\d{1,2})\s*[-./월]\s*(\d{1,2})(?=$|[\s.T일])/.exec(s);
+    if(m && !/(?:Z|[+-]\d{2}:?\d{2})$/i.test(s))return iso(m[1]+'-'+m[2].padStart(2,'0')+'-'+m[3].padStart(2,'0'));
+    if(/^\d{8}$/.test(s))return iso(s.slice(0,4)+'-'+s.slice(4,6)+'-'+s.slice(6));
     const excel=num(s);
     return excel>=20000 && excel<=100000 ? new Date(Date.UTC(1899,11,30)+Math.floor(excel)*86400000).toISOString().slice(0,10) : '';
   }
+  const perDay=(v,n)=>Number.isFinite(v)&&v>=0&&n>0?v/n:null;
   function period(s, today=dayKst()) {
     const start=iso(s.from), end=iso(s.to), nf=iso(s.nFrom), nt=iso(s.nTo), dl=iso(s.download);
-    const dailyOK=Boolean(start && end && start<=end && end<=today);
-    const naverOK=Boolean(nf && nt && nf<=nt && nt<=today);
-    const same=Boolean(dailyOK && naverOK && start===nf && end===nt);
-    const prev0=iso(s.pFrom), prev1=iso(s.pTo);
-    const before=Boolean(dailyOK && prev0 && prev1 && prev0<=prev1 && prev1<start && days(end,start)===days(prev1,prev0));
+    const dailyDays=end<=today?duration(start,end):0, naverDays=nt<=today?duration(nf,nt):0;
+    const naverEntered=Boolean(text(s.nFrom)||text(s.nTo));
+    const same=Boolean(dailyDays&&naverDays&&start===nf&&end===nt);
+    const prev0=iso(s.pFrom), prev1=iso(s.pTo), priorDays=duration(prev0,prev1);
+    const before=Boolean(dailyDays&&priorDays&&prev1<start);
     const errors=[], exportErrors=[];
     const both=message=>{errors.push(message);exportErrors.push(message);};
     if(!text(s.group)||!['pc','mo','both'].includes(s.device)||!s.scopeOK) both('같은 광고그룹·기기에서 내려받은 자료인지 확인해 주세요.');
     if(!(num(s.cpa)>0)) errors.push('목표 CPA를 입력해 주세요.');
-    if(!dailyOK || !naverOK) errors.push('데일리 성과 기간과 네이버 조회 기간(시작~종료)을 확인해 주세요.');
-    else if(!same) errors.push('두 조회 기간이 달라요. 각 파일을 같은 기간으로 다시 조회한 뒤 변경안을 확정해 주세요.');
-    if(!dl || dl>today || (naverOK && dl<nt)) both('네이버 파일 다운로드일을 확인해 주세요. 조회 종료일 이후(당일 포함)여야 해요.');
+    if(!dailyDays) both('데일리 성과 시작일·종료일을 확인해 주세요.');
+    if(naverEntered&&!naverDays) both('네이버 조회 기간을 둘 다 올바르게 입력하거나, 조회 기간을 모르면 두 칸을 비워 주세요.');
+    if(!dl || dl>today || (dailyDays&&dl<end) || (naverDays&&dl<nt)) both('네이버 파일 다운로드일은 데일리 종료일과 네이버 조회 종료일(입력 시) 이후여야 해요.');
     else if(days(today,dl)>7) both('다운로드일이 7일보다 오래됐어요. 최신 입찰가 파일로 바꿔 주세요.');
-    return {same,before,start,end,download:dl,errors,exportErrors};
+    return {same,before,start,end,download:dl,dailyDays,naverDays,priorDays,naverEntered,errors,exportErrors};
   }
   const bidOK = n => Number.isInteger(n) && n>=70 && n<=100000 && n%10===0;
   const idOK = (v,p) => new RegExp('^'+p+'-[a-zA-Z0-9]+(?:-[a-zA-Z0-9]+)+$').test(v);
@@ -115,7 +122,7 @@
     if(scopeBad(d)||scopeBad(naver)) p.exportErrors.push('입력한 광고그룹 이름과 현재 파일의 그룹명이 달라요.');
     if(multi(dPrev)||scopeBad(dPrev)||dPrev.some(x=>x.gid&&currentGroups.size&&!currentGroups.has(key(x.gid)))) {
       p.before=false;
-      p.errors.push('이전 파일의 광고그룹을 확인해 주세요.');
+      p.priorIssue='이전 파일의 광고그룹이 현재 자료와 달라 비교에서 제외했어요.';
     }
     for(const msg of p.exportErrors) if(!p.errors.includes(msg))p.errors.push(msg);
     const {matches,naverOnly}=match(d,naver), old=indexed(dPrev,'kk');
@@ -133,7 +140,10 @@
       if(n && p.same && n.clicks!=null && d.clicks!=null && n.clicks!==d.clicks) notes.push('같은 선택 기간이어도 클릭수가 달라요 (데일리 '+d.clicks+', 네이버 '+n.clicks+'). 계산에는 데일리만 사용했어요.');
       const prev=old.get(d.kk);
       const past=p.before && prev?.length===1 && sameScope(d,prev[0]) && (!prev[0].id || !n?.id || prev[0].id===n.id) ? prev[0] : null;
-      if(past?.imp>=100 && d.imp!=null && d.imp<=past.imp*.7) notes.push('비교 기간보다 광고 노출이 '+pct(1-d.imp/past.imp)+' 줄었어요. 이 자료만으로 시장 수요 감소나 경쟁 심화는 구분할 수 없어요.');
+      stats.past=past;
+      stats.dailyAverage=Object.fromEntries(['imp','clicks','conv','cost'].map(k=>[k,{before:perDay(past?.[k],p.priorDays),after:perDay(d[k],p.dailyDays)}]));
+      const exposure=stats.dailyAverage.imp;
+      if(past?.imp>=100 && exposure.after!=null && exposure.after<=exposure.before*.7) notes.push('비교 기간보다 하루 평균 광고 노출이 '+pct(1-exposure.after/exposure.before)+' 줄었어요. 이 자료만으로 시장 수요 감소나 경쟁 심화는 구분할 수 없어요.');
       if(issue) return hold('match',issue,true);
       if(!idOK(n.id,'nkw') || (n.gid && !idOK(n.gid,'grp'))) return hold('id','네이버 키워드/광고그룹 ID 형식을 확인해 주세요.',true);
       if(!bidOK(n.bid)) return hold('bid','현재 입찰가가 네이버 규격에 맞지 않아요.',true);
@@ -145,7 +155,8 @@
       if(d.conv==null) return hold('missingConversion','신청이 빈칸이거나 올바르지 않아 확인할 수 없어요.');
       if(d.conv>d.clicks) return hold('missing','신청 수가 클릭 수보다 많아요. 집계 기준을 확인해 주세요.');
       const mod=modDay(n.modified);
-      if (!mod) return hold('modifiedUnknown','수정 기록을 확인할 수 없어 자동 추천을 보류했어요.');
+      if (!mod && settings.stableOK!==true) return hold('modifiedUnknown','수정시각이 없거나 읽을 수 없어요. 변경 이력을 별도로 확인한 경우에만 분석 기준에서 확인 표시를 하세요.');
+      if (!mod) notes.push('파일 수정시각 대신 사용자가 확인한 변경 이력을 사용했어요.');
       if (mod>=p.start) return hold('modified','성과 시작일 이후 수정 기록 ('+mod+'). 무엇이 바뀌었는지 확인할 수 없어 자동 추천을 보류했어요.');
       function change(direction, rate, reason) {
         const delta=Math.floor((n.bid*rate+1e-8)/10)*10;
@@ -157,13 +168,14 @@
       if (d.conv>=3 && d.clicks>=30 && cpa>=1.25*target) return change('down',.1,'신청 3건 이상·30클릭 이상에서 CPA가 목표를 25% 이상 넘었어요. 클릭비와 순위의 변화를 확인하는 테스트예요.');
       if (d.conv<3 || d.clicks<20) return hold('smallSample','표본이 작아요. 전환 최소 3건과 클릭 20건을 모은 뒤 다시 봐요.');
       // Previous/current rank both come from the daily report, not from a different Naver surface.
-      if (cpa<=.8*target && cpc<=.8*allowed && past?.rank && d.rank && past.imp>=100 && d.imp>=100 && d.rank-past.rank>=1 && d.value>0) {
-        return change('up',.05,'CPA가 목표보다 20% 이상 낮지만 같은 길이의 이전 기간보다 평균순위가 '+(d.rank-past.rank).toFixed(1)+'위 밀렸어요. 순위 회복 여부를 확인하는 소폭 테스트예요.');
+      if (cpa<=.8*target && cpc<=.8*allowed && past?.rank && d.rank && past.imp>=100 && d.imp>=100 && d.rank-past.rank>=1 && (d.value==null || d.value>0)) {
+        if(p.dailyDays!==p.priorDays) notes.push('기간 길이가 달라 요일·휴일 영향이 있을 수 있어요. 평균순위는 데일리 보고서 원값으로 비교했어요.');
+        return change('up',.05,'CPA가 목표보다 20% 이상 낮지만 이전 '+p.priorDays+'일 대비 현재 '+p.dailyDays+'일의 평균순위가 '+(d.rank-past.rank).toFixed(1)+'위 밀렸어요. 순위 회복 여부를 확인하는 소폭 테스트예요.');
       }
       if(cpa<=target) return keep('CPA가 목표 안이에요. 같은 기준으로 확인된 순위 하락이 없다면 현재 입찰가를 유지해요.');
       return keep('목표 CPA를 넘었지만 충분한 표본과 조정 기준을 둘 다 충족하지 않았어요.');
     });
-    return {rows,naverOnly,p, discrep:rows.filter(({d,n})=>n && d.clicks!=null && n.clicks!=null && d.clicks!==n.clicks).length, matched:rows.filter(x=>x.n).length};
+    return {rows,naverOnly,p, discrep:p.same?rows.filter(({d,n})=>n && d.clicks!=null && n.clicks!=null && d.clicks!==n.clicks).length:0, matched:rows.filter(x=>x.n).length};
   }
   let cp;
   function encode949(s) {

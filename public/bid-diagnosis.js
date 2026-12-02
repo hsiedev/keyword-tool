@@ -45,7 +45,11 @@
     const market=box('광고 경쟁 관측',m?(m.previous?snap(m.previous):'')+snap(m.current)+source:'<p class="muted">확인할 수 있는 경쟁 조회값이 없어요.</p>');
     const trend=box('검색 수요 지표',t?'<p>'+index(t.before)+'</p><p>'+index(t.after)+(t.delta==null?'':' · '+(t.delta>0?'+':'')+pct(t.delta))+'</p><p class="muted">'+sourced('https://developers.naver.com/docs/serviceapi/datalab/search','네이버 데이터랩')+' · 두 기간을 한 번에 조회한 상대 지수예요. 절대 검색 건수가 아니에요.</p>':'<p class="muted">비교 가능한 검색 지수가 없어요.</p>');
     const pair=(k,fmt=n)=>a?fmt(a[k])+' → '+fmt(b?.[k]):fmt(b?.[k]);
-    const met=box('데일리리포트 실측',a||b?'<p>노출 '+pair('imp')+' · 클릭 '+pair('clicks')+' · 신청 '+pair('conv')+' · 순위 '+pair('rank',v=>n(v,1))+'</p><p>클릭률 '+pair('ctr',pct)+' · CPC '+pair('cpc',won)+' · 방문/클릭 '+pair('visitRate',pct)+' · 신청/방문 '+pair('applyRate',pct)+'</p><p>CPA '+pair('cpa',won)+' · 추정 ROAS '+pair('roas',pct)+'</p>':'<p class="muted">확인된 데일리 성과 없음</p>');
+    const {beforeDays:pd,afterDays:cd}=j.metricsPeriod||{};
+    const daily=!!(a&&b&&pd>0&&cd>0&&pd!==cd);
+    const rate=(x,d)=>x==null||!d?null:x/d;
+    const volume=k=>daily?n(rate(a[k],pd),2)+' → '+n(rate(b[k],cd),2):pair(k);
+    const met=box('데일리리포트 실측',a||b?(daily?'<p class="muted">이전 '+pd+'일 → 현재 '+cd+'일 · 합계 항목은 하루 평균으로 표시해요.</p>':'')+'<p>노출 '+volume('imp')+' · 클릭 '+volume('clicks')+' · 신청 '+volume('conv')+' · 순위 '+pair('rank',v=>n(v,1))+'</p><p>클릭률 '+pair('ctr',pct)+' · CPC '+pair('cpc',won)+' · 방문/클릭 '+pair('visitRate',pct)+' · 신청/방문 '+pair('applyRate',pct)+'</p><p>CPA '+pair('cpa',won)+' · 추정 ROAS '+pair('roas',pct)+'</p>':'<p class="muted">확인된 데일리 성과 없음</p>');
     $('bdEvidence').innerHTML=market+trend+met+(j.messages?.length?'<ul class="muted">'+j.messages.map(x=>'<li>'+esc(x)+'</li>').join('')+'</ul>':'');
     chooseModels(j);$('bdAI').classList.remove('hidden');
   }

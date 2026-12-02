@@ -53,10 +53,10 @@
 </main>
 
 <div class="modal-bg hidden" id="modalBg">
-  <div class="modal">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
     <div class="modal-head">
       <div class="mh-top">
-        <h2>설정</h2>
+        <h2 id="settingsTitle">설정</h2>
         <div class="mh-btns">
           <button class="btn act-test" type="button">연결 테스트</button>
           <button class="btn act-close" type="button">닫기</button>
@@ -296,7 +296,7 @@ document.addEventListener('click', (e) => {
 const CFG = ['adApiKey', 'adSecret', 'adCustomerId', 'clientId', 'clientSecret', 'geminiKey'];
 const KEY_NAME = { adApiKey: '검색광고 API Key', adSecret: '검색광고 Secret Key', adCustomerId: 'CUSTOMER_ID', clientId: '검색 Client ID', clientSecret: '검색 Client Secret', geminiKey: 'Gemini API 키' };
 // 설정 창을 열 때 칸에 있던 값 (비우고 저장하면 지울지 묻기 · 새 키면 저장 뒤 연결 확인)
-let SET_LOADED = {};
+let SET_LOADED = {}, SET_LOADED_PROVIDER = 'hub';
 
 /* AI 제공사·모델 드롭다운 (설정 창 + AI 생성기 화면에서 같이 사용) */
 const PROV = {
@@ -571,7 +571,7 @@ async function openSettings(tab) {
   drawCli();
   if (tab === 'ai' || !CLI_ST) refreshCli();
   if (AICFG.has[AICFG.provider] && !MODEL_LISTS[AICFG.provider]) loadModels().then(syncAISelects).catch(() => {});
-  $('#c_openProvider').value = c.openProvider || 'hub';
+  $('#c_openProvider').value = SET_LOADED_PROVIDER = c.openProvider || 'hub';
   $('#testOut').innerHTML = '';
   showMTab(tab === 'ai' ? 'ai' : tab === 'ui' || tab === 'rules' ? tab : 'naver');
   $('#modalBg').classList.remove('hidden');
@@ -587,6 +587,7 @@ const saveSettings = async () => {
   if (cleared.length && !(await uiConfirm(`비운 칸의 키를 지울까요?\n${cleared.map((k) => KEY_NAME[k] || k).join(', ')}`))) return;
   const changed = CFG.some((k) => typeof body[k] === 'string' && body[k].trim() && body[k] !== SET_LOADED[k] && !body[k].includes('••••'));
   const r = await postCfg(body);
+  SET_LOADED_PROVIDER = body.openProvider;
   const c = await (await fetch('/api/config')).json();
   applyCfg(c);
   CFG.forEach((k) => ($('#c_' + k).value = c[k] || ''));

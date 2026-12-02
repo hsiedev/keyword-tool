@@ -3,7 +3,8 @@
   const labels={daily:'데일리리포트',naver:'네이버 키워드 파일',previous:'이전 데일리리포트'};
   const states={up:'상향',down:'하향',keep:'유지',hold:'자동 추천 보류'};
   const holdLabels={match:'매칭 실패·중복',id:'ID 확인',bid:'현재가 확인',status:'노출 상태 확인',type:'입찰가 유형 확인',settings:'분석 조건 확인',noSample:'클릭·비용 표본 없음',missing:'집계 확인',missingConversion:'신청 미확인',modifiedUnknown:'수정시각 미확인',modified:'성과 기간 중 수정 기록',smallSample:'표본 부족'};
-  const keys=['group','device','cpa','from','to','nFrom','nTo','download','pFrom','pTo','scopeOK'];
+  const keys=['group','device','cpa','from','to','nFrom','nTo','download','pFrom','pTo','scopeOK','stableOK'];
+  const checks=new Set(['scopeOK','stableOK']);
   const newId=()=>crypto.randomUUID();
   const fresh=()=>({id:newId(),files:{},title:'',settings:{},at:0});
   const exported=new Map(), edits=new Map();
@@ -14,8 +15,8 @@
   const date=(id,label)=>'<label>'+label+'<input class="inp" id="bid-'+id+'" type="date"></label>';
   v.innerHTML='<div class="ai-wrap"><aside id="bidSide" class="side"></aside><main class="ai-main bid-main"><div class="sec bid-track-nav" aria-label="입찰 화면 선택"><button type="button" class="btn pri" id="bidReviewTab" aria-pressed="true">입찰 조정</button> <button type="button" class="btn" id="bidTrackTab" aria-pressed="false">입찰가 트래킹</button></div><div id="bidTrackPane" class="hidden"></div><div id="bidReviewPane"><div class="sec"><h2>키워드 입찰가 조정</h2><p class="muted">광고그룹 하나씩 검토해요. 파일은 이 브라우저에서만 처리하고, 네이버에 자동 업로드하지 않아요.</p>'+window.WorkTitle.field('bidTitle')+'<div class="grid g2">'+source('daily')+source('naver')+'</div>'
     +'<div class="card bid-step"><h3>분석 기준</h3><div class="bid-fields"><label>광고그룹 이름<input class="inp" id="bid-group" placeholder="예: 광고그룹 이름" maxlength="150"></label><label>기기<select class="inp" id="bid-device"><option value="">선택</option><option value="pc">PC</option><option value="mo">모바일</option><option value="both">PC·모바일 합산</option></select></label><label>목표 CPA (원)<input class="inp" id="bid-cpa" type="number" min="1" step="1" placeholder="예: 6500"></label></div><p class="muted">보고서의 비용 기준(VAT·마크업 포함 여부)과 같은 기준의 목표 CPA를 입력하세요.</p>'
-    +'<fieldset><legend>데일리리포트 성과 기간</legend><div class="bid-fields">'+date('from','성과 시작일')+date('to','성과 종료일')+'</div></fieldset><fieldset><legend>네이버 파일</legend><div class="bid-fields">'+date('nFrom','조회 시작일')+date('nTo','조회 종료일')+date('download','다운로드일')+'</div><p class="muted">네이버에서 데일리와 같은 기간을 조회한 파일을 넣으세요. 조회 종료일과 다운로드일은 별개예요.</p></fieldset><label class="bid-check"><input id="bid-scopeOK" type="checkbox"> 두 파일이 같은 광고그룹·기기 기준임을 확인했어요.</label><div id="bidPeriod" class="muted" role="status"></div>'
-    +'<details class="bid-step" id="bidOptional"><summary>이전 기간과 비교 (선택 · 순위 하락 확인 및 상향 판단)</summary><p class="muted">같은 그룹·기기에서, 현재와 같은 길이의 겹치지 않는 이전 데일리리포트를 넣으세요.</p><div class="bid-fields">'+date('pFrom','이전 시작일')+date('pTo','이전 종료일')+'</div>'+source('previous')+'</details></div><div class="bid-tools"><button type="button" class="btn pri" id="bidRun">입찰 조정 분석</button><span role="status" id="bidStatus" class="muted"></span></div></div>'
+    +'<fieldset><legend>데일리리포트 성과 기간</legend><div class="bid-fields">'+date('from','성과 시작일')+date('to','성과 종료일')+'</div></fieldset><fieldset><legend>네이버 파일</legend><div class="bid-fields">'+date('nFrom','조회 시작일')+date('nTo','조회 종료일')+date('download','다운로드일')+'</div><p class="muted">네이버 파일은 현재 입찰가·상태를 읽는 용도예요. 조회 기간이 데일리와 달라도 되고, 모르면 시작일·종료일 둘 다 비워 두세요. 다운로드일은 필수예요.</p></fieldset><label class="bid-check"><input id="bid-scopeOK" type="checkbox"> 두 파일이 같은 광고그룹·기기 기준임을 확인했어요.</label><label class="bid-check"><input id="bid-stableOK" type="checkbox"> 수정시각이 없는 행: 성과 시작일부터 파일 다운로드일까지 입찰·노출 설정 변경이 없었음을 별도로 확인했어요. (선택)</label><div id="bidPeriod" class="muted" role="status"></div>'
+    +'<details class="bid-step" id="bidOptional"><summary>이전 기간과 비교 (선택 · 순위 하락 확인 및 상향 판단)</summary><p class="muted">같은 그룹·기기에서 현재와 겹치지 않는 이전 데일리리포트를 넣으세요. 일수가 다르면 노출·클릭·신청·비용을 일평균으로 비교해요.</p><div class="bid-fields">'+date('pFrom','이전 시작일')+date('pTo','이전 종료일')+'</div>'+source('previous')+'</details></div><div class="bid-tools"><button type="button" class="btn pri" id="bidRun">입찰 조정 분석</button><span role="status" id="bidStatus" class="muted"></span></div></div>'
     +'<section class="sec hidden" id="bidResults"><h2>키워드별 검토</h2><p class="muted" id="bidSummary"></p><p class="muted">자동 추천가는 목표 CPA 규칙으로 계산해요. AI 판단은 각 행의 [AI 진단]에서 근거 확인 후 모델을 골라 원인을 해석할 수 있어요.</p><div id="bidWarnings"></div><div id="bidHolds" class="bid-hold-tools" aria-label="보류 유형별 빠른 필터"></div><div class="bid-tools"><label>결과 <select id="bidFilter" class="hsel"><option value="">전체</option><option value="down">하향</option><option value="up">상향</option><option value="keep">유지</option><option value="hold">보류</option><option value="naver">네이버 파일에만 있음</option><option value="applied">적용 완료</option></select></label><label>키워드 <input id="bidSearch" class="inp" type="search" placeholder="검색"></label><button type="button" class="btn sm" id="bidPick">현재 필터의 변경 후보 선택</button><button type="button" class="btn pri" id="bidApply">선택 적용</button></div><p class="muted" id="bidSelection" role="status"></p><div class="tbl-wrap bid-table-wrap" tabindex="0" role="region" aria-label="입찰 검토 표 · 가로 스크롤 가능"><table class="rel" id="bidTable" aria-label="키워드별 입찰 검토"><thead></thead><tbody id="bidRows"></tbody></table></div><div class="bid-tools" id="bidPages"><button type="button" id="bidBack" class="btn sm">이전</button><span id="bidPage"></span><label>페이지당 <select id="bidPageSize" class="hsel"><option>25</option><option selected>50</option><option>100</option></select></label><button type="button" id="bidNext" class="btn sm">다음</button></div><div class="bid-tools"><button type="button" id="bidCsv" class="btn pri">네이버 양식 CSV 다운로드</button><button type="button" id="bidTxt" class="btn">검토 TXT 다운로드</button><button type="button" id="bidUndo" class="btn sm">적용 해제</button><button type="button" class="btn" id="bidTrackSave">트래킹에 저장</button><span id="bidDownloadHelp" class="muted"></span></div></section></div></main></div>';
   $('main').after(v);
   const detail=document.createElement('dialog');detail.id='bidRowDetail';detail.className='bid-row-dialog';detail.setAttribute('aria-labelledby','bidRowTitle');
@@ -29,15 +30,16 @@
   const delta=r=>(r.delta>0?'+':'−')+won(Math.abs(r.delta))+' ('+(r.delta>0?'+':'−')+percent(Math.abs(r.percent))+')';
   const get=k=>{const f=doc.files[k];return f?.sheets[f.selected]?.rows||[];};
   function say(s){$('bidStatus').textContent=s;}
-  function readForm(){ doc.title=$('bidTitle').value; doc.settings=Object.fromEntries(keys.map(k=>[k,k==='scopeOK'?node('',k).checked:node('',k).value])); }
-  function writeForm(){ $('bidTitle').value=doc.title; for(const k of keys) {const e=node('',k);if(k==='scopeOK')e.checked=!!doc.settings[k];else e.value=doc.settings[k]||'';if(e.type==='date')e.max=isoToday();} }
+  function readForm(){ doc.title=$('bidTitle').value; doc.settings=Object.fromEntries(keys.map(k=>[k,checks.has(k)?node('',k).checked:node('',k).value])); }
+  function writeForm(){ $('bidTitle').value=doc.title; for(const k of keys) {const e=node('',k);if(checks.has(k))e.checked=!!doc.settings[k];else e.value=doc.settings[k]||'';if(e.type==='date')e.max=isoToday();} }
   function paintPeriod(){
     const s=doc.settings,p=R.period(s);
-    const note=!(s.from&&s.to&&s.nFrom&&s.nTo)?'두 파일을 조회한 실제 기간을 각각 입력하세요.':p.same?'두 조회 기간 일치':'두 조회 기간 불일치 · 자동 추천은 보류해요.';
-    $('bidPeriod').textContent=note;
+    const note=p.dailyDays?'성과 '+p.dailyDays+'일(데일리) · '+(p.same?'네이버 조회 기간 일치':p.naverDays?'네이버 조회 '+p.naverDays+'일: 입찰가·상태만 사용':'네이버 조회 기간 미입력: 입찰가·상태만 사용'):'데일리의 실제 성과 기간을 입력해 주세요.';
+    $('bidPeriod').textContent=note+(p.before?' · 이전 '+p.priorDays+'일 → 현재 '+p.dailyDays+'일 비교':'');
   }
   function invalidate(){ if(result) say('입력값이 바뀌었어요. 다시 분석하면 새 변경안이 나와요.'); serial++; result=null; pg=0; sel.clear(); applied.clear(); exported.clear(); edits.clear(); $('bidResults').classList.add('hidden'); }
-  for(const k of keys) node('',k).addEventListener('input',()=>{readForm();invalidate();paintPeriod();});
+  function resetStable(){ node('','stableOK').checked=false; doc.settings.stableOK=false; }
+  for(const k of keys) node('',k).addEventListener('input',()=>{if(['group','device','from','to','download','nFrom','nTo','scopeOK'].includes(k))resetStable();readForm();invalidate();paintPeriod();});
   $('bidTitle').oninput=readForm;
   function paintFile(k){
     const f=doc.files[k], t=node('Sheet',k), busy=loads[k]?.busy;
@@ -47,21 +49,21 @@
     $('bidRun').disabled=Object.values(loads).some(x=>x.busy);
   }
   async function load(k, getSheets, name){
-    const token={busy:true}; loads[k]=token; delete doc.files[k]; invalidate(); paintFile(k);
+    const token={busy:true}; loads[k]=token; paintFile(k);
     try {
       const sheets=await getSheets(); if(loads[k]!==token)return;
       const kind=k==='naver'?'naver':'daily', found=[]; let issue='';
       for(const s of sheets) { try { const p=R.parseSheet(s.rows,kind); if(p?.rows.length)found.push({name:s.name, rows:p.rows}); } catch(e) {issue=e.message;} }
-      if(!found.length) throw Error(issue|| (kind==='naver'?'키워드·키워드 ID·입찰가·상태 머리글과 데이터가 필요해요.':'키워드(또는 그룹)·클릭·비용·신청·추정 실적 머리글과 데이터가 필요해요.'));
-      doc.files[k]={sheets:found,selected:0,name};
-    }catch(e){if(loads[k]===token)token.error=e.message;}
+      if(!found.length) throw Error(issue|| (kind==='naver'?'키워드·키워드 ID·입찰가·상태 머리글과 데이터가 필요해요.':'키워드(또는 그룹)·클릭·비용·신청/전환 머리글과 데이터가 필요해요. 추정 실적은 선택이에요.'));
+      doc.files[k]={sheets:found,selected:0,name}; if(k!=='previous')resetStable(); invalidate();
+    }catch(e){if(loads[k]===token)token.error=e.message+(doc.files[k]?' 기존에 넣은 자료를 유지했어요.':'');}
     finally{if(loads[k]===token){token.busy=false;paintFile(k);}}
   }
   for(const k in labels) {
     node('File',k).onchange=e=>{const f=e.target.files[0]; e.target.value=''; if(f)load(k,()=>{if(f.size>30*1024*1024)throw Error('30MB 이하 파일로 나눠서 넣어 주세요.');return window.XlsxLite.readFile(f,{raw:true,csvHeader:r=>R.header(r,k==='naver'?'naver':'daily')});},f.name);};
     node('Read',k).onclick=()=>{const box=node('Paste',k), str=box.value; if(!str.trim()){node('Info',k).textContent='머리글과 데이터를 먼저 붙여넣으세요.';return;} load(k,()=>{if(str.length>15000000)throw Error('붙여넣기 데이터가 너무 커요. 파일로 넣어 주세요.'); return [{name:'붙여넣은 표',rows:window.XlsxLite.parseTsv(str,{raw:true})}];},'붙여넣은 표');};
-    node('Sheet',k).onchange=e=>{doc.files[k].selected=+e.target.value;invalidate();paintFile(k);};
-    node('Remove',k).onclick=()=>{delete doc.files[k];delete loads[k]; node('Paste',k).value='';invalidate();paintFile(k);};
+    node('Sheet',k).onchange=e=>{doc.files[k].selected=+e.target.value;if(k!=='previous')resetStable();invalidate();paintFile(k);};
+    node('Remove',k).onclick=()=>{delete doc.files[k];delete loads[k]; if(k!=='previous')resetStable(); node('Paste',k).value='';invalidate();paintFile(k);};
   }
   function openDB(){return new Promise((ok,no)=>{const r=indexedDB.open('kt-bid-review',1);r.onupgradeneeded=()=>r.result.createObjectStore('cases',{keyPath:'id'});r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error);});}
   async function dbCall(mode,fn){const db=await openDB();try{return await new Promise((ok,no)=>{const tx=db.transaction('cases',mode);const r=fn(tx.objectStore('cases'));tx.oncomplete=()=>ok(r.result);tx.onerror=()=>no(tx.error);tx.onabort=()=>no(tx.error);});}finally{db.close();}}
@@ -130,9 +132,14 @@
     const price=edit?'<input id="bidManual-'+i+'" data-bid-manual="'+i+'" class="inp bid-manual" type="text" inputmode="numeric" autocomplete="off" maxlength="7" placeholder="직접 입력" value="'+esc(value)+'" aria-label="'+kw+' 최종 입찰가 (원)" aria-invalid="'+invalid+'" title="70~100,000원 · 10원 단위">':'<span class="muted" title="'+esc(r.editBlock||r.reason)+'">변경 제외</span>';
     return '<tr><td class="bid-pick-cell">'+(edit?'<input type="checkbox" data-bid-id="'+esc(id)+'" '+(sel.has(id)?'checked ':'')+(choice?'':'disabled ')+'aria-label="'+kw+' 변경 선택">':'–')+'</td><td class="l bid-key-cell"><b title="'+kw+'">'+kw+'</b></td><td>'+won(n?.bid)+'</td><td>'+(r.bid==null?'없음':won(r.bid))+'</td><td>'+price+'</td><td><output class="bid-delta '+(invalid?'bid-invalid':'muted')+'" data-bid-amount="'+i+'" '+(edit?'for="bidManual-'+i+'"':'')+'>'+esc(edit?deltaCell(r,value):'–')+'</output></td><td class="l" title="'+esc(r.reason)+'"><span class="bid-pill">'+label+'</span>'+(short?' <small class="muted">'+esc(short)+'</small>':'')+'<small class="bid-approved" data-bid-mark="'+i+'">'+(applied.has(id)?' · 적용됨':'')+'</small></td><td>'+num(d?.clicks)+'</td><td>'+num(d?.conv)+'</td><td>'+won(d?.cost)+'</td><td>'+(r.cpa==null?'–':won(r.cpa))+'</td><td class="l"><button type="button" class="btn sm" data-bid-facts="'+i+'" aria-label="'+kw+' 근거 보기">근거</button> <button type="button" class="btn sm" data-bid-diag="'+i+'" aria-label="'+kw+' AI 진단">AI 진단</button></td></tr>';
   }
+  const avgFmt=v=>v==null?'미확인':v.toLocaleString('ko-KR',{maximumFractionDigits:2});
+  function comparison(r){
+    if(!r.past)return '';
+    return '하루 평균 (이전 '+result.p.priorDays+'일 → 현재 '+result.p.dailyDays+'일): '+[['imp','노출'],['clicks','클릭'],['conv','신청'],['cost','비용(원)']].map(([k,label])=>label+' '+avgFmt(r.dailyAverage[k].before)+' → '+avgFmt(r.dailyAverage[k].after)).join(' · ');
+  }
   function showFacts(r){
     const {d,n}=r;$('bidRowTitle').textContent=(d||n).kw.replace(/\s+/g,'');
-    $('bidRowFacts').innerHTML='<p>'+esc(r.reason)+'</p>'+(d?'<p>클릭 '+num(d.clicks)+' · 신청 '+num(d.conv)+' · 비용 '+won(d.cost)+' · CPA '+won(r.cpa)+' · 추정 ROAS '+percent(r.roas)+'</p><p>데일리 순위 '+num(d.rank)+' · 순방문 '+num(d.visits)+' · 실제 CPC '+won(r.cpc)+' · 허용 CPC '+won(r.allowed)+'</p>':'<p>네이버 클릭 '+num(n.clicks)+' · 노출 '+num(n.imp)+'</p>')+(n?'<p>네이버 키워드 ID '+esc(n.id||'미확인')+' · 통검 순위 PC '+num(n.pc)+' / 모바일 '+num(n.mo)+' · 수정 '+esc(n.modified||'미확인')+'</p>':'')+(r.notes?.length?'<ul>'+r.notes.map(x=>'<li>'+esc(x)+'</li>').join('')+'</ul>':'');
+    $('bidRowFacts').innerHTML='<p>'+esc(r.reason)+'</p>'+(d?'<p>클릭 '+num(d.clicks)+' · 신청 '+num(d.conv)+' · 비용 '+won(d.cost)+' · CPA '+won(r.cpa)+' · 추정 ROAS '+percent(r.roas)+'</p><p>데일리 순위 '+num(d.rank)+' · 순방문 '+num(d.visits)+' · 실제 CPC '+won(r.cpc)+' · 허용 CPC '+won(r.allowed)+'</p>':'<p>네이버 클릭 '+num(n.clicks)+' · 노출 '+num(n.imp)+'</p>')+(n?'<p>네이버 키워드 ID '+esc(n.id||'미확인')+' · 통검 순위 PC '+num(n.pc)+' / 모바일 '+num(n.mo)+' · 수정 '+esc(n.modified||'미확인')+'</p>':'')+(r.past?'<p>'+esc(comparison(r))+'</p>':'')+(r.notes?.length?'<ul>'+r.notes.map(x=>'<li>'+esc(x)+'</li>').join('')+'</ul>':'');
     detail.showModal();
   }
   function syncPageChecks(showing){
@@ -150,7 +157,7 @@
     const holds=[...counts].sort((a,b)=>b[1]-a[1]);
     $('bidHolds').innerHTML=holds.length?'<span class="muted">자동 추천 보류 '+num(rows.filter(r=>r.holdCode).length)+'개</span> '+holds.map(([k,n])=>'<button type="button" class="btn sm" data-hold-filter="'+k+'" aria-pressed="'+(holdFilter===k)+'">'+holdLabels[k]+' '+num(n)+'개</button>').join(''):'';
     $('bidHolds').querySelectorAll('[data-hold-filter]').forEach(b=>b.onclick=()=>{const k=b.dataset.holdFilter;holdFilter=holdFilter===k?'':k;filt=holdFilter?'hold':'';$('bidFilter').value=filt;pg=0;sel.clear();paint(true);$('bidHolds').querySelector('[data-hold-filter="'+k+'"]').focus({preventScroll:true});});
-    $('bidWarnings').innerHTML=(blocked?'<p class="bid-warning"><b>CSV 내보내기 잠김:</b> '+esc(p.exportErrors.join(' '))+'</p>':'')+p.errors.filter(m=>!p.exportErrors.includes(m)).map(m=>'<p class="muted">자동 추천: '+esc(m)+'</p>').join('')+(discrep?'<p class="muted">'+num(discrep)+'개 키워드의 클릭수가 자료 간에 달라요. 성과는 데일리 수치만 사용했어요.</p>':'')+(doc.files.previous&&!p.before?'<p class="bid-warning">이전 기간이 비어 있거나 길이가 다르거나 현재와 겹쳐 비교하지 않아요.</p>':'');
+    $('bidWarnings').innerHTML=(blocked?'<p class="bid-warning"><b>CSV 내보내기 잠김:</b> '+esc(p.exportErrors.join(' '))+'</p>':'')+p.errors.filter(m=>!p.exportErrors.includes(m)).map(m=>'<p class="muted">자동 추천: '+esc(m)+'</p>').join('')+(discrep?'<p class="muted">'+num(discrep)+'개 키워드의 클릭수가 자료 간에 달라요. 성과는 데일리 수치만 사용했어요.</p>':'')+(!p.same&&p.dailyDays?'<p class="muted">성과는 데일리리포트만 사용했고, 네이버 파일의 조회 성과는 비교하지 않았어요.</p>':'')+(doc.files.previous?(p.before?'<p class="muted">이전 '+p.priorDays+'일 ↔ 현재 '+p.dailyDays+'일: 노출·클릭·신청·비용은 일평균, CPA·CPC는 각 기간의 실제 총비용과 건수로 계산해요. 기간 길이가 다르면 요일·휴일 구성에 따라 차이가 날 수 있어요.</p>':'<p class="bid-warning">'+esc(p.priorIssue||'이전 날짜가 비어 있거나 현재와 겹쳐 비교하지 않아요.')+'</p>'):'');
     const rr=sortedRows(rowsFiltered()), max=Math.max(1,Math.ceil(rr.length/pageSize));pg=Math.min(pg,max-1);
     const showing=rr.slice(pg*pageSize,(pg+1)*pageSize);
     drawHead();
@@ -164,9 +171,9 @@
       syncPageChecks(showing);controls();
     };
     $('bidRows').querySelectorAll('[data-bid-diag]').forEach(btn=>btn.onclick=()=>{
-      const row=showing[+btn.dataset.bidDiag],s=doc.settings, prior=get('previous').filter(d=>d.kk===(row.d||row.n).kk && (!d.id||d.id===row.n?.id) && (!d.gid||!row.n?.gid||d.gid===row.n.gid));
+      const row=showing[+btn.dataset.bidDiag],s=doc.settings;
       const metric=d=>d?Object.fromEntries(['imp','clicks','visits','conv','cost','value','rank'].map(k=>[k,d[k]])):null;
-      window.BidDiagnosis.open({keyword:(row.d||row.n).kw,device:s.device,current:{from:s.from,to:s.to},prior:s.scopeOK?{from:s.pFrom,to:s.pTo}:null,after:metric(row.d),before:prior.length===1 && result.p.before && s.scopeOK && !result.p.errors.some(e=>e.includes('광고그룹'))?metric(prior[0]):null});
+      window.BidDiagnosis.open({keyword:(row.d||row.n).kw,device:s.device,current:{from:s.from,to:s.to},prior:row.past&&s.scopeOK&&!result.p.exportErrors.length?{from:s.pFrom,to:s.pTo}:null,after:metric(row.d),before:metric(row.past)});
     });
     $('bidRows').querySelectorAll('[data-bid-manual]').forEach(input=>input.oninput=()=>{
       const i=+input.dataset.bidManual,r=showing[i],id=r.n.id;edits.set(id,input.value);serial++;
@@ -200,15 +207,15 @@
     }catch(e){window.toast?.(e.message,'error');}finally{b.disabled=!exportables().length;}
   };
   $('bidTxt').onclick=()=>{
-    const s=doc.settings;const summary=[title(doc),'광고그룹 '+s.group+' · 기기 '+({pc:'PC',mo:'모바일',both:'PC·모바일'}[s.device]||'미입력'),'목표 CPA '+(s.cpa?won(+s.cpa):'미입력'),'성과 기간 '+s.from+' ~ '+s.to+' / 네이버 조회 '+s.nFrom+' ~ '+s.nTo+' / 다운로드 '+s.download,''];
-    for(const r of rowsFiltered())summary.push((r.d?.kw||r.n.kw).replace(/\s+/g,'')+' | '+states[r.state]+(applied.has(r.n?.id)?' · 적용됨':'')+' | '+(r.n?'현재 '+won(r.n.bid)+' · 자동 추천 '+(r.bid==null?'없음':won(r.bid))+' · 최종 '+(R.manualBid(draft(r))==null?'미입력':won(R.manualBid(draft(r))))+' · 승인 '+(applied.has(r.n.id)?won(applied.get(r.n.id)):'없음'):'입찰가 없음')+'\r\n'+r.reason+(r.notes?.length?'\r\n'+r.notes.join('\r\n'):''),'');
+    const s=doc.settings;const summary=[title(doc),'광고그룹 '+s.group+' · 기기 '+({pc:'PC',mo:'모바일',both:'PC·모바일'}[s.device]||'미입력'),'목표 CPA '+(s.cpa?won(+s.cpa):'미입력'),'성과 기간 '+s.from+' ~ '+s.to+' ('+result.p.dailyDays+'일) / 네이버 조회 '+(s.nFrom&&s.nTo?s.nFrom+' ~ '+s.nTo:'미입력')+' / 다운로드 '+s.download,'성과 산출: 데일리리포트만 사용. 네이버 파일은 현재 입찰가·상태 확인용.',''];
+    for(const r of rowsFiltered())summary.push((r.d?.kw||r.n.kw).replace(/\s+/g,'')+' | '+states[r.state]+(applied.has(r.n?.id)?' · 적용됨':'')+' | '+(r.n?'현재 '+won(r.n.bid)+' · 자동 추천 '+(r.bid==null?'없음':won(r.bid))+' · 최종 '+(R.manualBid(draft(r))==null?'미입력':won(R.manualBid(draft(r))))+' · 승인 '+(applied.has(r.n.id)?won(applied.get(r.n.id)):'없음'):'입찰가 없음')+'\r\n'+r.reason+(r.past?'\r\n'+comparison(r):'')+(r.notes?.length?'\r\n'+r.notes.join('\r\n'):''),'');
     dl(new Blob(['\ufeff'+summary.join('\r\n')],{type:'text/plain;charset=utf-8'}),'입찰가_검토.txt');
   };
   window.__BID={show(on){v.classList.toggle('hidden',!on);if(!on)return;for(const id of ['main','banners','tabs'])$(id)?.classList.add('hidden');history.replaceState(null,'',location.pathname+location.search+'#bid');},hide(){v.classList.add('hidden');}};
   function captureTracking(){
     if(!result)throw Error('입찰 조정 분석부터 실행해 주세요.');
     const s=doc.settings,p=R.period(s), groups=[...new Set(get('naver').map(n=>n.gid).filter(Boolean))];
-    if(!p.same||!s.scopeOK||groups.length>1||result.p.errors.some(e=>e.includes('광고그룹')))throw Error('두 파일의 조회 기간, 광고그룹·기기를 맞춘 뒤 저장해 주세요.');
+    if(result.p.exportErrors.length||p.exportErrors.length||groups.length>1)throw Error(result.p.exportErrors[0]||p.exportErrors[0]||'같은 광고그룹의 자료를 넣어 주세요.');
     const base=(n,d,r)=>({kw:d?.kw||n.kw,id:n?.id,bid:n?.bid,approved:applied.get(n?.id)??null,csv:exported.get(n?.id),status:n?.status,state:r?.state,reason:r?[r.reason,...(r.notes||[])].join(' · '):'',metric:d||null});
     const rows=[...result.rows.map(r=>base(r.n,r.d,r)),...result.naverOnly.map(n=>base(n))];
     return window.BidTrackRules.normalize({title:title(doc),group:s.group,gid:groups[0],device:s.device,from:s.from,to:s.to,nFrom:s.nFrom,nTo:s.nTo,download:s.download,target:Number(s.cpa),rows});
