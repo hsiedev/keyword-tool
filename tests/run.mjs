@@ -491,6 +491,20 @@ await test('새 작업 제목: 다섯 화면에 공통 입력 사용 및 공백�
     eq(run({...opts,stableOK:true},[{...ns[0],modified:'2026-11-12T17:00:00Z'},...ns.slice(1)]).rows[0].holdCode,'modified');
     const minimal=B.parseSheet([['키워드','클릭수','총비용(VAT포함)','전환건수'],['검증',30,18000,0]],'daily');eq(minimal.rows[0].value,null);
   });
+  await test('입찰 매칭 미리보기: 다른 파일·꼭 같은 ID·광고그룹 확인·표기 정리',()=>{
+    const no=B.matchPreview(daily,[{...naver[0],kw:'완전히다른키워드'}],cfg.group);
+    eq([no.matched,no.commonKeywords,no.dailyRows,no.naverRows],[0,0,3,1]);eq(no.counts,{absent:3});
+    const [d]=daily,[n]=naver;
+    const equal=B.matchPreview([{...d,kw:'하향 대상\u200b'}],[n],cfg.group);eq(equal.matched,1);
+    eq(B.matchPreview([{...d,kw:'하향-대상'}],[n]).matched,0);
+    const idDiff=B.matchPreview([{...d,id:id(99)}],[n]);eq(idDiff.counts,{idConflict:1});eq(idDiff.matched,0);
+    eq(B.matchPreview([{...d,id:n.id,kw:'다른키워드'}],[n]).counts,{keywordConflict:1});
+    eq(B.matchPreview([{...d,group:'다른 광고그룹'}],[{...n,group:'같은 그룹'}]).counts,{scope:1});
+    eq(B.matchPreview([d],[n,{...n,id:id(99)}]).counts,{naverDuplicate:1});
+    const double=B.matchPreview([d,{...d,id:n.id}],[n]);eq(double.counts,{dailyDuplicate:2});eq(double.matched,0);eq(double.naverOnly.length,1);
+    const ok=B.matchPreview(daily,naver,cfg.group);eq(run().matched,ok.matched);eq(ok.matched,3);
+    eq(B.parseSheet(dData,'daily',cfg.group).keywordColumn,'그룹');
+  });
   await test('입찰: CSV 원본 538바이트 유지 · CP949 · 10,000행 분할과 중복 차단',()=>{
     const t=fs.readFileSync(path.join(TMP,'public','ko_edit_keyword_bid_template.csv'));
     const rows=Array.from({length:10001},(_,i)=>({id:id(i+1),kw:i===0?'롯데카드혜택':'키워드',gid:'',bid:450,before:500}));

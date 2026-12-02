@@ -1,7 +1,7 @@
 // Local Powerlink bid review: source mapping, decision rules, and Naver CSV.
 (() => {
   const text = v => String(v ?? '').trim();
-  const key = v => text(v).normalize('NFKC').toLowerCase().replace(/\s+/g, '');
+  const key = v => text(v).normalize('NFKC').toLowerCase().replace(/[\s\u200b\u2060\ufeff]+/g, '');
   const head = v => key(v).replace(/[\p{P}\p{S}]/gu, '');
   const defs = {
     daily: { kw:['키워드','검색키워드','그룹'], id:['키워드ID'], gid:['광고그룹ID'], group:['광고그룹','광고그룹명'], imp:['노출','노출수'], clicks:['클릭','클릭수'], cost:['비용(VAT별도/마크업 포함)','비용','광고비','총비용(VAT포함)','총비용(VAT별도)','총비용'], visits:['순방문','순방문수'], conv:['신청하기','신청수','신청건수','전환수','전환건수','전환'], value:['추정 실적','추정 전환가치','전환가치'], rank:['순위','평균노출순위'], roas:['ROAS','ROAS(%)'] },
@@ -47,7 +47,7 @@
         out.push({kw,kk,id,gid,group,line:i+1,bid:num(v('bid')),type:text(v('type')), status:text(v('status')),modified:text(v('modified')),imp:metric(v('imp')),clicks:metric(v('clicks')),rank:num(v('rank')) || null, pc:num(v('pc')) || null,mo:num(v('mo')) || null,quality:num(v('quality')),expected:num(v('expected'))});
       }
     }
-    return {rows:out,skipped};
+    return {rows:out,skipped,keywordColumn:text(rows[hi][h.kw])};
   }
   function iso(value) {
     const s=text(value);
@@ -92,29 +92,54 @@
     const m=new Map(); for(const row of rows) if(row[k]) { const g=m.get(row[k])||[]; g.push(row); m.set(row[k],g); } return m;
   }
   const sameScope = (a,b) => (!a.gid || !b.gid || a.gid===b.gid) && (!a.group || !b.group || key(a.group)===key(b.group));
-  function match(d,n) {
+  const matchReasons={
+    absent:'네이버 파일에 같은 키워드가 없어요.',
+    missingId:'데일리의 키워드 ID가 네이버 파일에 없어요.',
+    idConflict:'키워드 문구는 같지만 키워드 ID가 달라요.',
+    keywordConflict:'키워드 ID는 같지만 키워드 문구가 달라요.',
+    scope:'두 행의 광고그룹이 달라요.',
+    dailyDuplicate:'데일리의 키워드 또는 ID가 중복돼요.',
+    naverDuplicate:'네이버 파일의 키워드 또는 ID가 중복돼요.',
+    collision:'같은 네이버 행에 여러 데일리 행이 연결돼요.'
+  };
+  const excludeSubtotal=(rows,scope)=>rows.filter(r=>r.id || r.kk!==key(scope));
+  function matchPreview(daily,n,scope='') {
+    const refresh=r=>{const kk=key(r.kw);return r.kk===kk?r:{...r,kk};};
+    const d=excludeSubtotal(daily.map(refresh),scope);n=n.map(refresh);
     const byId=indexed(n,'id'), byKw=indexed(n,'kk'), did=indexed(d,'id'), dkw=indexed(d,'kk');
-    const used=new Set();
+    const reject=(d,code,related=[])=>({d,code,issue:matchReasons[code],related:related.slice(0,3)});
+    const mixed=new Set([...dkw].filter(([,rows])=>rows.length>1&&rows.some(r=>!r.id)).map(([k])=>k));
     const matches=d.map(x=>{
-      if((x.id && did.get(x.id)?.length>1) || (!x.id && dkw.get(x.kk)?.length>1)) return {d:x,issue:'데일리 중복 행'};
-      const all=x.id ? byId.get(x.id)||[] : byKw.get(x.kk)||[];
+      const names=byKw.get(x.kk)||[];
+      if(mixed.has(x.kk) || (x.id && did.get(x.id)?.length>1)) return reject(x,'dailyDuplicate');
+      const all=x.id ? byId.get(x.id)||[] : names;
+      if(!all.length){
+        if(!x.id)return reject(x,'absent');
+        const sameGroup=names.filter(y=>sameScope(x,y));
+        return sameGroup.length?reject(x,'idConflict',sameGroup):reject(x,names.length?'scope':'missingId',names);
+      }
       const cand=all.filter(y=>sameScope(x,y));
-      if(!cand.length) return {d:x,issue:all.length?'광고그룹 불일치':'네이버 파일에서 미매칭'};
-      if(cand.length!==1 || (cand[0].id && byId.get(cand[0].id)?.length!==1)) return {d:x,issue:'네이버 키워드 또는 ID 중복'};
+      if(!cand.length)return reject(x,'scope',all);
+      if(cand.length!==1 || (cand[0].id && byId.get(cand[0].id)?.length!==1))return reject(x,'naverDuplicate',cand);
       const y=cand[0];
-      if(x.kk!==y.kk) return {d:x,issue:'키워드 ID는 같지만 키워드 문구가 다름'};
-      used.add(y); return {d:x,n:y};
+      if(x.kk!==y.kk)return reject(x,'keywordConflict',cand);
+      return {d:x,n:y};
     });
-    const hits=indexed(matches.filter(x=>x.n).map(x=>({id:x.n.id,x})),'id');
-    for(const {x} of [...hits.values()].filter(a=>a.length>1).flat()) { x.issue='동일 ID에 여러 성과 행이 연결됨'; delete x.n; }
-    return {matches,naverOnly:n.filter(x=>!used.has(x))};
+    const hits=new Map();
+    for(const x of matches)if(x.n){const list=hits.get(x.n)||[];list.push(x);hits.set(x.n,list);}
+    for(const group of hits.values())if(group.length>1)for(const x of group){Object.assign(x,reject(x.d,'collision',[x.n]));delete x.n;}
+    const used=new Set(matches.filter(x=>x.n).map(x=>x.n));
+    const counts={};for(const x of matches)if(x.code)counts[x.code]=(counts[x.code]||0)+1;
+    return {matches, matched:used.size, dailyRows:d.length, naverRows:n.length, commonKeywords:[...dkw.keys()].filter(k=>byKw.has(k)).length,
+      counts, naverOnly:n.filter(x=>!used.has(x))};
   }
   const ratio=(a,b)=>a!=null && b>0 ? a/b:null;
   const pct=x=>Math.round(x*100)+'%';
   const won=x=>Math.round(x).toLocaleString('ko-KR')+'원';
   function evaluate({daily, naver, previous=[], settings}, today) {
     const p=period(settings,today), target=num(settings.cpa), scope=key(settings.group);
-    const d=daily.filter(r=>r.id || r.kk!==scope), dPrev=previous.filter(r=>r.id || r.kk!==scope);
+    const preview=matchPreview(daily,naver,scope), {matches,naverOnly}=preview;
+    const d=matches.map(x=>x.d), dPrev=excludeSubtotal(previous.map(r=>({...r,kk:key(r.kw)})),scope);
     const multi=rows=>['gid','group'].some(k=>new Set(rows.map(x=>key(x[k])).filter(Boolean)).size>1);
     const scopeBad=rows=>rows.some(x=>x.group && key(x.group)!==scope);
     const currentGroups=new Set([...d,...naver].map(x=>key(x.gid)).filter(Boolean));
@@ -125,12 +150,12 @@
       p.priorIssue='이전 파일의 광고그룹이 현재 자료와 달라 비교에서 제외했어요.';
     }
     for(const msg of p.exportErrors) if(!p.errors.includes(msg))p.errors.push(msg);
-    const {matches,naverOnly}=match(d,naver), old=indexed(dPrev,'kk');
+    const old=indexed(dPrev,'kk');
     const total=d.reduce((a,x)=>[a[0]+(x.cost||0),a[1]+(x.visits!=null ? x.visits : 0),a[2]+(x.visits!=null ? x.clicks||0 : 0)], [0,0,0]);
-    const rows=matches.map(({d,n,issue})=>{
+    const rows=matches.map(({d,n,issue,code,related})=>{
       const cpa=ratio(d.cost,d.conv), roas=ratio(d.value,d.cost), cpc=ratio(d.cost,d.clicks), allowed=target && d.conv>0 ? target*d.conv/d.clicks : null;
       const visit=ratio(d.visits,d.clicks), rest=ratio(total[1]-(d.visits||0),total[2]-(d.visits!=null?d.clicks||0:0));
-      const notes=[]; const stats={d,n,cpa,roas,cpc,allowed:Number.isFinite(allowed)?allowed:null,notes};
+      const notes=[]; const stats={d,n,cpa,roas,cpc,allowed:Number.isFinite(allowed)?allowed:null,notes,matchCode:code,matchRelated:related};
       const hold=(holdCode,reason,block=false)=>({...stats,state:'hold',holdCode,reason,editBlock:block?reason:''});
       const keep=reason=>({...stats,state:'keep',reason});
       if(d.cost>0 && total[0]>0 && d.cost/total[0]>=0.2) notes.push('비용 집중: 데일리 전체 비용의 '+pct(d.cost/total[0]));
@@ -175,7 +200,7 @@
       if(cpa<=target) return keep('CPA가 목표 안이에요. 같은 기준으로 확인된 순위 하락이 없다면 현재 입찰가를 유지해요.');
       return keep('목표 CPA를 넘었지만 충분한 표본과 조정 기준을 둘 다 충족하지 않았어요.');
     });
-    return {rows,naverOnly,p, discrep:p.same?rows.filter(({d,n})=>n && d.clicks!=null && n.clicks!=null && d.clicks!==n.clicks).length:0, matched:rows.filter(x=>x.n).length};
+    return {rows,naverOnly,p, discrep:p.same?rows.filter(({d,n})=>n && d.clicks!=null && n.clicks!=null && d.clicks!==n.clicks).length:0, matched:preview.matched};
   }
   let cp;
   function encode949(s) {
@@ -218,7 +243,7 @@
     const n=manualBid(value);
     return n===row.n.bid?null:n;
   }
-  const api={header,parseSheet,period,evaluate,csvFiles,bidOK,dayKst,manualBid,canEdit,finalBid};
+  const api={header,parseSheet,period,evaluate,matchPreview,matchReasons,csvFiles,bidOK,dayKst,manualBid,canEdit,finalBid};
   if(typeof module==='object' && module.exports) module.exports=api;
   else window.BidRules=api;
 })();

@@ -13,7 +13,7 @@
   v.id='bidView'; v.className='hidden';
   const source=k=>'<div class="card bid-source"><h3>'+labels[k]+'</h3><div class="drop"><label class="ext">파일 선택<input id="bidFile-'+k+'" type="file" accept=".xlsx,.xlsm,.csv,.tsv" hidden></label><span class="muted"> · 엑셀 / CSV</span></div><details><summary>엑셀 표 붙여넣기</summary><label class="muted" for="bidPaste-'+k+'">머리글을 포함해 붙여넣으세요.</label><textarea id="bidPaste-'+k+'" class="inp" rows="3"></textarea><button type="button" class="btn sm" id="bidRead-'+k+'">붙여넣기 읽기</button></details><p class="muted bid-source-status" id="bidInfo-'+k+'" role="status"></p><label id="bidSheetBox-'+k+'" class="hidden">시트 <select class="hsel" id="bidSheet-'+k+'"></select></label><button type="button" class="btn sm hidden" id="bidRemove-'+k+'">자료 빼기</button></div>';
   const date=(id,label)=>'<label>'+label+'<input class="inp" id="bid-'+id+'" type="date"></label>';
-  v.innerHTML='<div class="ai-wrap"><aside id="bidSide" class="side"></aside><main class="ai-main bid-main"><div class="sec bid-track-nav" aria-label="입찰 화면 선택"><button type="button" class="btn pri" id="bidReviewTab" aria-pressed="true">입찰 조정</button> <button type="button" class="btn" id="bidTrackTab" aria-pressed="false">입찰가 트래킹</button></div><div id="bidTrackPane" class="hidden"></div><div id="bidReviewPane"><div class="sec"><h2>키워드 입찰가 조정</h2><p class="muted">광고그룹 하나씩 검토해요. 파일은 이 브라우저에서만 처리하고, 네이버에 자동 업로드하지 않아요.</p>'+window.WorkTitle.field('bidTitle')+'<div class="grid g2">'+source('daily')+source('naver')+'</div>'
+  v.innerHTML='<div class="ai-wrap"><aside id="bidSide" class="side"></aside><main class="ai-main bid-main"><div class="sec bid-track-nav" aria-label="입찰 화면 선택"><button type="button" class="btn pri" id="bidReviewTab" aria-pressed="true">입찰 조정</button> <button type="button" class="btn" id="bidTrackTab" aria-pressed="false">입찰가 트래킹</button></div><div id="bidTrackPane" class="hidden"></div><div id="bidReviewPane"><div class="sec"><h2>키워드 입찰가 조정</h2><p class="muted">광고그룹 하나씩 검토해요. 파일은 이 브라우저에서만 처리하고, 네이버에 자동 업로드하지 않아요.</p>'+window.WorkTitle.field('bidTitle')+'<div class="grid g2">'+source('daily')+source('naver')+'</div><div id="bidMatchPreview" class="card bid-step bid-match-preview hidden" tabindex="-1" aria-labelledby="bidMatchTitle"></div>'
     +'<div class="card bid-step"><h3>분석 기준</h3><div class="bid-fields"><label>광고그룹 이름<input class="inp" id="bid-group" placeholder="예: 광고그룹 이름" maxlength="150"></label><label>기기<select class="inp" id="bid-device"><option value="">선택</option><option value="pc">PC</option><option value="mo">모바일</option><option value="both">PC·모바일 합산</option></select></label><label>목표 CPA (원)<input class="inp" id="bid-cpa" type="number" min="1" step="1" placeholder="예: 6500"></label></div><p class="muted">보고서의 비용 기준(VAT·마크업 포함 여부)과 같은 기준의 목표 CPA를 입력하세요.</p>'
     +'<fieldset><legend>데일리리포트 성과 기간</legend><div class="bid-fields">'+date('from','성과 시작일')+date('to','성과 종료일')+'</div></fieldset><fieldset><legend>네이버 파일</legend><div class="bid-fields">'+date('nFrom','조회 시작일')+date('nTo','조회 종료일')+date('download','다운로드일')+'</div><p class="muted">네이버 파일은 현재 입찰가·상태를 읽는 용도예요. 조회 기간이 데일리와 달라도 되고, 모르면 시작일·종료일 둘 다 비워 두세요. 다운로드일은 필수예요.</p></fieldset><label class="bid-check"><input id="bid-scopeOK" type="checkbox"> 두 파일이 같은 광고그룹·기기 기준임을 확인했어요.</label><label class="bid-check"><input id="bid-stableOK" type="checkbox"> 수정시각이 없는 행: 성과 시작일부터 파일 다운로드일까지 입찰·노출 설정 변경이 없었음을 별도로 확인했어요. (선택)</label><div id="bidPeriod" class="muted" role="status"></div>'
     +'<details class="bid-step" id="bidOptional"><summary>이전 기간과 비교 (선택 · 순위 하락 확인 및 상향 판단)</summary><p class="muted">같은 그룹·기기에서 현재와 겹치지 않는 이전 데일리리포트를 넣으세요. 일수가 다르면 노출·클릭·신청·비용을 일평균으로 비교해요.</p><div class="bid-fields">'+date('pFrom','이전 시작일')+date('pTo','이전 종료일')+'</div>'+source('previous')+'</details></div><div class="bid-tools"><button type="button" class="btn pri" id="bidRun">입찰 조정 분석</button><span role="status" id="bidStatus" class="muted"></span></div></div>'
@@ -39,7 +39,7 @@
   }
   function invalidate(){ if(result) say('입력값이 바뀌었어요. 다시 분석하면 새 변경안이 나와요.'); serial++; result=null; pg=0; sel.clear(); applied.clear(); exported.clear(); edits.clear(); $('bidResults').classList.add('hidden'); }
   function resetStable(){ node('','stableOK').checked=false; doc.settings.stableOK=false; }
-  for(const k of keys) node('',k).addEventListener('input',()=>{if(['group','device','from','to','download','nFrom','nTo','scopeOK'].includes(k))resetStable();readForm();invalidate();paintPeriod();});
+  for(const k of keys) node('',k).addEventListener('input',()=>{if(['group','device','from','to','download','nFrom','nTo','scopeOK'].includes(k))resetStable();readForm();invalidate();paintPeriod();if(k==='group')paintMatch();});
   $('bidTitle').oninput=readForm;
   function paintFile(k){
     const f=doc.files[k], t=node('Sheet',k), busy=loads[k]?.busy;
@@ -48,22 +48,41 @@
     t.replaceChildren(); if(f){f.sheets.forEach((s,i)=>t.add(new Option(s.name,i)));t.value=f.selected;}
     $('bidRun').disabled=Object.values(loads).some(x=>x.busy);
   }
+  const descriptions={absent:'키워드 없음',missingId:'ID 없음',idConflict:'ID 다름',keywordConflict:'ID·키워드 불일치',scope:'광고그룹 다름',dailyDuplicate:'데일리 중복',naverDuplicate:'네이버 중복',collision:'여러 행이 같은 ID에 연결'};
+  function paintMatch(){
+    const box=$('bidMatchPreview'), d=doc.files.daily, n=doc.files.naver;
+    const visible=d&&n;
+    box.classList.toggle('hidden',!visible);
+    if(!visible){box.replaceChildren();return null;}
+    const p=R.matchPreview(get('daily'),get('naver'),doc.settings.group);
+    const busy=loads.daily?.busy||loads.naver?.busy;
+    const files=[d,n].map(f=>{
+      const sheet=f.sheets[f.selected];
+      return esc(f.name)+(f.sheets.length>1?' ['+esc(sheet.name)+']':'')+(sheet.keywordColumn?' · '+esc(sheet.keywordColumn)+' 열':'');
+    }).join(' ↔ ');
+    const ambiguous=p.commonKeywords||Object.keys(p.counts).some(k=>!['absent','missingId'].includes(k));
+    const guide=!p.dailyRows?'데일리리포트에 연결할 키워드 행이 없어요. 광고그룹 소계가 아니라 키워드별 성과가 있는 자료를 넣으세요.':!p.matched?(ambiguous?'키워드 문구·ID·광고그룹이 서로 다르거나 행이 중복되면 연결하지 않아요. 아래 사유를 확인해 주세요.':'두 파일에 공통 키워드가 없어요. 날짜를 맞춰도 해결되지 않아요. 데일리와 같은 광고그룹의 네이버 키워드 파일을 다시 선택하세요.'):'매칭된 키워드만 변경 후보가 될 수 있어요. 추천 여부는 성과와 수정 기록을 별도로 확인해요.';
+    const count=Object.entries(p.counts).map(([k,n])=>descriptions[k]+' '+num(n)+'개').join(' · ');
+    box.classList.toggle('bid-match-failed',!p.matched&&!busy);
+    box.innerHTML='<h3 id="bidMatchTitle">키워드 매칭 미리보기</h3><p class="bid-match-count" role="status">'+(busy?'새 자료 확인 중…':'<b>매칭 '+num(p.matched)+'개</b> / 데일리 '+num(p.dailyRows)+'개 · 네이버 '+num(p.naverRows)+'개'+(p.naverOnly.length?' (네이버에만 있거나 미연결 '+num(p.naverOnly.length)+'개)':''))+'</p><p class="muted">'+files+'</p><p>'+esc(guide)+'</p>'+(count?'<details><summary>연결하지 않은 이유: '+esc(count)+'</summary><ul>'+p.matches.filter(x=>x.code).slice(0,5).map(x=>'<li>'+esc(x.d.kk)+' (데일리 '+num(x.d.line)+'행): '+esc(x.issue)+'</li>').join('')+'</ul></details>':'');
+    return p;
+  }
   async function load(k, getSheets, name){
-    const token={busy:true}; loads[k]=token; paintFile(k);
+    const token={busy:true}; loads[k]=token; paintFile(k); if(k!=='previous')paintMatch();
     try {
       const sheets=await getSheets(); if(loads[k]!==token)return;
       const kind=k==='naver'?'naver':'daily', found=[]; let issue='';
-      for(const s of sheets) { try { const p=R.parseSheet(s.rows,kind); if(p?.rows.length)found.push({name:s.name, rows:p.rows}); } catch(e) {issue=e.message;} }
+      for(const s of sheets) { try { const p=R.parseSheet(s.rows,kind); if(p?.rows.length)found.push({name:s.name, rows:p.rows, keywordColumn:p.keywordColumn}); } catch(e) {issue=e.message;} }
       if(!found.length) throw Error(issue|| (kind==='naver'?'키워드·키워드 ID·입찰가·상태 머리글과 데이터가 필요해요.':'키워드(또는 그룹)·클릭·비용·신청/전환 머리글과 데이터가 필요해요. 추정 실적은 선택이에요.'));
       doc.files[k]={sheets:found,selected:0,name}; if(k!=='previous')resetStable(); invalidate();
     }catch(e){if(loads[k]===token)token.error=e.message+(doc.files[k]?' 기존에 넣은 자료를 유지했어요.':'');}
-    finally{if(loads[k]===token){token.busy=false;paintFile(k);}}
+    finally{if(loads[k]===token){token.busy=false;paintFile(k);if(k!=='previous')paintMatch();}}
   }
   for(const k in labels) {
     node('File',k).onchange=e=>{const f=e.target.files[0]; e.target.value=''; if(f)load(k,()=>{if(f.size>30*1024*1024)throw Error('30MB 이하 파일로 나눠서 넣어 주세요.');return window.XlsxLite.readFile(f,{raw:true,csvHeader:r=>R.header(r,k==='naver'?'naver':'daily')});},f.name);};
     node('Read',k).onclick=()=>{const box=node('Paste',k), str=box.value; if(!str.trim()){node('Info',k).textContent='머리글과 데이터를 먼저 붙여넣으세요.';return;} load(k,()=>{if(str.length>15000000)throw Error('붙여넣기 데이터가 너무 커요. 파일로 넣어 주세요.'); return [{name:'붙여넣은 표',rows:window.XlsxLite.parseTsv(str,{raw:true})}];},'붙여넣은 표');};
-    node('Sheet',k).onchange=e=>{doc.files[k].selected=+e.target.value;if(k!=='previous')resetStable();invalidate();paintFile(k);};
-    node('Remove',k).onclick=()=>{delete doc.files[k];delete loads[k]; if(k!=='previous')resetStable(); node('Paste',k).value='';invalidate();paintFile(k);};
+    node('Sheet',k).onchange=e=>{doc.files[k].selected=+e.target.value;if(k!=='previous')resetStable();invalidate();paintFile(k);if(k!=='previous')paintMatch();};
+    node('Remove',k).onclick=()=>{delete doc.files[k];delete loads[k]; if(k!=='previous')resetStable(); node('Paste',k).value='';invalidate();paintFile(k);if(k!=='previous')paintMatch();};
   }
   function openDB(){return new Promise((ok,no)=>{const r=indexedDB.open('kt-bid-review',1);r.onupgradeneeded=()=>r.result.createObjectStore('cases',{keyPath:'id'});r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error);});}
   async function dbCall(mode,fn){const db=await openDB();try{return await new Promise((ok,no)=>{const tx=db.transaction('cases',mode);const r=fn(tx.objectStore('cases'));tx.oncomplete=()=>ok(r.result);tx.onerror=()=>no(tx.error);tx.onabort=()=>no(tx.error);});}finally{db.close();}}
@@ -82,11 +101,17 @@
     $('bidSide').querySelectorAll('[data-case]').forEach(b=>b.onclick=async()=>{ const token=++opening; try{const saved=await dbCall('readonly',s=>s.get(b.dataset.case));if(saved&&token===opening){showTrack(false);useDoc(saved);run(false);}}catch{say('검토 내역을 열지 못했어요.');}});
     $('bidSide').querySelectorAll('[data-case-del]').forEach(b=>b.onclick=async()=>{if(!await window.uiConfirm('이 입찰 검토 내역을 이 브라우저에서 삭제할까요?'))return;try{const id=b.dataset.caseDel;await dbCall('readwrite',s=>s.delete(id));await touchMeta(m=>m.filter(x=>x.id!==id));if(doc.id===id)reset();await listCases();}catch{say('검토 내역을 삭제하지 못했어요.');}});
   }
-  function useDoc(d){doc=d;loads={};invalidate();writeForm();paintPeriod();for(const k in labels){node('Paste',k).value='';paintFile(k);} $('bidOptional').open=!!(doc.files.previous||doc.settings.pFrom||doc.settings.pTo); filt='';query='';holdFilter='';sortCol='';sortDir=1;$('bidFilter').value='';$('bidSearch').value='';say('');paintSide();}
+  function useDoc(d){doc=d;loads={};invalidate();writeForm();paintPeriod();for(const k in labels){node('Paste',k).value='';paintFile(k);} paintMatch(); $('bidOptional').open=!!(doc.files.previous||doc.settings.pFrom||doc.settings.pTo); filt='';query='';holdFilter='';sortCol='';sortDir=1;$('bidFilter').value='';$('bidSearch').value='';say('');paintSide();}
   function reset(){opening++;showTrack(false);useDoc(fresh());return '새 입찰 검토를 열었어요. 저장한 내역은 그대로 있어요.';}
   window.__RESET_bid=reset;
   function run(save=true){
     readForm(); if(!get('daily').length||!get('naver').length){say('데일리리포트와 네이버 키워드 파일을 모두 넣어 주세요.');return;}
+    const preview=paintMatch();
+    if(!preview?.matched){
+      say('연결된 키워드가 없어 분석하지 않았어요. 위의 매칭 미리보기를 확인해 주세요.');
+      if(save)$('bidMatchPreview').focus();
+      return;
+    }
     invalidate(); result=R.evaluate({daily:get('daily'),naver:get('naver'),previous:get('previous'),settings:doc.settings}); say(''); paint();
     if(save){doc.at=Date.now(); const saved=doc, rev=serial; dbCall('readwrite',s=>s.put(saved)).then(()=>touchMeta(m=>[metaOf(saved),...m.filter(x=>x.id!==saved.id)])).then(listCases).catch(()=>{if(rev===serial)say('이 브라우저에 내역을 저장하지 못했어요. 이번 결과는 계속 사용할 수 있어요.');});}
   }
@@ -128,7 +153,7 @@
   function renderRow(r,i){
     const {d,n}=r, id=n?.id, label=states[r.state], kw=esc((d?.kw||n.kw).replace(/\s+/g,''));
     const edit=R.canEdit(r), choice=canApply(r), value=edit?draft(r):'', invalid=Boolean(value&&R.manualBid(value)==null);
-    const short=r.holdCode?holdLabels[r.holdCode]:r.state==='down'?(d?.conv===0?'신청 없이 비용 누적':'CPA 기준 초과'):r.state==='up'?'순위 하락 확인':r.state==='hold'?'데일리 미매칭':'';
+    const short=r.matchCode?descriptions[r.matchCode]:r.holdCode?holdLabels[r.holdCode]:r.state==='down'?(d?.conv===0?'신청 없이 비용 누적':'CPA 기준 초과'):r.state==='up'?'순위 하락 확인':r.state==='hold'?'데일리 미매칭':'';
     const price=edit?'<input id="bidManual-'+i+'" data-bid-manual="'+i+'" class="inp bid-manual" type="text" inputmode="numeric" autocomplete="off" maxlength="7" placeholder="직접 입력" value="'+esc(value)+'" aria-label="'+kw+' 최종 입찰가 (원)" aria-invalid="'+invalid+'" title="70~100,000원 · 10원 단위">':'<span class="muted" title="'+esc(r.editBlock||r.reason)+'">변경 제외</span>';
     return '<tr><td class="bid-pick-cell">'+(edit?'<input type="checkbox" data-bid-id="'+esc(id)+'" '+(sel.has(id)?'checked ':'')+(choice?'':'disabled ')+'aria-label="'+kw+' 변경 선택">':'–')+'</td><td class="l bid-key-cell"><b title="'+kw+'">'+kw+'</b></td><td>'+won(n?.bid)+'</td><td>'+(r.bid==null?'없음':won(r.bid))+'</td><td>'+price+'</td><td><output class="bid-delta '+(invalid?'bid-invalid':'muted')+'" data-bid-amount="'+i+'" '+(edit?'for="bidManual-'+i+'"':'')+'>'+esc(edit?deltaCell(r,value):'–')+'</output></td><td class="l" title="'+esc(r.reason)+'"><span class="bid-pill">'+label+'</span>'+(short?' <small class="muted">'+esc(short)+'</small>':'')+'<small class="bid-approved" data-bid-mark="'+i+'">'+(applied.has(id)?' · 적용됨':'')+'</small></td><td>'+num(d?.clicks)+'</td><td>'+num(d?.conv)+'</td><td>'+won(d?.cost)+'</td><td>'+(r.cpa==null?'–':won(r.cpa))+'</td><td class="l"><button type="button" class="btn sm" data-bid-facts="'+i+'" aria-label="'+kw+' 근거 보기">근거</button> <button type="button" class="btn sm" data-bid-diag="'+i+'" aria-label="'+kw+' AI 진단">AI 진단</button></td></tr>';
   }
@@ -139,7 +164,7 @@
   }
   function showFacts(r){
     const {d,n}=r;$('bidRowTitle').textContent=(d||n).kw.replace(/\s+/g,'');
-    $('bidRowFacts').innerHTML='<p>'+esc(r.reason)+'</p>'+(d?'<p>클릭 '+num(d.clicks)+' · 신청 '+num(d.conv)+' · 비용 '+won(d.cost)+' · CPA '+won(r.cpa)+' · 추정 ROAS '+percent(r.roas)+'</p><p>데일리 순위 '+num(d.rank)+' · 순방문 '+num(d.visits)+' · 실제 CPC '+won(r.cpc)+' · 허용 CPC '+won(r.allowed)+'</p>':'<p>네이버 클릭 '+num(n.clicks)+' · 노출 '+num(n.imp)+'</p>')+(n?'<p>네이버 키워드 ID '+esc(n.id||'미확인')+' · 통검 순위 PC '+num(n.pc)+' / 모바일 '+num(n.mo)+' · 수정 '+esc(n.modified||'미확인')+'</p>':'')+(r.past?'<p>'+esc(comparison(r))+'</p>':'')+(r.notes?.length?'<ul>'+r.notes.map(x=>'<li>'+esc(x)+'</li>').join('')+'</ul>':'');
+    $('bidRowFacts').innerHTML='<p>'+esc(r.reason)+'</p>'+(d?'<p>클릭 '+num(d.clicks)+' · 신청 '+num(d.conv)+' · 비용 '+won(d.cost)+' · CPA '+won(r.cpa)+' · 추정 ROAS '+percent(r.roas)+'</p><p>데일리 순위 '+num(d.rank)+' · 순방문 '+num(d.visits)+' · 실제 CPC '+won(r.cpc)+' · 허용 CPC '+won(r.allowed)+'</p>':'<p>네이버 클릭 '+num(n.clicks)+' · 노출 '+num(n.imp)+'</p>')+(n?'<p>네이버 키워드 ID '+esc(n.id||'미확인')+' · 통검 순위 PC '+num(n.pc)+' / 모바일 '+num(n.mo)+' · 수정 '+esc(n.modified||'미확인')+'</p>':'')+(r.matchRelated?.length?'<p>네이버의 관련 행: '+r.matchRelated.map(x=>num(x.line)+'행 '+esc(x.kk)).join(' · ')+'</p>':'')+(r.past?'<p>'+esc(comparison(r))+'</p>':'')+(r.notes?.length?'<ul>'+r.notes.map(x=>'<li>'+esc(x)+'</li>').join('')+'</ul>':'');
     detail.showModal();
   }
   function syncPageChecks(showing){
