@@ -20,7 +20,7 @@
     question: '검색한 사람에게 묻는 질문형으로', soft: '부담 없이 부드러운 말투로', cta: '마지막에 상담·계산·가입 같은 행동을 부르게',
   };
 
-  const H = { list: [], cur: null, cache: new Map(), err: '' };
+  const H = { list: [], cur: null, cache: new Map(), err: '', ready: null, revision: 0 };
   const C = { busy: '', ctrl: null, filter: 'all', issuesOnly: false, sel: new Set(), preview: false, compBusy: false };
   const defaultForm = () => ({ ch: 'pl', format: 'pl_ad', brand: { name: '', site: '', url: '', product: '', usp: '', facts: '', tone: '' }, keywords: '', angles: ['가격·혜택', '불안 해소', '질문형'], perAngle: RC().perAngle || 3, extra: '', refs: '' });
   const newDoc = () => ({ id: uid(), name: '새 카피', custom: false, pinned: false, createdAt: Date.now(), updatedAt: Date.now(), form: defaultForm(), items: [], rejected: [], comp: null, draft: true });
@@ -40,6 +40,7 @@
   function save(now) {
     const d = D();
     if (!d) return;
+    H.revision++;
     d.updatedAt = Date.now();
     if (d.draft && !d.custom && !d.items.length && !F().keywords.trim() && !F().brand.name.trim()) { drawSide(); return; }
     clearTimeout(saveT);
@@ -61,8 +62,19 @@
     try { const j = await (await fetch('/api/copy-projects')).json(); if (j.error) throw new Error(j.error); H.list = j.list || []; H.err = ''; }
     catch (e) { H.err = '내역을 읽지 못했어요 (서버를 다시 시작하면 생겨요)'; }
     drawSide();
+    return !H.err;
   }
-  async function open(id) {
+  function restoreList() {
+    if (H.ready) return;
+    const draft = D(), revision = H.revision;
+    const unchanged = () => D() === draft && H.revision === revision && !C.busy;
+    H.ready = loadList().then(async ok => {
+      if (!ok) { H.ready = null; return; }
+      const last = localStorage.getItem('copyCur');
+      if (last && unchanged() && H.list.some(m => m.id === last)) await open(last, unchanged);
+    });
+  }
+  async function open(id, canApply = () => true) {
     if (H.cur?.id === id) return;
     if (C.busy) return toast('작업이 끝난 뒤에 바꿔주세요', 'info');
     let d = H.cache.get(id);
@@ -70,6 +82,7 @@
       try { const j = await (await fetch('/api/copy-projects?id=' + encodeURIComponent(id))).json(); if (j.error) throw new Error(j.error); d = j.doc; H.cache.set(id, d); }
       catch (e) { return toast('불러오지 못했어요: ' + e.message, 'err'); }
     }
+    if (!canApply()) return;
     d.form = { ...defaultForm(), ...(d.form || {}), brand: { ...defaultForm().brand, ...(d.form?.brand || {}) } };
     d.items = d.items || []; d.rejected = d.rejected || [];
     H.cur = d; C.sel = new Set();
@@ -394,6 +407,11 @@ ${window.WorkTitle.field('cpTitle')}
       return;
     }
     if (!vis.length) { box.innerHTML = '<div class="cp-empty muted">조건에 맞는 카피가 없어요</div>'; return; }
+    if (C.preview && !window.__MOCK && !C.previewLoading && !$('#copyView').classList.contains('hidden')) {
+      C.previewLoading = window.__LAYOUT.ensureView('mock').then(() => {
+        if (window.__MOCK && C.preview) drawList();
+      }).catch(() => toast('광고 미리보기를 불러오지 못했어요.', 'err')).finally(() => { C.previewLoading = null; });
+    }
     // 형식 → 각도 순서로 묶기
     const groups = new Map();
     for (const it of vis) { const g = it.format + '|' + (it.angle || '기타'); if (!groups.has(g)) groups.set(g, []); groups.get(g).push(it); }
@@ -503,10 +521,18 @@ ${window.WorkTitle.field('cpTitle')}
     const item=D()&&byId(card.dataset.id);
     return item && !C.busy ? [{label:'이 카피 삭제',run:()=>removeCopyItems([item])}] : [];
   });
-  function toMock(items) {
-    if (!window.__MOCK?.addFromCopy) return toast('광고 목업 도구가 준비되지 않았어요', 'err');
-    const r = window.__MOCK.addFromCopy(items.map((it) => ({ format: it.format, f: { ...it.f } })), { ...F().brand }, kwList()[0] || '');
-    toast(r.msg, r.ok ? 'ok' : 'err');
+  async function toMock(items) {
+    if (C.sendingMock) return;
+    const rows = items.map(it => ({ format: it.format, f: { ...it.f } }));
+    const brand = { ...F().brand }, keyword = kwList()[0] || '';
+    C.sendingMock = true;
+    try {
+      await window.__LAYOUT.ensureView('mock');
+      const r = await window.__MOCK.addFromCopy(rows, brand, keyword);
+      toast(r.msg, r.ok ? 'ok' : 'err');
+    } catch {
+      toast('광고 목업 도구를 불러오지 못했어요. 다시 눌러 주세요.', 'err');
+    } finally { C.sendingMock = false; }
   }
 
   // ---------------------------------------------------------------- AI 호출 (스트림)
@@ -764,7 +790,7 @@ ${window.WorkTitle.field('cpTitle')}
       $('#main').classList.add('hidden'); $('#banners').classList.add('hidden'); $('#tabs').classList.add('hidden');
       history.replaceState(null, '', location.pathname + location.search + '#copy');
       refreshAI();
-      if (!H.list.length) loadList();
+      restoreList();
       if (D()) drawAll();
     }
   }
@@ -784,6 +810,7 @@ ${window.WorkTitle.field('cpTitle')}
   // 다른 화면에서 키워드를 들고 들어오기 (분석 화면 [카피 만들기])
   window.__COPY = {
     fromKeyword(kw, opts = {}) {
+      H.revision++;
       if (!H.cur || H.cur.items.length || H.cur.form.keywords.trim()) H.cur = newDoc();
       F().keywords = kw;
       if (opts.ch) { F().ch = opts.ch; F().format = Object.keys(S.FORMATS).find((k) => S.FORMATS[k].ch === opts.ch); }
@@ -798,12 +825,7 @@ ${window.WorkTitle.field('cpTitle')}
     C.preview = localStorage.getItem('copyPreview') === '1';
     H.cur = newDoc();
     ['aiView', 'dupView', 'bulkView', 'main'].forEach((id) => { const el = document.getElementById(id); if (el) watch.observe(el, { attributes: true, attributeFilter: ['class'] }); });
-    loadList().then(() => {
-      const last = localStorage.getItem('copyCur');
-      if (last && H.list.some((m) => m.id === last)) open(last); else drawAll();
-    });
     drawAll();
-    if (location.hash === '#copy') setTimeout(() => (window.__LAYOUT?.go ? window.__LAYOUT.go('copy') : showCopy(true)), 0);
   }
   // 카피 생성 · 다시 쓰기 중에 탭을 닫으려 하면 한 번 묻기
   addEventListener('beforeunload', (e) => { if (C.busy) { e.preventDefault(); e.returnValue = ''; } });

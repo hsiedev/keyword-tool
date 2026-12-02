@@ -1163,7 +1163,10 @@ function reportPrint() {
   setTimeout(() => window.print(), 50);
 }
 $('#rptHtml').onclick = reportHtml;
-$('#toCopy').onclick = () => STATE && window.__COPY?.fromKeyword(STATE.keyword);
+$('#toCopy').onclick = async () => {
+  const keyword = STATE?.keyword;
+  if (keyword && await window.__LAYOUT?.go('copy')) window.__COPY?.fromKeyword(keyword);
+};
 $('#rptPrint').onclick = reportPrint;
 
 /* ---------------------------------------------------------------- 탭 활성화 */
@@ -1195,9 +1198,7 @@ fetch('/api/config').then((r) => r.json()).then((c) => { if (!c.hasAd && !c.hasO
 <script src="dedup.js"></script>
 <script src="bulk.js"></script>
 <script src="settings.js"></script>
-<script src="copy-spec.js"></script>
-<script src="copy.js"></script>
-<script src="admock.js"></script>
+<!-- 카피·광고 목업 스크립트는 해당 화면을 열 때 layout.js에서 불러옴 -->
 <script src="pl-columns.js"></script>
 <script src="pl-track.js"></script>
 <script src="pl.js"></script>

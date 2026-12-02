@@ -91,7 +91,7 @@
     remote = { bulk: b.list || [], pl: p.jobs || [], at: Date.now() };
     return remote;
   }
-  const NAV = [['analyze', '키워드 분석'], ['kt', '키워드 도구'], ['ai', 'AI 키워드 생성기'], ['dup', '키워드 중복 검사'], ['bulk', '대량 분석'], ['pl', '파워링크 분석기'], ['bid', '키워드 입찰가 조정'], ['copy', 'AI 카피 생성기'], ['mock', '광고 목업']];
+  const NAV = [['analyze', '키워드 분석'], ['kt', '키워드 도구'], ['ai', 'AI 키워드 생성기'], ['dup', '키워드 중복 검사'], ['bulk', '대량 분석'], ['pl', '파워링크 분석기'], ['bid', '키워드 입찰가 조정'], ['terms', '검색어 검토함'], ['copy', 'AI 카피 생성기'], ['mock', '광고 목업']];
   function items() {
     const out = [];
     for (const [v, n] of NAV) out.push({ g: '메뉴', t: n, sub: '열기', run: () => go(v) });

@@ -1,5 +1,5 @@
 // 파워링크 순위 추적 화면 (파워링크 분석기 왼쪽 '순위 추적')
-// - 확인은 서버(powerlink-track.mjs)가 계속 함. 이 화면은 5초마다 상태를 읽어 보여주기만 함 → 탭을 닫아도 추적은 계속
+// - 확인은 서버(powerlink-track.mjs)가 계속 함. 화면이 보일 때만 5초마다 선택한 추적 상태를 읽음 → 탭을 닫아도 추적은 계속
 // - 알림: 어느 메뉴에 있든 15초마다 새 알림을 확인해서 화면 알림 + 윈도 알림 (추적마다 켜고 끄기)
 (function () {
   const $ = (s, r = document) => r.querySelector(s);
@@ -19,49 +19,83 @@
   const RANGES = [['1h', '1시간'], ['3h', '3시간'], ['today', '오늘'], ['7d', '7일'], ['30d', '30일']];
 
   const S = { list: [], sel: localStorage.getItem('pltSel') || '', row: '', range: localStorage.getItem('pltRange') || 'today', edit: null,
-    pause: 0, onCount: 0, onKw: 0, root: null, loaded: false, pts: null, ptsKey: '', busy: false,
+    pause: 0, onCount: 0, onKw: 0, root: null, loaded: false, pts: null, ptsKey: '', detail: null, revision: '', redraw: true,
     pick: new Set(), posN: localStorage.getItem('pltPosN') || 't', hold: 0 }; // pick = 체크한 키워드, posN = 평균 입찰가 볼 순위('t' = 목표 순위), hold = 화살표 누르는 동안 다시 그리기 멈춤
-  const api = async (url, body) => {
-    const r = await fetch(url, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : { cache: 'no-store' });
+  const api = async (url, body, signal) => {
+    const r = await fetch(url, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : { cache: 'no-store', signal });
     if (r.status === 404 && !(r.headers.get('content-type') || '').includes('json')) throw new Error('서버를 다시 시작해야 순위 추적을 쓸 수 있어요 (상단 [서버 다시 시작])');
     let j; try { j = await r.json(); } catch { throw new Error('서버를 다시 시작해야 순위 추적을 쓸 수 있어요 (상단 [서버 다시 시작])'); }
     if (!r.ok || j.error) throw new Error(j.error || '서버 오류 ' + r.status);
     return j;
   };
-  const cur = () => S.list.find((t) => t.id === S.sel) || S.list[0] || null;
-  const visible = () => !!S.root?.isConnected && !$('#plView')?.classList.contains('hidden');
+  const cur = () => S.detail?.id === S.sel ? S.detail : null;
+  const visible = () => !document.hidden && !!S.root?.isConnected && !$('#plView')?.classList.contains('hidden');
+  function select(id) {
+    if (S.sel === id) return;
+    S.sel = id; localStorage.setItem('pltSel', id);
+    S.detail = null; S.revision = ''; S.row = ''; S.ptsKey = ''; S.pts = null; S.pick.clear(); S.hold = 0;
+    S.pointRequest?.controller.abort(); S.pointRequest = null;
+  }
+  function applyStatus(j) {
+    const pause = j.pauseUntil || 0, onCount = j.on || 0, onKw = j.onKw || 0;
+    if (S.pause !== pause || S.onCount !== onCount || S.onKw !== onKw) S.redraw = true;
+    Object.assign(S, { pause, onCount, onKw });
+    sideBadge();
+  }
 
   // ---------------------------------------------------------------- 불러오기
-  async function refresh(force) {
-    if (S.busy && !force) return;
-    S.busy = true;
-    const ver = S.ver || 0;
+  async function refresh(force = false) {
+    if (!visible() || (!force && (S.request || S.edit))) return;
+    const id = S.sel, ver = S.ver, controller = new AbortController();
+    const params = new URLSearchParams({ view: 'poll' });
+    if (id) params.set('id', id);
+    if (!force && cur() && S.revision) params.set('rev', S.revision);
+    S.request?.abort(); S.request = controller;
+    // 이전 선택/줄 순서의 응답, 멈춘 화면으로 돌아오는 응답은 버림
+    const current = () => S.request === controller && visible() && S.sel === id && S.ver === ver;
     try {
-      const j = await api('/api/pl/track');
-      // 그사이 줄 순서를 바꿨으면 이 응답(예전 순서)은 버림
-      if ((S.ver || 0) !== ver) return;
-      S.down = 0;
-      S.list = j.trackers || []; S.pause = j.pauseUntil || 0; S.onCount = j.on || 0; S.onKw = j.onKw || 0; S.loaded = true; S.err = '';
-      if (!S.list.some((t) => t.id === S.sel)) S.sel = S.list[0]?.id || '';
-      sideBadge();
-      if (visible()) draw(true);
-    } catch (e) { S.err = e.message; S.down = (S.down || 0) + 1; S.loaded = true; if (visible()) draw(true); }
-    finally { S.busy = false; }
+      const j = await api('/api/pl/track?' + params, null, controller.signal);
+      if (!current()) return;
+      const list = j.trackers || [];
+      if ('selectedId' in j) {
+        select(j.selectedId);
+        if (!j.unchanged) { if (S.detail || j.selected) S.redraw = true; S.detail = j.selected || null; }
+        S.revision = j.revision;
+      } else { // 서버 재시작 전(< view=poll)에는 예전 응답도 읽음
+        const t = list.find((t) => t.id === id) || list[0];
+        select(t?.id || '');
+        if (S.detail || t) S.redraw = true;
+        S.detail = t || null;
+      }
+      S.list = list.map(({ id, name, on, waiting, createdAt }) => ({ id, name, on, waiting, createdAt }));
+      const listKey = JSON.stringify(S.list);
+      if (listKey !== S.listKey || !S.loaded || S.err) S.redraw = true;
+      S.listKey = listKey; S.down = 0; S.loaded = true; S.err = '';
+      applyStatus(j);
+      if (S.redraw || S.pause > Date.now() || (cur() && ((S.row && !S.ptsKey) || S.drawMinute !== Math.floor(Date.now() / 60000)))) draw(true);
+    } catch (e) {
+      if (!current()) return;
+      S.err = e.message; S.down = (S.down || 0) + 1; S.loaded = true; S.redraw = true; draw(true);
+    } finally { if (S.request === controller) S.request = null; }
   }
 
   // ---------------------------------------------------------------- 그리기
   function draw(soft) {
     const root = S.root;
-    if (!root?.isConnected) return;
+    if (!visible()) return;
     if (S.edit) { if (!soft || !root.querySelector('#pltForm')) { root.innerHTML = formHTML(); bindForm(); } return; }
+    const t = cur();
     // 표의 목표 칸에 입력 중이거나 줄을 끄는 중이면 표는 그대로 두고 상태 줄만
     const ae = document.activeElement;
     const typing = (root.contains(ae) && (ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT' || (ae.tagName === 'INPUT' && !/checkbox|radio|button/.test(ae.type)))) || Date.now() < S.hold || S.drag;
-    if (soft && typing) { if (cur()) { const h = headHTML(cur()); swapEl(root.querySelector('#pltHead'), h, headKey(h), bindHead); } return; }
-    if (!S.loaded) { root.innerHTML = '<div class="muted" style="padding:20px">불러오는 중…</div>'; return; }
-    if (S.err && !S.list.length) { root.innerHTML = `<div class="card"><b>순위 추적을 불러오지 못했어요</b><div class="muted" style="margin-top:6px">${e2(S.err)}</div></div>`; return; }
+    if (soft && typing && t && root.querySelector('.plt-card')?.dataset.cid === t.id) { const h = headHTML(t); swapEl(root.querySelector('#pltHead'), h, headKey(h), bindHead); return; }
+    S.redraw = false; S.drawMinute = Math.floor(Date.now() / 60000);
+    const loading = '<div class="muted" style="padding:20px">불러오는 중…</div>';
+    const error = () => `<div class="card"><b>순위 추적을 불러오지 못했어요</b><div class="muted" style="margin-top:6px">${e2(S.err)}</div></div>`;
+    if (!S.loaded) { root.innerHTML = loading; return; }
+    if (S.err && !S.list.length) { root.innerHTML = error(); return; }
     if (!S.list.length) { root.innerHTML = emptyHTML(); $('#pltNew', root).onclick = () => openForm(); return; }
-    const t = cur();
+    if (!t) { root.innerHTML = chipsHTML() + (S.err ? error() : loading); bindChips(); return; }
     fixRow(t);
     // 같은 추적 · 같은 줄 구성이면 바뀐 부분만 바꿔 끼움 (깜박임 · 스크롤 튐 없음)
     if (patch(t)) return;
@@ -153,7 +187,7 @@
       <button class="btn pri" id="pltNew">+ 새 추적 만들기</button></div>`;
   }
   function chipsHTML() {
-    return `<div class="plt-chips">${S.list.map((t) => `<button type="button" class="plt-chip ${t.id === cur()?.id ? 'on' : ''}" data-tid="${e2(t.id)}" title="${e2(t.name)}"><span class="plt-dot ${t.on ? (t.waiting ? 'wait' : 'on') : ''}"></span>${e2(t.name)}</button>`).join('')}
+    return `<div class="plt-chips">${S.list.map((t) => `<button type="button" class="plt-chip ${t.id === S.sel ? 'on' : ''}" data-tid="${e2(t.id)}" title="${e2(t.name)}"><span class="plt-dot ${t.on ? (t.waiting ? 'wait' : 'on') : ''}"></span>${e2(t.name)}</button>`).join('')}
       <button type="button" class="plt-chip add" id="pltNew">+ 새 추적</button>
       ${S.onCount ? `<span class="muted plt-load">켜진 추적 ${S.onCount}개 · 한 바퀴 검색 ${S.onKw.toLocaleString('ko-KR')}번</span>` : ''}</div>`;
   }
@@ -274,16 +308,26 @@
 
   // ---------------------------------------------------------------- 그래프 (고른 줄)
   async function chart(t) {
+    if (!t || !visible() || !S.row) return;
     const box = $('#pltChart', S.root);
-    if (!box || !S.row) return;
-    const [key, dev] = S.row.split('|');
+    if (!box) return;
+    const row = S.row, range = S.range;
+    const [key, dev] = row.split('|');
     const r = t.rows.find((x) => x.key === key && x.dev === dev);
     if (!r) return;
-    const want = `${t.id}|${S.row}|${S.range}|${r.at || 0}|${t.bids.length}`;
+    const want = `${t.id}|${row}|${range}|${r.at || 0}|${t.bids.length}`;
     let fresh = false;
     if (S.ptsKey !== want) {
-      try { const j = await api(`/api/pl/track/points?id=${encodeURIComponent(t.id)}&key=${encodeURIComponent(key)}&dev=${dev}&range=${S.range}`); S.pts = j; S.ptsKey = want; fresh = true; }
-      catch (e) { box.innerHTML = `<div class="muted">${e2(e.message)}</div>`; return; }
+      if (S.pointRequest?.want === want && S.pointRequest.box === box) return;
+      const controller = new AbortController(), request = { want, box, controller };
+      S.pointRequest?.controller.abort(); S.pointRequest = request; S.ptsKey = '';
+      const current = () => S.pointRequest === request && visible() && box.isConnected && S.sel === t.id && S.row === row && S.range === range;
+      try {
+        const j = await api(`/api/pl/track/points?id=${encodeURIComponent(t.id)}&key=${encodeURIComponent(key)}&dev=${dev}&range=${range}`, null, controller.signal);
+        if (!current()) return;
+        S.pts = j; S.ptsKey = want; fresh = true;
+      } catch (e) { if (current()) box.innerHTML = `<div class="muted">${e2(e.message)}</div>`; return; }
+      finally { if (S.pointRequest === request) S.pointRequest = null; }
     }
     if (!box.isConnected) return;
     // 같은 기록 · 같은 너비면 다시 그리지 않음 (1분마다는 새로: 시간축)
@@ -361,7 +405,7 @@
     if (!S.list.some(item=>item.id===t.id))return;
     if (!(await uiConfirm('‘'+t.name+'’ 추적을 지울까요?\n확인 기록과 입찰가 기록도 같이 지워져요.'))) return;
     if (!S.list.some(item=>item.id===t.id))return;
-    try { await api('/api/pl/track/delete', { id: t.id }); toast('지웠어요', 'ok'); if(S.sel===t.id)S.sel=''; } catch (e) { toast(e.message, 'warn'); }
+    try { await api('/api/pl/track/delete', { id: t.id }); toast('지웠어요', 'ok'); if (S.sel === t.id) { select(''); draw(); } } catch (e) { toast(e.message, 'warn'); }
     refresh(true);
   }
   window.ContextActions?.register('.plt-chips [data-tid]',el=>{
@@ -369,7 +413,10 @@
     return t ? [{label:'이 순위 추적 삭제',run:()=>removeTracker(t)}] : [];
   });
   function bindChips() {
-    $$('[data-tid]', S.root).forEach((b) => (b.onclick = () => { S.sel = b.dataset.tid; localStorage.setItem('pltSel', S.sel); S.row = ''; S.ptsKey = ''; S.pick.clear(); draw(); }));
+    $$('[data-tid]', S.root).forEach((b) => (b.onclick = () => {
+      if (S.sel === b.dataset.tid && cur()) return;
+      select(b.dataset.tid); draw(); refresh(true);
+    }));
     const nb = $('#pltNew', S.root); if (nb) nb.onclick = () => openForm();
   }
   function bindHead() {
@@ -412,14 +459,14 @@
   }
   // 표 동작: 줄을 바꿔 끼워도 다시 붙일 수 있게 나눔 · 누를 때의 추적(cur)을 씀
   // 목표 순위 (줄마다): 화살표는 멈춘 뒤 0.7초에 저장, 직접 쓰면 칸을 벗어날 때 저장
-  async function saveTarget(inp) {
+  async function saveTarget(inp, id) {
     clearTimeout(inp._t);
-    const t = cur(), v = inp.value.trim();
-    if (!t || v === (inp.dataset.saved ?? inp.defaultValue)) return;
+    const v = inp.value.trim();
+    if (!id || v === (inp.dataset.saved ?? inp.defaultValue)) return;
     inp.dataset.saved = v;
-    try { await api('/api/pl/track/target', { id: t.id, key: inp.dataset.tg, dev: inp.dataset.dev, value: v }); toast(v ? `목표 ${v}위로 정했어요` : '목표를 지웠어요', 'ok'); S.ptsKey = ''; }
+    try { await api('/api/pl/track/target', { id, key: inp.dataset.tg, dev: inp.dataset.dev, value: v }); toast(v ? `목표 ${v}위로 정했어요` : '목표를 지웠어요', 'ok'); if (S.sel === id) S.ptsKey = ''; }
     catch (e) { toast(e.message, 'warn'); }
-    S.hold = Date.now() + 600; setTimeout(() => refresh(true), 700);
+    if (S.sel === id) { S.hold = Date.now() + 600; setTimeout(() => refresh(true), 700); }
   }
   function bindThead() {
     // 전체 선택 (다시 누르면 전체 해제)
@@ -464,6 +511,7 @@
     } catch { toast('복사하지 못했어요. 브라우저의 클립보드 권한을 확인해 주세요.', 'warn'); }
   }
   function bindRows(trs) {
+    const id = cur()?.id;
     for (const tr of trs) {
       const kw = tr.querySelector('.plt-kw-copy');
       if (kw) kw.onclick = () => copyKeyword(kw);
@@ -474,9 +522,9 @@
         $$('tr[data-row]', S.root).forEach((x) => x.classList.toggle('sel', x.dataset.row === S.row));
         chart(cur());
       };
-      bindSteps(tr, (inp) => { clearTimeout(inp._t); inp._t = setTimeout(() => saveTarget(inp), 700); });
+      bindSteps(tr, (inp) => { clearTimeout(inp._t); inp._t = setTimeout(() => saveTarget(inp, id), 700); });
       const tg = tr.querySelector('[data-tg]');
-      if (tg) tg.onchange = () => saveTarget(tg);
+      if (tg) tg.onchange = () => saveTarget(tg, id);
       // 체크: Shift로 여러 줄을 한 번에 체크해도 한 번만 다시 그림
       const pk = tr.querySelector('[data-pick]');
       if (pk) pk.onchange = () => { if (pk.checked) S.pick.add(pk.dataset.pick); else S.pick.delete(pk.dataset.pick); clearTimeout(S.pickT); S.pickT = setTimeout(() => draw(), 0); };
@@ -869,7 +917,7 @@
       try {
         const j = await api('/api/pl/track/save', { id: f.id || undefined, name: f.name, urls: f.urls, devices: f.devices, interval: f.interval, cap: f.cap, items, sched: f.sched, notify: f.notify, start });
         if (f.urls.trim()) localStorage.setItem('plUrls', f.urls.trim());
-        S.edit = null; S.sel = j.id; localStorage.setItem('pltSel', j.id); S.row = ''; S.ptsKey = '';
+        S.edit = null; select(j.id); S.row = ''; S.ptsKey = '';
         toast(start && !f.on ? '추적을 시작했어요. 첫 확인을 바로 해요' : '저장했어요', 'ok');
         await refresh(true); draw();
       } catch (e) { toast(e.message, 'warn'); }
@@ -891,8 +939,7 @@
   async function pollEvents() {
     try {
       const j = await api('/api/pl/track?lite=1&since=' + since);
-      S.onCount = j.on || 0; S.onKw = j.onKw || 0; S.pause = j.pauseUntil || 0;
-      sideBadge();
+      applyStatus(j);
       for (const e of j.events || []) {
         since = Math.max(since, e.at);
         if (!e.notify) continue;
@@ -922,23 +969,46 @@
     } else { m?.remove(); b.querySelector('.as-new')?.classList.remove('hidden'); b.title = '순위 추적'; }
   }
 
-  // 화면이 보이는 동안: 5초마다 상태, 1초마다 '다음 확인' 남은 시간
-  setInterval(() => { if (visible() && !S.edit) refresh(); }, 5000);
-  setInterval(() => {
+  // 화면이 보이는 동안만 5초마다 상태, 1초마다 남은 시간. 별도 lite 알림은 계속 받음.
+  let statusTimer, countdownTimer, observer;
+  function countdown() {
     if (!visible()) return;
     const now = Date.now();
     $$('[data-next]', S.root).forEach((b) => { const t = +b.dataset.next; b.textContent = t > now ? dur(t - now) + ' 뒤' : '곧'; });
     $$('[data-left]', S.root).forEach((b) => { b.textContent = dur(+b.dataset.left - now); });
-  }, 1000);
+  }
+  function syncRefresh(remounted = false) {
+    if (!visible()) {
+      clearInterval(statusTimer); clearInterval(countdownTimer); statusTimer = countdownTimer = null;
+      S.request?.abort(); S.request = null;
+      S.pointRequest?.controller.abort(); S.pointRequest = null;
+      return;
+    }
+    if (!statusTimer) {
+      statusTimer = setInterval(() => refresh(), 5000);
+      countdownTimer = setInterval(countdown, 1000);
+      countdown(); refresh(remounted);
+    } else if (remounted) refresh(true);
+  }
+  document.addEventListener('visibilitychange', () => syncRefresh());
   let rz = 0;
   addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => { if (visible() && S.pts && !S.edit) chart(cur()); }, 200); });
 
   function open(id) {
-    if (id) { S.sel = id; localStorage.setItem('pltSel', id); S.row = ''; S.ptsKey = ''; }
+    if (id) select(id);
     window.__PL_OPEN_TRACK?.();
   }
   window.__PLT = {
-    mount(el) { S.root = el; draw(); refresh(true); },
+    mount(el) {
+      S.root = el; S.redraw = true; draw();
+      if (!observer) {
+        observer = new MutationObserver(() => syncRefresh());
+        const pane = $('#plView'), body = $('#plBody');
+        if (pane) observer.observe(pane, { attributes: true, attributeFilter: ['class'] });
+        if (body) observer.observe(body, { childList: true });
+      }
+      syncRefresh(true);
+    },
     summary: () => ({ on: S.onCount }),
     open,
     _rows: { lineOf, fmtLine, parseKws, readTable },

@@ -1141,3 +1141,20 @@ table.rel.plt tr.plt-drop-a td.plt-pin2{box-shadow:inset 0 -2px 0 var(--accent),
 .chip.ai-fit.core{background:var(--accentSoft);color:var(--ok-fg);border-color:transparent}
 .chip.ai-fit.adj{color:var(--muted-fg)}
 .chip.ai-fit.gap{color:var(--warn-fg)}
+
+
+/* 검색어 검토함 */
+#termsView{max-width:1680px;margin-inline:auto}
+#termsView header p{margin:5px 0 9px}
+.st-card{margin:12px 0}
+.st-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(143px,1fr));gap:8px;margin-top:8px}
+.st-form label{min-width:0;font-size:13px;overflow-wrap:anywhere}
+.st-form input,.st-form select{display:block;max-width:100%;margin-top:3px}
+.st-tools{display:flex;align-items:center;gap:6px 9px;flex-wrap:wrap;margin:7px 0}
+.st-tools label{display:flex;gap:5px;align-items:center}
+.st-tools input[type=search]{width:min(230px,56vw)}
+.st-check{display:flex;align-items:center;gap:7px;margin-top:9px;font-size:13px}
+.st-card details label{display:block;margin:5px 0}
+.st-table td.l{white-space:normal;min-width:125px}
+.st-table td.l:last-child{min-width:210px}
+.st-table small{display:block;color:var(--muted-fg);font-size:11px;line-height:1.45;margin-top:2px}

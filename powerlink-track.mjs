@@ -8,6 +8,7 @@
 // - 키워드마다 추적 켜기/끄기(on), 여러 키워드 한 번에: 목표 순위 · 목표 입찰가(입찰가 기록) · 켜기/끄기 (/api/pl/track/bulk)
 // - 순위별 평균 입찰가: 검색광고 API estimate/average-position-bid (PC 1~10위, 모바일 1~5위, 최근 4주), 6시간마다 새로
 import fs from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import WorkTitle from './public/work-title.js';
 import path from 'node:path';
 import { buildXlsx } from './powerlink-core.mjs';
@@ -96,8 +97,11 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
 
   // ---------------------------------------------------------------- 저장
   const timers = new Map();
+  const edits = new WeakMap(); // 저장 시각이 같은 변경도 각각 구분
+  const touch = (t) => edits.set(t, (edits.get(t) || 0) + 1);
   // 저장: tracker.json(설정 · 최근 상태)과 bids.json(입찰가 기록)을 나눠 씀. 연달아 저장 요청이 와도 30초 안에 한 번은 씀
   function save(t, now = false) {
+    touch(t);
     t.updatedAt = Date.now();
     const w = () => {
       timers.delete(t.id);
@@ -364,9 +368,11 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
   }
   // 화면이 읽을 때: 오래됐거나 없는 추적, 일부 키워드만 실패한 추적도 (10분 뒤 실패한 키워드만 다시 받음)
   function kickPos() {
+    const now = Date.now();
     for (const t of T.values()) {
-      const old = !t.pos?.at || Date.now() - t.pos.at > POS_TTL || t.items.some((i) => t.devices.some((d) => !Array.isArray(t.pos?.data?.[i.key]?.[d])));
-      if (old && Date.now() - (t.posTry || 0) > 10 * 60000) fetchPos(t).catch(() => {});
+      if (now - (t.posTry || 0) <= 10 * 60000) continue;
+      const old = !t.pos?.at || now - t.pos.at > POS_TTL || t.items.some((i) => t.devices.some((d) => !Array.isArray(t.pos?.data?.[i.key]?.[d])));
+      if (old) fetchPos(t).catch(() => {});
     }
   }
 
@@ -377,7 +383,7 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
     for (const b of all) last.set(b.key + '|' + b.dev, b);
     return [...[...last.values()].filter((b) => !keep.has(b)), ...tail].sort((a, b) => a.at - b.at);
   }
-  function view(t, withSpark = true) {
+  function view(t, withSpark = true, now = Date.now()) {
     const m = recent.get(t.id);
     const rows = [];
     for (const it of t.items) for (const dev of t.devices) {
@@ -386,7 +392,7 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
         pos: t.pos?.data?.[it.key]?.[dev] || null, posErr: t.pos?.data?.[it.key]?.[dev + 'Err'] || '', r: L.r ?? null, at: L.at || null, prev: L.prev, prevAt: L.prevAt || null,
         total: L.total ?? null, n: L.n || 0, state: L.state || null,
         partial: L.partialAt>L.at || (!!L.partialAt&&!L.at) ? {at:L.partialAt,checked:L.partialCount,listed:L.listed,reason:L.partialReason} : null,
-        legacyMiss: !!(it.on!==false && dev==='mo' && L.at && L.r==null && !L.coverage), blank: !!(L.blankAt && L.blankAt > (L.at || 0)), focus: !!(t.on && t.focus?.[it.key]?.until > Date.now()),
+        legacyMiss: !!(it.on!==false && dev==='mo' && L.at && L.r==null && !L.coverage), blank: !!(L.blankAt && L.blankAt > (L.at || 0)), focus: !!(t.on && t.focus?.[it.key]?.until > now),
         sp: withSpark ? (m?.get(k) || []) : undefined });
     }
     return { id: t.id, name: t.name, urls: t.urls, devices: t.devices, cap: t.cap, interval: t.interval, sched: t.sched, notify: t.notify !== false,
@@ -394,6 +400,22 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
       startedAt: t.startedAt || null, stoppedAt: t.stoppedAt || null, endReason: t.endReason || '', roundMs: t.roundMs || null, rounds: t.rounds || 0, checks: t.checks || 0,
       posAt: t.pos?.at || null, posErr: t.pos?.err || '', posBusy: fetching.has(t.id),
       bids: bidsForView(t), createdAt: t.createdAt, updatedAt: t.updatedAt, saveErr: t.saveErr || '', rows };
+  }
+  const summary = (t) => ({ id: t.id, name: t.name, on: !!t.on, waiting: !!t.waiting, createdAt: t.createdAt });
+  const detailRevs = new WeakMap();
+  function pollView(list, params, now) {
+    const t = T.get(params.get('id')) || list[0];
+    const trackers = list.map(summary);
+    if (!t) return { trackers, selectedId: '', revision: '', unchanged: false, selected: null };
+    // 저장되기 전에도 바뀌는 실행/평균 입찰가 상태, 그리고 시간만 지나도 바뀌는 집중 확인 표시.
+    const activeFocus = t.on ? Object.values(t.focus || {}).filter((f) => f.until > now).length : 0;
+    const key = JSON.stringify([edits.get(t) || 0, t.waiting, t.inRound, t.cur, t.note, t.nextAt,
+      t.pos?.at, t.pos?.err, fetching.has(t.id), t.saveErr, activeFocus]);
+    let rev = detailRevs.get(t);
+    if (rev?.key !== key) { rev = { key, token: randomUUID() }; detailRevs.set(t, rev); }
+    const unchanged = params.get('rev') === rev.token;
+    // rev는 고른 추적 상세에만 해당: 목록/제한/알림은 조건 없이 최신 상태를 보냄.
+    return { trackers, selectedId: t.id, revision: rev.token, unchanged, ...(unchanged ? {} : { selected: view(t, true, now) }) };
   }
   function eventsSince(since) {
     const out = [];
@@ -429,11 +451,14 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
         const since = Number(u.searchParams.get('since')) || 0;
         const lim = limiter?.() || {};
         const on = [...T.values()].filter((t) => t.on);
-        const base = { now: Date.now(), pauseUntil: lim.pauseUntil > Date.now() ? lim.pauseUntil : 0, on: on.length,
+        const now = Date.now();
+        const base = { now, pauseUntil: lim.pauseUntil > now ? lim.pauseUntil : 0, on: on.length,
           onKw: on.reduce((n, t) => n + t.items.filter((i) => i.on !== false).length * t.devices.length, 0), events: since ? eventsSince(since) : [] };
         if (u.searchParams.get('lite') === '1') return send(res, 200, { ...base, names: on.map((t) => t.name), ...(u.searchParams.get('urls') === '1' ? { urlSets: [...T.values()].map((t) => ({ name: t.name, urls: t.urls, at: t.updatedAt || t.createdAt })) } : {}) });
         kickPos();
-        return send(res, 200, { ...base, trackers: [...T.values()].sort((a, b) => b.createdAt - a.createdAt).map((t) => view(t)) });
+        const list = [...T.values()].sort((a, b) => b.createdAt - a.createdAt);
+        if (u.searchParams.get('view') === 'poll') return send(res, 200, { ...base, ...pollView(list, u.searchParams, now) });
+        return send(res, 200, { ...base, trackers: list.map((t) => view(t)) });
       }
       if (p === '/api/pl/track/points') {
         const t = get(u.searchParams.get('id')), key = String(u.searchParams.get('key') || ''), dev = u.searchParams.get('dev') === 'mo' ? 'mo' : 'pc';
@@ -512,6 +537,7 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
             if (!(dev in b.target) || !t.devices.includes(dev)) continue;
             const v = b.target[dev], n = v === '' || v == null ? null : Math.round(Number(v));
             if (n != null && !(n >= 1 && n <= 25)) throw new Error('목표 순위는 1~25 사이로 넣어 주세요');
+            touch(t); // 뒤의 기기/입찰가 검증이 실패해도 먼저 바꾼 값은 화면에 반영
             for (const it of its) {
               it.target = { ...(it.target || {}), [dev]: n };
               const L = t.last?.[it.key + '|' + dev]; if (L) { L.state = null; L.cand = null; L.candN = 0; }
@@ -520,6 +546,7 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
           }
         }
         if (typeof b.on === 'boolean') {
+          touch(t);
           for (const it of its) { if ((it.on !== false) !== b.on) out.on++; it.on = b.on; if (!b.on && t.focus) delete t.focus[it.key]; }
           if (b.on && out.on && t.on && !t.waiting && !t.inRound) t.nextAt = 0; // 다시 켠 키워드는 바로 확인
         }

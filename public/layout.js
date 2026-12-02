@@ -9,6 +9,7 @@
     pl: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="6" rx="1.5"/><path d="M7 7h6"/><path d="M3 14h10M3 18h7"/><circle cx="18" cy="17" r="3"/><path d="m20.2 19.2 1.8 1.8"/></svg>',
     plt: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="m7 15 4-4 3 3 6-7"/><circle cx="20" cy="7" r="1.2" fill="currentColor"/></svg>',
     kt: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h9M4 12h6M4 18h5"/><circle cx="16.5" cy="15.5" r="3.5"/><path d="m19 18 2.5 2.5"/></svg>',
+    terms: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 5h15M4 10h11M4 15h5m3 2 3 3 5-6"/></svg>',
     bid: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 19V5m-4 4 4-4 4 4m4-4v14m-4-4 4 4 4-4"/></svg>',
     mock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18"/><path d="M7 13h6M7 16h10"/></svg>',
     bulk: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h18M3 12h18M3 19h18"/><path d="M8 5v14"/></svg>',
@@ -26,13 +27,14 @@
     ['pl', '파워링크 분석기'],
     ['plt', '순위 추적'],
     ['bid', '키워드 입찰가 조정'],
+    ['terms', '검색어 검토함'],
     ['copy', 'AI 카피 생성기'],
     ['mock', '광고 목업'],
   ];
   const NAME = Object.fromEntries(VIEWS);
   // 사이드바 묶음 제목 (그 묶음의 첫 메뉴 위에) · 새 메뉴 표시
   const NAV_GROUP = { analyze: '키워드 찾기', bulk: '분석 · 운영', copy: '광고 만들기' };
-  const NAV_NEW = new Set(['kt', 'plt']);
+  const NAV_NEW = new Set(['kt', 'plt', 'terms']);
   // NAVER / Google 모드 (구글은 지금 '키워드 분석'만)
   const getMode = () => (localStorage.getItem('siteMode') === 'google' ? 'google' : 'naver');
   const isG = () => getMode() === 'google';
@@ -140,7 +142,7 @@
 
   // ---------------------------------------------------------------- 화면 전환
   const isOn = (id) => { const el = document.getElementById(id); return el && !el.classList.contains('hidden'); };
-  const current = () => (isG() ? 'analyze' : isOn('ktView') ? 'kt' : isOn('bidView') ? 'bid' : isOn('copyView') ? 'copy' : isOn('mockView') ? 'mock' : isOn('plView') ? (localStorage.getItem('plTrack') === '1' ? 'plt' : 'pl') : isOn('aiView') ? 'ai' : isOn('dupView') ? 'dup' : isOn('bulkView') ? 'bulk' : 'analyze');
+  const current = () => (isG() ? 'analyze' : isOn('ktView') ? 'kt' : isOn('termsView') ? 'terms' : isOn('bidView') ? 'bid' : isOn('copyView') ? 'copy' : isOn('mockView') ? 'mock' : isOn('plView') ? (localStorage.getItem('plTrack') === '1' ? 'plt' : 'pl') : isOn('aiView') ? 'ai' : isOn('dupView') ? 'dup' : isOn('bulkView') ? 'bulk' : 'analyze');
   // 메뉴(탭)마다 마지막 스크롤 위치: 새로고침해도 유지 (sessionStorage)
   let POS = {};
   try { POS = JSON.parse(sessionStorage.getItem('ktPos') || '{}') || {}; } catch {}
@@ -165,15 +167,51 @@
     };
     tick();
   }
+  // 화면을 처음 열 때만 필요한 스크립트를 읽어요. 같은 파일은 한 번만 읽고, 실패하면 다시 시도할 수 있어요.
+  const scriptBase = document.currentScript.src;
+  const scripts = new Map();
+  function loadScript(file) {
+    if (!/^[a-z0-9-]+\.js$/.test(file)) return Promise.reject(new Error('잘못된 스크립트 이름'));
+    if (!scripts.has(file)) {
+      scripts.set(file, new Promise((resolve, reject) => {
+        const script = document.createElement('script');
+        script.src = new URL(file, scriptBase).href;
+        script.onload = resolve;
+        script.onerror = () => { script.remove(); reject(new Error(file)); };
+        document.head.appendChild(script);
+      }).catch(error => { scripts.delete(file); throw error; }));
+    }
+    return scripts.get(file);
+  }
+  const LAZY_VIEWS = {
+    terms: () => window.__TERMS ? undefined : loadScript('search-review-rules.js').then(() => loadScript('search-review.js')),
+    copy: () => window.__COPY ? undefined : loadScript('copy-spec.js').then(() => loadScript('copy.js')),
+    mock: () => window.__MOCK ? undefined : loadScript('copy-spec.js').then(() => loadScript('admock.js')),
+  };
+  const ensureView = v => Object.hasOwn(LAZY_VIEWS, v) ? LAZY_VIEWS[v]() : undefined;
+  let navTicket = 0;
   function go(v) {
     document.body.classList.remove('side-open');
-    if (isG()) { if (v === 'analyze') return; setMode('naver'); }
-    if (v === current()) return;
+    const ticket = ++navTicket;
+    const loading = ensureView(v);
+    if (!loading) return activate(v);
+    return loading.then(() => {
+      if (ticket !== navTicket) return false;
+      return activate(v);
+    }).catch(() => {
+      if (ticket === navTicket) toast('이 화면을 불러오지 못했어요. 다시 눌러 주세요.', 'err');
+      return false;
+    });
+  }
+  function activate(v) {
+    if (isG()) { if (v === 'analyze') return true; setMode('naver'); }
+    if (v === current()) return true;
     savePos();
-    const fromBid = isOn('bidView');
+    const fromBid = isOn('bidView') || isOn('termsView');
+    if (v !== 'terms') window.__TERMS?.hide();
     if (v !== 'bid') window.__BID?.hide();
     if (v !== 'kt') window.__KTV?.hide();
-    if (v === 'bid') {
+    if (v === 'bid' || v === 'terms') {
       if (isOn('aiView')) window.showAI?.(false);
       if (isOn('dupView')) window.showDup?.(false);
       if (isOn('bulkView')) window.showBulk?.(false);
@@ -181,11 +219,12 @@
     if (v !== 'copy') window.__hideCopy?.();
     if (v !== 'mock') window.__hideMock?.();
     if (v !== 'pl' && v !== 'plt') window.__hidePl?.();
-    if (v === 'copy') window.showCopy?.(true);
-    if (v === 'mock') window.showMock?.(true);
+    if (v === 'copy') { observeView('copyView'); window.showCopy?.(true); }
+    if (v === 'mock') { observeView('mockView'); window.showMock?.(true); }
     if (v === 'pl') { window.__PL_EXIT_TRACK?.(); window.showPl?.(true); }
     if (v === 'plt') { window.__PL_SET_TRACK?.(); window.showPl?.(true); } // 순위 추적: 파워링크 화면을 같이 씀
     if (v === 'bid') window.__BID?.show(true);
+    if (v === 'terms') { observeView('termsView'); window.__TERMS?.show(); }
     if (v === 'kt') { if (isOn('aiView')) window.showAI?.(false); if (isOn('dupView')) window.showDup?.(false); if (isOn('bulkView')) window.showBulk?.(false); window.__KTV?.show(); }
     if (v === 'analyze') {
       if (fromBid) { ['main','banners','tabs'].forEach(id => document.getElementById(id)?.classList.remove('hidden')); history.replaceState(null, '', location.pathname + location.search); }
@@ -199,6 +238,7 @@
     sync();
     // 그 탭에서 보던 위치로 (내용이 늦게 그려져도 따라가서 맞춤)
     restoreY(POS[v] || 0);
+    return true;
   }
   const workLinks = new Map();
   for (const [v,name] of [['bulk','대량 분석'],['ai','AI 키워드 생성기'],['pl','파워링크 분석기']]) {
@@ -254,7 +294,7 @@
   }
 
   function sync() {
-    if (isG() && ['aiView', 'dupView', 'bulkView', 'copyView', 'mockView', 'plView', 'bidView', 'ktView'].some(isOn)) { localStorage.setItem('siteMode', 'naver'); applyMode(); return; }
+    if (isG() && ['aiView', 'dupView', 'bulkView', 'copyView', 'mockView', 'plView', 'bidView', 'ktView', 'termsView'].some(isOn)) { localStorage.setItem('siteMode', 'naver'); applyMode(); return; }
     adopt();
     const v = current();
     side.querySelectorAll('[data-view]').forEach((b) => b.classList.toggle('on', b.dataset.view === v));
@@ -273,7 +313,7 @@
     placeSearch(v);
     queueTopState();
   }
-  window.__LAYOUT = { sync, go, current };
+  window.__LAYOUT = { sync, go, current, loadScript, ensureView };
 
   // 맨 위로: 페이지와 현재 화면에서 내려간 스크롤 영역을 함께 올림
   const topBtn = document.createElement('button');
@@ -353,6 +393,7 @@
   // ---------------------------------------------------------------- NAVER / Google 모드 바꾸기
   function setMode(m) {
     if (m === getMode()) return;
+    navTicket++;
     localStorage.setItem('siteMode', m === 'google' ? 'google' : 'naver');
     applyMode();
     scrollTo({ top: 0 });
@@ -364,7 +405,7 @@
     modeMini.textContent = g ? 'G' : 'N';
     modeMini.title = g ? '지금 구글 모드 · 누르면 네이버로' : '지금 네이버 모드 · 누르면 구글로';
     if (g) {
-      window.__hideCopy?.(); window.__hideMock?.(); window.__hidePl?.(); window.__BID?.hide(); window.__KTV?.hide();
+      window.__hideCopy?.(); window.__hideMock?.(); window.__hidePl?.(); window.__BID?.hide(); window.__KTV?.hide(); window.__TERMS?.hide();
       if (isOn('aiView')) window.showAI?.(false);
       if (isOn('dupView')) window.showDup?.(false);
       if (isOn('bulkView')) window.showBulk?.(false);
@@ -376,7 +417,11 @@
 
   // 화면이 바뀌면(다른 코드가 바꿔도) 사이드바·제목을 맞춤
   const mo = new MutationObserver(() => sync());
-  ['aiView', 'dupView', 'bulkView', 'copyView', 'mockView', 'plView', 'bidView', 'ktView', 'main', 'empty'].forEach((id) => { const el = document.getElementById(id); if (el) mo.observe(el, { attributes: true, attributeFilter: ['class'] }); });
+  function observeView(id) {
+    const el = document.getElementById(id);
+    if (el) mo.observe(el, { attributes: true, attributeFilter: ['class'] });
+  }
+  ['aiView', 'dupView', 'bulkView', 'plView', 'bidView', 'ktView', 'main', 'empty'].forEach(observeView);
   if (typeof window.applyUI === 'function') { const o = window.applyUI; window.applyUI = function () { const r = o.apply(this, arguments); sync(); return r; }; }
 
   // ---------------------------------------------------------------- 서버 상태 띠: 꺼짐 / 예전 버전 / 코드가 바뀜 → 다시 시작
@@ -421,5 +466,7 @@
   if (location.hash === '#bid' && !isG()) go('bid');
   if (location.hash === '#kt' && !isG()) go('kt');
   if ('scrollRestoration' in history) history.scrollRestoration = 'manual'; // 브라우저 기본 복원은 내용이 늦게 그려지면 실패해서 직접 함
-  setTimeout(() => restoreY(POS[current()] || 0), 50);
+  const initialView = location.hash.slice(1);
+  if (Object.hasOwn(LAZY_VIEWS, initialView)) void go(initialView);
+  else setTimeout(() => restoreY(POS[current()] || 0), 50);
 })();

@@ -11,7 +11,7 @@ function safeUrl(u) { u = String(u || '').trim(); if (!/^(data:image\/|https?:\/
   if (!S) return;
   const uid = (p) => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   const RC = () => window.SETTINGS?.rules?.copy || {};
-  const H = { list: [], cur: null, cache: new Map(), err: '' };
+  const H = { list: [], cur: null, cache: new Map(), err: '', ready: null };
   const M = { group: null, tab: 'ads', device: 'pc', rank: 1, comp: {}, combo: 0, edit: null, showComp: true, mark: true, compBusy: false, adId: null, sel: new Set(), below: false };
   const CH = { pl: '파워링크', bs: '브랜드검색' };
 
@@ -102,13 +102,25 @@ function safeUrl(u) { u = String(u || '').trim(); if (!/^(data:image\/|https?:\/
     try { const j = await (await fetch('/api/ad-mock')).json(); if (j.error) throw new Error(j.error); H.list = j.list || []; H.err = ''; }
     catch { H.err = '목록을 읽지 못했어요 (서버를 다시 시작하면 생겨요)'; }
     drawSide();
+    return !H.err;
   }
-  async function openDoc(id, groupId = null) {
+  function restoreList() {
+    if (H.ready) return H.ready;
+    H.ready = loadList().then(async ok => {
+      if (!ok) { H.ready = null; return; }
+      const last = localStorage.getItem('mockCur');
+      const unchanged = () => !H.cur && localStorage.getItem('mockCur') === last;
+      if (last && unchanged() && H.list.some(m => m.id === last)) await openDoc(last, null, unchanged);
+    });
+    return H.ready;
+  }
+  async function openDoc(id, groupId = null, canApply = () => true) {
     let d = H.cache.get(id);
     if (!d) {
       try { const j = await (await fetch('/api/ad-mock?id=' + encodeURIComponent(id))).json(); if (j.error) throw new Error(j.error); d = j.doc; H.cache.set(id, d); }
       catch (e) { return toast('불러오지 못했어요: ' + e.message, 'err'); }
     }
+    if (!canApply()) return;
     H.cur = d; M.group = groupId; M.edit = null; M.sel = new Set(); M.tab = d.type === 'pl' ? 'ads' : 'bs';
     localStorage.setItem('mockCur', id);
     draw();
@@ -883,10 +895,11 @@ ${window.WorkTitle.field('mkTitle')}
     }
   }
   const BS_MAP = { bs_pc_basic: 'pc_light', bs_sublink: 'pc_light', bs_2gu: 'pc_light', bs_mo_basic: 'mo_light', bs_mo_listing: 'mo_light', bs_label: 'mo_light', bs_pc_premium: 'pc_premium', bs_mo_story: 'mo_story' };
-  function addFromCopy(items, brand = {}, kw = '') {
+  async function addFromCopy(items, brand = {}, kw = '') {
     if (!items.length) return { ok: false, msg: '넣을 카피가 없어요' };
     const type = S.FORMATS[items[0].format].ch;
     if (items.some((x) => S.FORMATS[x.format].ch !== type)) return { ok: false, msg: '파워링크와 브랜드검색 카피는 따로 넣어주세요' };
+    await restoreList();
     const want0 = type === 'bs' ? BS_MAP[items[0].format] || 'pc_light' : null;
     let d = D() && D().type === type ? D() : null;
     if (!d) { d = newCampaign(type, window.WorkTitle.dateTitle()); if (type === 'bs') d.groups[0] = newGroup('bs', `${kw ? ' · ' + kw : ''}`, want0); d.groups[0].name = type === 'pl' ? kw || 'AI 카피' : d.groups[0].name; d.groups[0].keyword = kw; H.cur = d; }
@@ -951,7 +964,7 @@ ${window.WorkTitle.field('mkTitle')}
     if (on) {
       $('#main').classList.add('hidden'); $('#banners').classList.add('hidden'); $('#tabs').classList.add('hidden');
       history.replaceState(null, '', location.pathname + location.search + '#mock');
-      if (!H.list.length) loadList();
+      void restoreList();
       draw();
     }
   }
@@ -968,6 +981,5 @@ ${window.WorkTitle.field('mkTitle')}
 
   mount();
   ['aiView', 'dupView', 'bulkView', 'copyView', 'main'].forEach((id) => { const el = document.getElementById(id); if (el) watch.observe(el, { attributes: true, attributeFilter: ['class'] }); });
-  loadList().then(() => { const last = localStorage.getItem('mockCur'); if (last && H.list.some((m) => m.id === last)) openDoc(last); else draw(); });
-  if (location.hash === '#mock') setTimeout(() => (window.__LAYOUT?.go ? window.__LAYOUT.go('mock') : showMock(true)), 0);
+  draw();
 })();
