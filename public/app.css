@@ -1143,18 +1143,89 @@ table.rel.plt tr.plt-drop-a td.plt-pin2{box-shadow:inset 0 -2px 0 var(--accent),
 .chip.ai-fit.gap{color:var(--warn-fg)}
 
 
-/* 검색어 검토함 */
-#termsView{max-width:1680px;margin-inline:auto}
-#termsView header p{margin:5px 0 9px}
-.st-card{margin:12px 0}
-.st-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(143px,1fr));gap:8px;margin-top:8px}
-.st-form label{min-width:0;font-size:13px;overflow-wrap:anywhere}
-.st-form input,.st-form select{display:block;max-width:100%;margin-top:3px}
-.st-tools{display:flex;align-items:center;gap:6px 9px;flex-wrap:wrap;margin:7px 0}
+/* 검색어 검토함: 사이드바와 배율을 제외한 실제 본문 폭을 기준으로 전환 */
+#termsView{min-width:0;max-width:1680px;padding-inline:clamp(12px,2.1vw,28px);container:terms / inline-size}
+#termsView header p{margin:5px 0 9px;overflow-wrap:anywhere}
+.st-card{min-width:0;margin:12px 0;padding:clamp(10px,1.6vw,20px)}
+.st-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,143px),1fr));gap:8px;margin-top:8px}
+.st-form label,.st-tools label{min-width:0;max-width:100%;font-size:13px;overflow-wrap:anywhere}
+.st-form input,.st-form select{display:block;min-width:0;max-width:100%;margin-top:3px}
+.st-tools{display:flex;align-items:center;gap:6px 9px;flex-wrap:wrap;margin:7px 0;min-width:0}
+.st-tools > *{min-width:0;max-width:100%}
+.st-tools .btn{white-space:normal;text-align:left;overflow-wrap:anywhere}
 .st-tools label{display:flex;gap:5px;align-items:center}
-.st-tools input[type=search]{width:min(230px,56vw)}
+.st-tools select{min-width:0;max-width:100%}
+.st-tools input[type=search]{min-width:0;width:min(230px,51vw)}
+#stInfo,#stMessage,#stTotals,#stSelection{overflow-wrap:anywhere}
 .st-check{display:flex;align-items:center;gap:7px;margin-top:9px;font-size:13px}
+.st-check input,.st-page-select input{flex:0 0 auto}
 .st-card details label{display:block;margin:5px 0}
-.st-table td.l{white-space:normal;min-width:125px}
-.st-table td.l:last-child{min-width:210px}
+.st-table-wrap{max-width:100%}
+#termsView .st-table th{cursor:default}
+#termsView .st-table td{overflow-wrap:anywhere}
+#termsView .st-table td.l{white-space:normal;min-width:0}
+.st-table .st-term{width:22%}
+.st-table .st-reason{width:26%}
 .st-table small{display:block;color:var(--muted-fg);font-size:11px;line-height:1.45;margin-top:2px}
+.st-page-select,.st-metric-name{display:none}
+@container terms (max-width:800px){
+  .st-page-select{display:block;margin:8px 0 6px}
+  .st-page-select label{display:flex;align-items:center;gap:7px}
+  .st-table-wrap{overflow:visible;border:0;background:transparent;border-radius:0}
+  #termsView .st-table,.st-table tbody{display:block;width:100%;min-width:0}
+  .st-table thead{display:none}
+  .st-table tbody{display:grid;gap:8px}
+  #termsView .st-table tbody tr{display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:6px;background:var(--card);border:1px solid var(--border);border-radius:var(--radius-sm);padding:9px;min-width:0}
+  #termsView .st-table tbody td{display:block;width:auto;min-width:0;padding:0;border:0;text-align:left;white-space:normal}
+  #termsView .st-table td.st-pick{grid-column:1;grid-row:1;align-self:start}
+  #termsView .st-table td.st-term{grid-column:2/-1;grid-row:1}
+  #termsView .st-table td.st-scope{grid-column:2/-1;color:var(--muted-fg);font-size:12px}
+  .st-table .st-scope small{display:inline;margin-left:7px}
+  #termsView .st-table td.st-metric{grid-column:span 2;grid-row:auto;min-width:0;align-self:start;font-variant-numeric:tabular-nums}
+  .st-metric-name{display:block;color:var(--muted-fg);font-size:11px}
+  #termsView .st-table td.st-reason,#termsView .st-table td.st-empty{grid-column:1/-1}
+  #termsView .st-table td.st-reason{margin-top:2px;padding-top:6px;border-top:1px solid var(--border)}
+  #termsView .st-table tr:hover td{background:transparent}
+}
+@container terms (max-width:425px){
+  #termsView .st-table td.st-metric{grid-column:span 5}
+  .st-tools label:has(#stHistory),.st-tools label:has(#stQuery){flex-basis:100%}
+}
+
+/* 가로 탭 목록만 스크롤. 분석 결과의 작업 버튼은 별도로 줄바꿈 */
+#tabs:not(.hidden){display:flex;flex-wrap:wrap;gap:3px 12px;overflow:visible;padding-inline:clamp(10px,2vw,24px)}
+#tabs .analysis-links{display:flex;min-width:0;flex:1 1 480px;overflow-x:auto}
+#tabs .analysis-links a{flex:none}
+#tabs .analysis-actions{display:flex;min-width:0;max-width:100%;flex-wrap:wrap;align-items:center;gap:4px;margin:4px 0}
+#tabs .analysis-actions .btn{max-width:100%;white-space:normal;text-align:left}
+/* 파워링크 내역 영역과 상단 검색은 별도의 폭을 사용 */
+.top:has(>.pl-top:not(.hidden)) .top-context{flex:none}
+.top:has(>.pl-top:not(.hidden)) .top-context .top-sep,.top:has(>.pl-top:not(.hidden)) .top-title{display:none}
+.top:has(>.pl-top:not(.hidden)) .top-search{min-width:0}
+@media(max-width:1180px){
+  .top:has(>.pl-top:not(.hidden)){height:auto;min-height:var(--head-h);flex-wrap:wrap;gap:4px 8px;padding-block:5px}
+  .top>.pl-top:not(.hidden){order:3;flex:1 0 100%}
+  .top>.pl-top .top-sep{display:none}
+}
+@media(max-width:600px){
+  .top{gap:5px;padding-inline:8px}
+  .top-actions{gap:4px}
+  .top-search + .top-actions{margin-left:3px}
+  .modal-head,.mbody{padding-left:12px;padding-right:12px}
+  .mh-btns,.mtabs,.subtabs,.modal .set-row{flex-wrap:wrap}
+  .modal .set-row input[type=text],.modal .set-row select,.modal .set-sec textarea{max-width:100%;min-width:0}
+}
+
+/* 한 줄을 가득 채우는 안내는 먼저 줄바꿈하고 화면 폭을 넘어가지 않게 함 */
+#aiView .verify-bar .muted{flex:1 1 min(100%,240px);min-width:0;overflow-wrap:anywhere}
+#aiView .grid>.card{min-width:0}
+#aiView .ai-brief-modes{max-width:100%;flex-wrap:wrap}
+@media(max-width:600px){
+  main:not(#termsView),.ai-main:not(#termsView){padding-inline:clamp(10px,3vw,18px)}
+}
+
+/* 모바일 사이드바는 내역뿐 아니라 메뉴와 설정까지 스크롤 */
+@media(max-width:900px){
+  .app-side{overflow-y:auto;overscroll-behavior:contain;width:min(268px,calc(100vw - 8px))}
+  .app-side .as-slot{flex:1 0 auto;overflow:visible}
+}

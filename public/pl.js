@@ -208,7 +208,7 @@
     el = document.createElement('div');
     el.id = 'plTop'; el.className = 'pl-top hidden';
     el.innerHTML = '<span class="top-sep"></span><button type="button" class="btn pri sm" id="plTopNew">+ 새 분석</button><button type="button" class="plh-arr" data-d="-1" aria-label="이전 내역">‹</button><div class="plh-strip" id="plhStrip" title="Shift를 누른 채 휠을 굴리면 옆으로 넘겨요"></div><button type="button" class="plh-arr" data-d="1" aria-label="다음 내역">›</button>';
-    ctx.appendChild(el);
+    ctx.after(el);
     const strip = el.querySelector('#plhStrip');
     el.querySelector('#plTopNew').onclick = () => { if (window.__LAYOUT?.current?.() !== 'pl') window.__LAYOUT?.go('pl'); newAnalysis(); };
     el.querySelectorAll('.plh-arr').forEach((b) => (b.onclick = () => strip.scrollBy({ left: +b.dataset.d * Math.max(200, strip.clientWidth * 0.7), behavior: 'smooth' })));
