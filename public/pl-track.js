@@ -816,10 +816,10 @@
   // ---------------------------------------------------------------- 새 추적 · 설정
   function openForm(t) {
     const f = t ? {
-      id: t.id, baseKeys: t.items.map(i => i.key), name: t.name, urls: t.urls.join('\n'), devices: [...t.devices], interval: t.interval, cap: t.cap,
+      id: t.id, baseKeys: t.items.map(i => i.key), name: t.name, urls: t.urls.join('\n'), deviceUrls: { pc: (t.deviceUrls?.pc || []).join('\n'), mo: (t.deviceUrls?.mo || []).join('\n') }, devices: [...t.devices], interval: t.interval, cap: t.cap,
       kws: t.items.map((i) => fmtLine({ kw: i.kw, pc: i.target?.pc ?? '', mo: i.target?.mo ?? '', bid: i.bid0 ?? null })).join('\n'),
       sched: { ...t.sched }, notify: t.notify, on: t.on, bid0: Object.fromEntries(t.items.filter((i) => i.bid0 != null).map((i) => [i.key, i.bid0])),
-    } : { bid0: {}, id: '', name: '', urls: localStorage.getItem('plUrls') || '', devices: ['pc', 'mo'], interval: 5, cap: 30, kws: '', sched: { mode: 'always', from: '09:00', to: '24:00', minutes: 60 }, notify: true, on: false };
+    } : { bid0: {}, id: '', name: '', urls: localStorage.getItem('plUrls') || '', deviceUrls: { pc: '', mo: '' }, devices: ['pc', 'mo'], interval: 5, cap: 30, kws: '', sched: { mode: 'always', from: '09:00', to: '24:00', minutes: 60 }, notify: true, on: false };
     S.edit = f; draw();
   }
   // 키워드 칸 한 줄 = "키워드, PC목표, 모바일목표, 1200원" (목표 하나면 PC·모바일 같게, 없으면 -). '원'이 붙거나 70 이상인 수는 최초 입찰가
@@ -944,7 +944,15 @@
         <div>
           <label class="plt-f">이름 <input class="inp" id="pfName" maxlength="60" placeholder="비우면 날짜와 시간으로 지정 (예: 1202 11:49)" value="${e2(f.name)}"></label>
           ${jobs.length ? `<label class="plt-f">분석에서 가져오기 <select class="inp" id="pfJob"><option value="">파워링크 분석 내역에서 URL·기기·키워드 불러오기</option>${jobs.map((m) => `<option value="${e2(m.id)}">${e2(m.name)} (${m.total}개)</option>`).join('')}</select></label>` : ''}
-          <label class="plt-f">내 파워링크 URL <span class="muted" style="font-size:12px">한 줄에 하나 · 분석기와 같은 방식으로 찾아요</span><textarea class="inp" id="pfUrls" rows="2" placeholder="https://www.example.com/event">${e2(f.urls)}</textarea></label>
+          <div class="plt-f" id="pfUrlFields">
+            <span>내 파워링크 URL</span>
+            <span class="muted" style="font-size:12px">기기마다 URL이 다르면 전용 칸에 입력하세요. 전용 칸을 비운 기기는 공통 URL을 써요. 한 줄에 하나씩 넣을 수 있어요.</span>
+            <div class="grid g2">
+              <div><label for="pfUrlsPc">PC 전용 URL</label><textarea class="inp" id="pfUrlsPc" data-urlbook="multi" rows="2" placeholder="https://www.example.com/event">${e2(f.deviceUrls.pc)}</textarea></div>
+              <div><label for="pfUrlsMo">모바일 전용 URL</label><textarea class="inp" id="pfUrlsMo" data-urlbook="multi" rows="2" placeholder="https://m.example.com/event">${e2(f.deviceUrls.mo)}</textarea></div>
+            </div>
+            <div><label for="pfUrls">공통 URL</label><textarea class="inp" id="pfUrls" rows="2" placeholder="두 기기에서 같은 URL을 쓰면 여기에 입력">${e2(f.urls)}</textarea></div>
+          </div>
           <div class="plt-f">키워드 파일 <span class="muted" style="font-size:12px">광고관리 키워드 다운로드나 입찰 조정 현황 같은 엑셀을 넣으면 줄마다 키워드와 <b>최초 입찰가</b>를 맞춰 읽어요 ('노출가능'만) · DRM으로 못 열면 표를 복사해 아래 키워드 칸에 붙여넣기 (머리글 없어도 돼요)</span>
             <div style="margin-top:4px"><label class="btn sm" style="cursor:pointer">파일 선택<input type="file" id="pfFile" accept=".xlsx,.xlsm,.csv,.txt" hidden multiple></label> <span class="muted" id="pfBidN" style="font-size:12px"></span></div></div>
           <label class="plt-f">키워드 <span class="muted" style="font-size:12px">한 줄에 하나 · 목표 "키워드, 3" (PC·모바일 같게) 또는 "키워드, 3, 2" (PC, 모바일 · 없으면 -) · 최초 입찰가 "키워드, 1200원"</span><textarea class="inp" id="pfKws" rows="7" placeholder="비씨카드발급, 3, 1200원&#10;비씨바로카드신청, 3, 2&#10;BC카드캐시백이벤트, -, 2, 800원&#10;비씨카드온라인발급">${e2(f.kws)}</textarea></label>
@@ -970,6 +978,7 @@
   function readForm() {
     const f = S.edit, r = S.root;
     f.name = $('#pfName', r).value; f.urls = $('#pfUrls', r).value; f.kws = $('#pfKws', r).value;
+    f.deviceUrls = { pc: $('#pfUrlsPc', r).value, mo: $('#pfUrlsMo', r).value };
     f.devices = $$('[data-pfdev]', r).filter((c) => c.checked).map((c) => c.dataset.pfdev);
     f.interval = +$('#pfInt', r).value; f.cap = +$('#pfCap', r).value;
     const mode = $('input[name=pfMode]:checked', r)?.value || 'always';
@@ -1005,6 +1014,7 @@
       try {
         const j = await api('/api/pl/job?id=' + encodeURIComponent(job.value)), jb = j.job;
         $('#pfUrls', r).value = (jb.urls || []).join('\n');
+        // 분석기의 URL은 공통값. 기존에 따로 지정한 URL은 덮어쓰지 않음.
         $$('[data-pfdev]', r).forEach((c) => (c.checked = (jb.devices || []).includes(c.dataset.pfdev)));
         const rows = (jb.rows || []).filter((x) => x.on !== false);
         const cap = +$('#pfCap', r).value;
@@ -1031,7 +1041,7 @@
       const f = readForm(), items = parseKws(f.kws);
       if (f.notify) await askPermission();
       try {
-        const j = await api('/api/pl/track/save', { id: f.id || undefined, baseKeys: f.baseKeys, name: f.name, urls: f.urls, devices: f.devices, interval: f.interval, cap: f.cap, items, sched: f.sched, notify: f.notify, start });
+        const j = await api('/api/pl/track/save', { id: f.id || undefined, baseKeys: f.baseKeys, name: f.name, urls: f.urls, deviceUrls: f.deviceUrls, devices: f.devices, interval: f.interval, cap: f.cap, items, sched: f.sched, notify: f.notify, start });
         if (f.urls.trim()) localStorage.setItem('plUrls', f.urls.trim());
         S.edit = null; select(j.id); S.row = ''; S.ptsKey = '';
         toast(start && !f.on ? '추적을 시작했어요. 첫 확인을 바로 해요' : '저장했어요', 'ok');

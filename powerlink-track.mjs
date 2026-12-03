@@ -45,12 +45,18 @@ function writeSafe(file, text) {
 }
 const WARN_GAP = 3600000;
 
+// 기존 urls는 공통값. 기기 전용 목록이 있으면 공통 목록과 섞지 않음.
+const urlList = (raw) => (Array.isArray(raw) ? raw : String(raw || '').split(/[\s,]+/)).map((s) => String(s).trim()).filter(Boolean).slice(0, 20);
+const urlsFor = (t, dev) => t.deviceUrls?.[dev]?.length ? t.deviceUrls[dev] : t.urls;
+const sameUrls = (a, b) => a.length === b.length && a.every((url, i) => url === b[i]);
+
 // 추적 설정 검사 (화면에서 받은 값 → 저장할 값)
 export function cleanTracker(b, old) {
-  const urls = (Array.isArray(b.urls) ? b.urls : String(b.urls || '').split(/[\s,]+/)).map((s) => String(s).trim()).filter(Boolean).slice(0, 20);
-  if (!urls.length) throw new Error('내 파워링크 URL을 넣어주세요');
+  const urls = urlList(b.urls);
+  const deviceUrls = Object.fromEntries(['pc', 'mo'].map((dev) => [dev, urlList(Object.hasOwn(b.deviceUrls || {}, dev) ? b.deviceUrls[dev] : old?.deviceUrls?.[dev])]));
   const devices = ['pc', 'mo'].filter((d) => (Array.isArray(b.devices) ? b.devices : ['pc', 'mo']).includes(d));
   if (!devices.length) throw new Error('PC나 모바일 중 하나는 골라주세요');
+  for (const dev of devices) if (!urlsFor({ urls, deviceUrls }, dev).length) throw new Error(`${dev === 'pc' ? 'PC' : '모바일'} 전용 URL이나 공통 URL을 넣어 주세요`);
   const cap = CAPS.includes(+b.cap) ? +b.cap : 30;
   const interval = INTERVALS.includes(+b.interval) ? +b.interval : 5;
   const tg = (v) => { if (v == null || v === '') return null; const n = Math.round(Number(v)); return n >= 1 && n <= 25 ? n : null; };
@@ -74,7 +80,7 @@ export function cleanTracker(b, old) {
     minutes: Math.min(1440, Math.max(10, Math.round(Number(s.minutes) || 60))) };
   if (mode === 'hours' && hm(sched.from) === hm(sched.to)) throw new Error('추적 시작 시각과 끝 시각이 같아요');
   const name = WorkTitle.clean(b.name) || old?.name || WorkTitle.dateTitle();
-  return { name, urls, devices, cap, interval, items, sched, notify: b.notify !== false };
+  return { name, urls, deviceUrls, devices, cap, interval, items, sched, notify: b.notify !== false };
 }
 
 // 추가만: 현재 목록을 기준으로 중복·상한 검사. 기존 키워드 객체와 순서를 유지.
@@ -220,16 +226,20 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
     addEvent(t, { type: 'warn', text: `${t.name}: ${text}` });
   }
   async function check(t, it, dev) {
+    if (!t.devices.includes(dev)) return;
+    const urls = urlsFor(t, dev);
+    const stillCurrent = () => alive(t) && t.devices.includes(dev) && sameUrls(urls, urlsFor(t, dev));
     let res;
-    try { res = await rankOnce(it.kw, t.urls, dev, () => !alive(t)); }
+    try { res = await rankOnce(it.kw, urls, dev, () => !alive(t)); }
     catch (e) {
       if (e.message === 'STOP') throw e;
+      if (!stillCurrent()) return;
       t.note = '확인 실패: ' + String(e.message).slice(0, 120); t.errAt = Date.now();
       t.failRun = (t.failRun || 0) + 1;
       if (t.failRun >= 3) warnOnce(t, '순위 확인이 계속 실패해요 (' + String(e.message).slice(0, 80) + ')');
       return;
     }
-    if (!alive(t)) return;
+    if (!stillCurrent()) return;
     const now = Date.now(), k = it.key + '|' + dev;
     t.last = t.last || {};
     const L = (t.last[k] = t.last[k] || {});
@@ -426,7 +436,7 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
         legacyMiss: !!(it.on!==false && dev==='mo' && L.at && L.r==null && !L.coverage), blank: !!(L.blankAt && L.blankAt > (L.at || 0)), focus: !!(t.on && t.focus?.[it.key]?.until > now),
         sp: withSpark ? (m?.get(k) || []) : undefined });
     }
-    return { id: t.id, name: t.name, urls: t.urls, devices: t.devices, cap: t.cap, interval: t.interval, sched: t.sched, notify: t.notify !== false,
+    return { id: t.id, name: t.name, urls: t.urls, deviceUrls: t.deviceUrls || { pc: [], mo: [] }, devices: t.devices, cap: t.cap, interval: t.interval, sched: t.sched, notify: t.notify !== false,
       items: t.items, on: !!t.on, waiting: !!t.waiting, inRound: !!t.inRound, cur: t.cur || '', note: t.note || '', nextAt: t.nextAt || 0, endAt: t.endAt || null,
       startedAt: t.startedAt || null, stoppedAt: t.stoppedAt || null, endReason: t.endReason || '', roundMs: t.roundMs || null, rounds: t.rounds || 0, checks: t.checks || 0,
       posAt: t.pos?.at || null, posErr: t.pos?.err || '', posBusy: fetching.has(t.id),
@@ -485,7 +495,10 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
         const now = Date.now();
         const base = { now, pauseUntil: lim.pauseUntil > now ? lim.pauseUntil : 0, on: on.length,
           onKw: on.reduce((n, t) => n + t.items.filter((i) => i.on !== false).length * t.devices.length, 0), events: since ? eventsSince(since) : [] };
-        if (u.searchParams.get('lite') === '1') return send(res, 200, { ...base, names: on.map((t) => t.name), ...(u.searchParams.get('urls') === '1' ? { urlSets: [...T.values()].map((t) => ({ name: t.name, urls: t.urls, at: t.updatedAt || t.createdAt })) } : {}) });
+        if (u.searchParams.get('lite') === '1') return send(res, 200, { ...base, names: on.map((t) => t.name), ...(u.searchParams.get('urls') === '1' ? { urlSets: [...T.values()].flatMap((t) => [
+          { name: t.name, urls: t.urls, at: t.updatedAt || t.createdAt },
+          ...['pc', 'mo'].map((dev) => ({ name: t.name + (dev === 'pc' ? ' (PC)' : ' (모바일)'), urls: t.deviceUrls?.[dev], at: t.updatedAt || t.createdAt })),
+        ].filter((s) => s.urls?.length)) } : {}) });
         kickPos();
         const list = [...T.values()].sort((a, b) => b.createdAt - a.createdAt);
         if (u.searchParams.get('view') === 'poll') return send(res, 200, { ...base, ...pollView(list, u.searchParams, now) });
@@ -529,9 +542,10 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
             const before = new Set(b.baseKeys), after = new Set(v.items.map(i => i.key));
             if (old.items.some(i => !before.has(i.key) && !after.has(i.key))) throw new Error('설정을 연 뒤 키워드가 추가됐어요. 새 키워드를 지우지 않도록 설정을 다시 열어 주세요.');
           }
-          const devChanged = v.devices.join() !== old.devices.join() || v.urls.join() !== old.urls.join();
+          // 바뀐 기기의 최신 순위만 새로 확인. 다른 기기의 상태와 전체 과거 기록은 유지.
+          const changed = ['pc', 'mo'].filter((dev) => v.devices.includes(dev) !== old.devices.includes(dev) || !sameUrls(urlsFor(v, dev), urlsFor(old, dev)));
           Object.assign(old, v);
-          if (devChanged) old.last = {};
+          for (const key of Object.keys(old.last || {})) if (changed.includes(key.split('|').at(-1))) delete old.last[key];
           if (old.on) { old.nextAt = 0; if (old.sched.mode === 'for') old.endAt = (old.startedAt || Date.now()) + old.sched.minutes * 60000; else old.endAt = null; }
           if (b.start && !old.on) start(old); else save(old, true);
           fetchPos(old).catch(() => {}); // 새로 넣은 키워드의 평균 입찰가
