@@ -211,7 +211,7 @@ ${window.WorkTitle.field('cpTitle')}
             <button class="btn sm" id="cpTxt">TXT</button><button class="btn sm" id="cpCsv">CSV</button><button class="btn sm" id="cpXlsx">엑셀</button>
           </div>
           <div class="cp-bar cp-selbar">
-            <label class="cp-chk"><input type="checkbox" id="cpAll"> 전체 선택</label><span class="muted" id="cpSelN"></span>
+            <label class="cp-chk"><input type="checkbox" id="cpAll"> 보이는 카피 전체 선택</label><span class="muted" id="cpSelN"></span>
             <span class="cp-sp"></span>
             <button class="btn sm" data-bulk="rewrite">다시 쓰기 ▾</button><button class="btn sm" data-bulk="verify">AI 재검증</button>
             <button class="btn sm" data-bulk="pick">확정</button><button class="btn sm" data-bulk="cand">후보로</button><button class="btn sm" data-bulk="drop">제외</button><button class="btn sm" data-bulk="mock">목업에 넣기</button><button class="btn sm" data-bulk="del">삭제</button>
@@ -249,7 +249,11 @@ ${window.WorkTitle.field('cpTitle')}
     $('#cpCompBtn').onclick = () => loadComp(true);
     $('#cpIssues').onchange = (e) => { C.issuesOnly = e.target.checked; drawList(); };
     $('#cpPrev').onchange = (e) => { C.preview = e.target.checked; localStorage.setItem('copyPreview', C.preview ? '1' : '0'); drawList(); };
-    $('#cpAll').onchange = (e) => { const vis = visible(); if (e.target.checked && !vis.every((x) => C.sel.has(x.id))) vis.forEach((x) => C.sel.add(x.id)); else C.sel = new Set(); drawList(); };
+    $('#cpAll').onchange = () => {
+      const vis = visible(), on = !vis.every(x => C.sel.has(x.id));
+      for (const { id } of vis) on ? C.sel.add(id) : C.sel.delete(id);
+      drawList();
+    };
     $$('[data-bulk]').forEach((b) => (b.onclick = (e) => bulk(b.dataset.bulk, e)));
     $('#cpTxt').onclick = () => exportAs('txt');
     $('#cpCsv').onclick = () => exportAs('csv');
@@ -390,6 +394,15 @@ ${window.WorkTitle.field('cpTitle')}
     $('#cpFilter').innerHTML = [['all', `전체 ${its.length - n('drop')}`], ['cand', `후보 ${n('cand')}`], ['pick', `확정 ${n('pick')}`], ['drop', `제외 ${n('drop')}`]].map(([k, t]) => `<button data-f="${k}" class="${C.filter === k ? 'on' : ''}">${t}</button>`).join('');
     $$('#cpFilter button').forEach((b) => (b.onclick = () => { C.filter = b.dataset.f; drawList(); }));
   }
+  const visiblePicks = (vis = visible()) => vis.filter(x => C.sel.has(x.id));
+  function paintPicks(vis = visible()) {
+    const n = visiblePicks(vis).length, hidden = C.sel.size - n, all = $('#cpAll');
+    all.checked = !!vis.length && n === vis.length;
+    all.indeterminate = n > 0 && n < vis.length;
+    all.disabled = !vis.length;
+    $('#cpSelN').textContent = n || hidden ? n + '개 선택' + (hidden ? ' · 숨은 선택 ' + hidden + '개 (일괄 작업 제외)' : '') : '';
+    $('.cp-selbar').classList.toggle('dim', !n);
+  }
   function drawList() {
     if (!D()) return;
     checkAll();
@@ -397,9 +410,7 @@ ${window.WorkTitle.field('cpTitle')}
     const vis = visible();
     const ids = new Set(D().items.map((x) => x.id));
     C.sel = new Set([...C.sel].filter((id) => ids.has(id)));
-    $('#cpAll').checked = vis.length > 0 && vis.every((x) => C.sel.has(x.id));
-    $('#cpSelN').textContent = C.sel.size ? `${C.sel.size}개 선택` : '';
-    $('.cp-selbar').classList.toggle('dim', !C.sel.size);
+    paintPicks(vis);
     $('#cpPrev').checked = C.preview;
     const box = $('#cpList');
     if (!D().items.length) {
@@ -461,7 +472,7 @@ ${window.WorkTitle.field('cpTitle')}
   function bindCards() {
     $$('#cpList .cp-item').forEach((el) => {
       const it = byId(el.dataset.id);
-      el.querySelector('.cp-cb').onchange = (e) => { if (e.target.checked) C.sel.add(it.id); else C.sel.delete(it.id); $('#cpSelN').textContent = C.sel.size ? `${C.sel.size}개 선택` : ''; $('.cp-selbar').classList.toggle('dim', !C.sel.size); $('#cpAll').checked = visible().every((x) => C.sel.has(x.id)); };
+      el.querySelector('.cp-cb').onchange = (e) => { if (e.target.checked) C.sel.add(it.id); else C.sel.delete(it.id); paintPicks(); };
       $$('[data-k]', el).forEach((inp) => {
         const upd = () => {
           it.f[inp.dataset.k] = inp.value;
@@ -499,14 +510,14 @@ ${window.WorkTitle.field('cpTitle')}
     D().rejected = [...set].slice(-300);
   }
   async function bulk(a, e) {
-    const items = D().items.filter((x) => C.sel.has(x.id));
-    if (!items.length) return toast('카피를 먼저 선택해 주세요 (체크박스)', 'info');
+    const items = visiblePicks();
+    if (!items.length) return toast('지금 보이는 카피를 먼저 선택해 주세요', 'info');
     if (a === 'rewrite') return rewriteMenu(items, e);
     if (a === 'verify') return verify(items);
     if (a === 'mock') return toMock(items);
     if (a === 'del') return removeCopyItems(items);
     if (a === 'pick' || a === 'cand') items.forEach((x) => (x.status = a));
-    if (a === 'drop') { items.forEach((x) => { x.status = 'drop'; x.pin = false; }); reject(items); C.sel = new Set(); }
+    if (a === 'drop') { items.forEach((x) => { x.status = 'drop'; x.pin = false; C.sel.delete(x.id); }); reject(items); }
     save(); drawList(); drawSide();
   }
   async function removeCopyItems(items) {
