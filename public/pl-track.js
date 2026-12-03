@@ -20,6 +20,7 @@
 
   const S = { list: [], sel: localStorage.getItem('pltSel') || '', row: '', range: localStorage.getItem('pltRange') || 'today', edit: null,
     pause: 0, onCount: 0, onKw: 0, root: null, loaded: false, pts: null, ptsKey: '', detail: null, revision: '', redraw: true,
+    tabPick: new Set(), tabBusy: false,
     pick: new Set(), posN: localStorage.getItem('pltPosN') || 't', hold: 0 }; // pick = 체크한 키워드, posN = 평균 입찰가 볼 순위('t' = 목표 순위), hold = 화살표 누르는 동안 다시 그리기 멈춤
   const api = async (url, body, signal) => {
     const r = await fetch(url, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : { cache: 'no-store', signal });
@@ -68,6 +69,8 @@
         S.detail = t || null;
       }
       S.list = list.map(({ id, name, on, waiting, createdAt }) => ({ id, name, on, waiting, createdAt }));
+      const ids = new Set(S.list.map(t => t.id));
+      for (const id of S.tabPick) if (!ids.has(id)) S.tabPick.delete(id);
       const listKey = JSON.stringify(S.list);
       if (listKey !== S.listKey || !S.loaded || S.err) S.redraw = true;
       S.listKey = listKey; S.down = 0; S.loaded = true; S.err = '';
@@ -103,7 +106,7 @@
     const back = keepScroll(root, same);
     const oldChart = same ? root.querySelector('#pltChart') : null;
     const P = parts(t);
-    root.innerHTML = `${P.chips}<div class="card plt-card" data-cid="${e2(t.id)}">${P.head}<div id="pltBulkW">${P.bulk}</div><div class="tbl-wrap plt-tbl"><table class="rel plt">${P.thead}<tbody>${P.rows.join('')}</tbody></table></div><div id="pltChart" class="plt-chart"></div></div>`;
+    root.innerHTML = `${P.chips}<div class="card plt-card" data-cid="${e2(t.id)}" data-shift-context="${e2(t.id)}">${P.head}<div id="pltBulkW">${P.bulk}</div><div class="tbl-wrap plt-tbl"><table class="rel plt">${P.thead}<tbody>${P.rows.join('')}</tbody></table></div><div id="pltChart" class="plt-chart"></div></div>`;
     // 그래프는 예전 것을 그대로 붙여 둠 → 새 기록을 받는 동안 자리가 비지 않음
     if (oldChart) root.querySelector('#pltChart').replaceWith(oldChart);
     const q = (s) => root.querySelector(s);
@@ -187,9 +190,23 @@
       <button class="btn pri" id="pltNew">+ 새 추적 만들기</button></div>`;
   }
   function chipsHTML() {
-    return `<div class="plt-chips">${S.list.map((t) => `<button type="button" class="plt-chip ${t.id === S.sel ? 'on' : ''}" data-tid="${e2(t.id)}" title="${e2(t.name)}"><span class="plt-dot ${t.on ? (t.waiting ? 'wait' : 'on') : ''}"></span>${e2(t.name)}</button>`).join('')}
-      <button type="button" class="plt-chip add" id="pltNew">+ 새 추적</button>
-      ${S.onCount ? `<span class="muted plt-load">켜진 추적 ${S.onCount}개 · 한 바퀴 검색 ${S.onKw.toLocaleString('ko-KR')}번</span>` : ''}</div>`;
+    return `<div class="plt-chips">
+      <div class="plt-tablist" id="pltTabList" data-shift-list="trackers" role="group" aria-label="추적 탭" aria-describedby="pltTabHelp">
+        ${S.list.map(t => `<div class="plt-tab">
+          <input type="checkbox" class="plt-tab-pick" data-tab-pick="${e2(t.id)}" aria-label="${e2(t.name)} 추적 선택" title="일괄 관리에 선택 · Shift+클릭으로 범위 선택">
+          <button type="button" class="plt-chip ${t.id === S.sel ? 'on' : ''}" data-tid="${e2(t.id)}" ${t.id === S.sel ? 'aria-current="true"' : ''} title="${e2(t.name)} · ${t.on ? t.waiting ? '대기 중' : '추적 중' : '멈춤'}"><span class="plt-dot ${t.on ? (t.waiting ? 'wait' : 'on') : ''}"></span><span class="plt-chip-name">${e2(t.name)}</span></button>
+        </div>`).join('')}
+        <button type="button" class="plt-chip add" id="pltNew">+ 새 추적</button>
+        ${S.onCount ? `<span class="muted plt-load">켜진 추적 ${S.onCount}개 · 한 바퀴 검색 ${S.onKw.toLocaleString('ko-KR')}번</span>` : ''}
+      </div>
+      <div class="plt-tabtools" role="group" aria-label="순위 추적 탭 일괄 관리">
+        <label class="inl"><input type="checkbox" id="pltTabAll"> 전체</label>
+        <span class="muted" id="pltTabHelp">Shift+클릭으로 범위 선택</span>
+        <span id="pltTabCount" class="muted" aria-live="polite"></span>
+        <button type="button" class="btn sm" data-tab-action="start">일괄 시작</button>
+        <button type="button" class="btn sm" data-tab-action="stop">일괄 멈춤</button>
+        <button type="button" class="btn sm" data-tab-action="delete">일괄 삭제</button>
+      </div></div>`;
   }
   function schedText(t) {
     const s = t.sched || {};
@@ -413,12 +430,70 @@
     const t=S.list.find(x=>x.id===el.dataset.tid);
     return t ? [{label:'이 순위 추적 삭제',run:()=>removeTracker(t)}] : [];
   });
+  function paintTabPicks() {
+    const all = $('#pltTabAll', S.root), count = $('#pltTabCount', S.root);
+    if (!all || !count) return;
+    const picked = S.list.filter(t => S.tabPick.has(t.id));
+    all.checked = !!picked.length && picked.length === S.list.length;
+    all.indeterminate = !!picked.length && !all.checked; all.disabled = S.tabBusy;
+    const message = S.tabBusy ? '처리 중…' : picked.length ? '선택 ' + picked.length + '개' : '';
+    if (count.textContent !== message) count.textContent = message;
+    for (const input of $$('[data-tab-pick]', S.root)) {
+      input.checked = S.tabPick.has(input.dataset.tabPick); input.disabled = S.tabBusy;
+      input.closest('.plt-tab').classList.toggle('picked', input.checked);
+    }
+    for (const b of $$('[data-tab-action]', S.root)) {
+      b.disabled = S.tabBusy || !picked.some(t => b.dataset.tabAction === 'delete' || t.on !== (b.dataset.tabAction === 'start'));
+    }
+  }
+  async function manageTabs(action) {
+    const picked = S.list.filter(t => S.tabPick.has(t.id));
+    if (S.tabBusy || !picked.length) return;
+    S.tabBusy = true; paintTabPicks();
+    try {
+      if (action === 'delete' && !(await uiConfirm(
+        '선택한 추적 ' + picked.length + '개를 삭제할까요?\n순위 확인과 입찰가 기록도 같이 지워져요.\n\n' + picked.map(t => '• ' + t.name).join('\n'),
+        { ok: '선택한 추적 삭제' }
+      ))) return;
+      const j = await api('/api/pl/track/batch', { action, ids: picked.map(t => t.id) });
+      const word = { start: '시작', stop: '멈춤', delete: '삭제' }[action];
+      if (action === 'delete') {
+        for (const id of j.changed) S.tabPick.delete(id);
+        if (j.changed.includes(S.sel)) select('');
+      }
+      toast(word + ' ' + j.changed.length + '개' + (j.unchanged.length ? ' · 이미 같은 상태 ' + j.unchanged.length + '개' : '') +
+        (j.failed.length ? ' · 실패 ' + j.failed.length + '개 (' + j.failed.map(f => picked.find(t => t.id === f.id)?.name).join(', ') + ')' : ''), j.failed.length ? 'warn' : 'ok');
+      await refresh(true);
+    } catch (e) { toast(e.message, 'warn'); await refresh(true); }
+    finally { S.tabBusy = false; if (S.root) paintTabPicks(); }
+  }
   function bindChips() {
-    $$('[data-tid]', S.root).forEach((b) => (b.onclick = () => {
-      if (S.sel === b.dataset.tid && cur()) return;
-      select(b.dataset.tid); draw(); refresh(true);
-    }));
+    const checks = $$('[data-tab-pick]', S.root);
+    const checkOf = id => checks.find(c => c.dataset.tabPick === id);
+    for (const c of checks) c.onchange = () => {
+      if (c.checked) S.tabPick.add(c.dataset.tabPick); else S.tabPick.delete(c.dataset.tabPick);
+      paintTabPicks();
+    };
+    const all = $('#pltTabAll', S.root);
+    if (all) all.onchange = () => {
+      if (all.checked) for (const t of S.list) S.tabPick.add(t.id); else S.tabPick.clear();
+      window.__SHIFTCHECK?.reset(); paintTabPicks();
+    };
+    for (const b of $$('[data-tab-action]', S.root)) b.onclick = () => manageTabs(b.dataset.tabAction);
+    for (const b of $$('[data-tid]', S.root)) b.onclick = e => {
+      const id = b.dataset.tid, c = checkOf(id), shift = window.__SHIFTCHECK;
+      if (e?.shiftKey || e?.ctrlKey || e?.metaKey) {
+        if (S.tabBusy || !c) return;
+        if (e.shiftKey && !shift?.matches(c)) shift?.anchor(checkOf(S.sel));
+        if (shift) shift.toggle(c, e.shiftKey); else c.click();
+        return;
+      }
+      shift?.anchor(c);
+      if (S.sel === id && cur()) return;
+      select(id); draw(); refresh(true);
+    };
     const nb = $('#pltNew', S.root); if (nb) nb.onclick = () => openForm();
+    paintTabPicks();
   }
   function bindHead() {
     const t = cur(); if (!t || !S.root) return;

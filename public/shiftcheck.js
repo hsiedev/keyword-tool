@@ -1,86 +1,89 @@
-// Shift + 클릭으로 여러 줄 한 번에 체크 (앱 전체 공통)
-// - 체크박스 하나를 누른 뒤, Shift를 누른 채 같은 목록의 다른 체크박스를 누르면 그 사이 줄도 모두 같은 상태(체크 또는 해제)로 바꿈
-// - 대상: 표 본문 줄의 체크박스(키워드 고르기 등), 기존 키워드 목록(.src-row), 카피 카드(.cp-item), 열 맞춤 목록(.pl-col-item)
-// - 제외: 머리글 체크(전체 선택), 표 안의 켜기/끄기 스위치(.sw), 꺼진(disabled) 체크, 숨겨진 줄, data-noshift
-// - 줄마다 진짜 클릭처럼 .click() → 화면마다 따로 고칠 필요 없음. 표가 중간에 다시 그려져도 줄 키로 다시 찾음
+// Shift+클릭: 현재 표시된 같은 목록·열의 체크박스만 선택/해제.
 (function () {
-  const ROW = 'tr, .src-row, .cp-item, .pl-col-item';
-  let last = null, busy = false, held = false; // held = 키보드 Shift를 누르고 있는지 (마우스 이벤트에 Shift가 안 실려 올 때 대비)
-  addEventListener('keydown', (e) => { if (e.key === 'Shift') held = true; }, true);
-  addEventListener('keyup', (e) => { if (e.key === 'Shift') held = false; }, true);
-  addEventListener('blur', () => { held = false; });
-
-  const rowOf = (cb) => cb.closest(ROW);
-  const kindOf = (r) => r.tagName === 'TR' ? 'tr' : ['src-row', 'cp-item', 'pl-col-item'].find((c) => r.classList.contains(c)) || '';
-  function ok(cb) {
-    if (!(cb instanceof HTMLInputElement) || cb.type !== 'checkbox' || cb.hasAttribute('data-noshift')) return false;
-    const r = rowOf(cb);
-    if (!r) return false;
-    if (r.tagName === 'TR' && (cb.closest('thead') || !cb.closest('td') || cb.classList.contains('sw'))) return false;
-    return true;
-  }
-  const sigOf = (cb) => [...cb.attributes].map((a) => a.name).filter((n) => n.startsWith('data-')).sort().join(',')
-    + '|' + (cb.name || '') + '|' + [...cb.classList].filter((c) => c !== 'sw').sort().join('.');
-  const colOf = (cb, r) => r.tagName === 'TR' ? cb.closest('td').cellIndex : [...r.querySelectorAll('input[type=checkbox]')].indexOf(cb);
-  const boxAt = (r, col) => r.tagName === 'TR' ? r.cells[col]?.querySelector('input[type=checkbox]') : r.querySelectorAll('input[type=checkbox]')[col];
-  const keyOf = (cb) => { const r = rowOf(cb); return JSON.stringify([Object.entries(cb.dataset), Object.entries(r?.dataset || {})]); };
-  const visible = (cb) => { const r = rowOf(cb); return !!r && r.getClientRects().length > 0 && cb.getClientRects().length > 0; };
-
+  const BOX = 'input[type="checkbox"]';
+  const ROW = 'tr, .src-row, .cp-item, .pl-col-item, .mk-xrow';
+  let last = null, busy = false, held = false, labelBox = null;
+  addEventListener('keydown', e => { if (e.key === 'Shift') held = true; }, true);
+  addEventListener('keyup', e => { if (e.key === 'Shift') held = false; }, true);
+  addEventListener('blur', () => { held = false; labelBox = null; });
+  addEventListener('hashchange', () => { last = null; });
+  const shown = el => el.isConnected && !el.closest('[hidden], [inert]') && el.getClientRects().length > 0 && getComputedStyle(el).visibility === 'visible';
+  const fields = el => Object.entries(el.dataset).sort(([a], [b]) => a.localeCompare(b));
   function describe(cb) {
-    const r = rowOf(cb), root = r.parentElement?.closest('[id]') || document.body;
-    return { rootId: root.id || '', root, kind: kindOf(r), col: colOf(cb, r), sig: sigOf(cb), key: keyOf(cb) };
-  }
-  const same = (a, b) => a.rootId === b.rootId && a.kind === b.kind && a.col === b.col && a.sig === b.sig && (a.rootId || a.root === b.root);
-  function group(info) {
-    const root = (info.rootId && document.getElementById(info.rootId)) || (info.root.isConnected ? info.root : document.body);
-    const out = [];
-    for (const r of root.querySelectorAll(ROW)) {
-      if (kindOf(r) !== info.kind) continue;
-      const cb = boxAt(r, info.col);
-      if (cb && ok(cb) && sigOf(cb) === info.sig) out.push(cb);
+    if (!cb?.matches?.(BOX) || cb.matches(':disabled, .sw, [data-noshift]')) return null;
+    const explicit = cb.closest('[data-shift-list]'), row = cb.closest(ROW), cell = cb.closest('td');
+    if (!explicit && (!row || (row.matches('tr') && (!cell || !row.closest('tbody'))))) return null;
+    const container = explicit || (row.matches('tr') ? row.closest('tbody') : row.parentElement);
+    if (!container) return null;
+    const owner = container.closest('[id]');
+    const location = [];
+    // 부모 ID가 살아 있으면 표/행을 다시 그려도 동일한 목록을 찾음. 같은 화면 안 다른 표는 분리.
+    for (let el = container; el && el !== owner && el !== document.body; el = el.parentElement) {
+      location.push([el.tagName, [...el.parentElement.children].filter(x => x.tagName === el.tagName).indexOf(el)]);
     }
-    return out;
+    const context = container.closest('[data-shift-context]')?.dataset.shiftContext || '';
+    const key = cb.dataset.shiftKey ?? JSON.stringify([fields(cb), row ? fields(row) : [], cb.id]);
+    const sig = JSON.stringify([location, context, explicit?.dataset.shiftList || '', explicit ? null : cell?.cellIndex ?? null,
+      Object.keys(cb.dataset).sort(), cb.name, [...cb.classList].sort()]);
+    return { cb, container, owner: owner?.id || '', sig, key };
   }
-
-  function range(info, fromKey, toKey, state) {
-    let g = group(info);
-    const keys = g.map(keyOf);
-    let i = keys.indexOf(fromKey), j = keys.indexOf(toKey);
-    if (i < 0 || j < 0 || i === j) return;
-    if (i > j) [i, j] = [j, i];
-    const want = keys.slice(i, j + 1).filter((k) => k !== toKey);
-    let map = new Map(g.map((c) => [keyOf(c), c]));
+  const same = (a, b) => a && b && a.sig === b.sig && a.owner === b.owner && (!!a.owner || a.container === b.container);
+  function boxes(info) {
+    return [...info.container.querySelectorAll(BOX)].map(describe).filter(x => same(info, x) && shown(x.cb));
+  }
+  function makeRange(info, from) {
+    if (!same(info, from) || info.key === from.key) return null;
+    const group = boxes(info), keys = group.map(x => x.key);
+    if (new Set(keys).size !== keys.length) return null; // 고유 키 없는 목록에서는 다른 줄을 추측하지 않음
+    const a = keys.indexOf(from.key), b = keys.indexOf(info.key);
+    if (a < 0 || b < 0) return null;
+    return { group, targets: keys.slice(Math.min(a,b), Math.max(a,b)+1).filter(k => k !== info.key) };
+  }
+  function apply(info, plan, state) {
+    if (last !== info) return; // 다음 선택이나 화면 이동이 먼저 일어났으면 취소
+    let map = new Map(plan.group.map(x => [x.key, x.cb]));
+    const owner = info.owner && document.getElementById(info.owner);
     busy = true;
     try {
-      for (const k of want) {
-        let c = map.get(k);
-        if (!c || !c.isConnected) { map = new Map(group(info).map((x) => [keyOf(x), x])); c = map.get(k); } // 표가 다시 그려졌으면 새 줄에서
-        if (!c || c.disabled || c.checked === state || !visible(c)) continue;
-        c.click();
+      for (const key of plan.targets) {
+        let cb = map.get(key);
+        if (!cb?.isConnected) {
+          if (!owner) break;
+          map = new Map([...owner.querySelectorAll(BOX)].map(describe).filter(x => same(info,x) && shown(x.cb)).map(x => [x.key,x.cb]));
+          cb = map.get(key);
+        }
+        if (cb && cb.checked !== state && !cb.matches(':disabled') && shown(cb)) cb.click();
       }
     } finally { busy = false; }
-    try { getSelection()?.removeAllRanges(); } catch {}
+    getSelection()?.removeAllRanges();
   }
-
-  // Shift+클릭 때 글자가 드래그 선택되지 않게
-  document.addEventListener('mousedown', (e) => {
-    if (!(e.shiftKey || held) || !last) return;
-    const t = e.target;
-    const cb = t instanceof HTMLInputElement ? t : t.closest?.('label')?.querySelector('input[type=checkbox]');
-    if (cb && ok(cb)) e.preventDefault();
+  const candidate = t => t?.matches?.(BOX) ? t : t?.closest?.('label')?.control;
+  document.addEventListener('mousedown', e => {
+    if (!(e.shiftKey || held)) return;
+    const info = describe(candidate(e.target));
+    if (same(info,last)) e.preventDefault(); // 텍스트 드래그 선택 대신 체크
   }, true);
-
-  document.addEventListener('click', (e) => {
-    if (busy) return;
-    const cb = e.target;
-    if (!ok(cb)) return;
-    const info = describe(cb);
-    if ((e.shiftKey || held) && last && same(last, info) && last.key !== info.key) {
-      const from = last.key, state = cb.checked;
-      setTimeout(() => range(info, from, info.key, state), 0); // 누른 칸의 화면 처리가 끝난 뒤 사이 줄 처리
+  document.addEventListener('click', e => {
+    if (busy || e.defaultPrevented) return;
+    const cb = candidate(e.target), info = describe(cb);
+    if (!info || !shown(cb)) return;
+    if (cb !== e.target) { // label이 전달하는 이어진 click에도 Shift 상태 유지
+      if (e.shiftKey || held) { labelBox = cb; setTimeout(() => { if (labelBox === cb) labelBox = null; }, 0); }
+      return;
     }
-    last = info; // 다음 Shift+클릭의 기준
+    const plan = (e.shiftKey || held || labelBox === cb) && makeRange(info, last);
+    labelBox = null;
+    last = info;
+    if (plan) {
+      const state = cb.checked;
+      // 눌린 칸의 원래 change(필요하면 부분 렌더링) 이후 나머지 줄을 처리.
+      setTimeout(() => { if (!e.defaultPrevented) apply(info, plan, state); }, 0);
+    }
   }, true);
-
-  window.__SHIFTCHECK = { get last() { return last; } };
+  window.__SHIFTCHECK = {
+    reset: () => { last = null; },
+    anchor: cb => { last = describe(cb); },
+    matches: cb => same(last, describe(cb)),
+    toggle: (cb, shiftKey = false) => { if (cb && !cb.disabled) cb.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, shiftKey, view: window })); },
+  };
 })();

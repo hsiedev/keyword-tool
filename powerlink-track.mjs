@@ -176,6 +176,10 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
 
   // 불러오기 (서버 켤 때)
   for (const d of fs.readdirSync(DIR)) {
+    if (d.startsWith('.deleted-') && okId(d.slice('.deleted-'.length))) {
+      try { fs.rmSync(path.join(DIR, d), { recursive: true, force: true }); } catch {} // 앞선 삭제의 폴더 정리 재시도
+      continue;
+    }
     if (!okId(d)) continue;
     try {
       const t = JSON.parse(fs.readFileSync(path.join(dirOf(d), 'tracker.json'), 'utf8'));
@@ -270,6 +274,14 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
     const d = new Date(now), m = d.getHours() * 60 + d.getMinutes();
     const inside = a <= b ? m >= a && m < b : m >= a || m < b;
     return inside ? '' : `추적 시간(${t.sched.from}~${t.sched.to})이 아니라 ${t.sched.from}까지 쉬는 중`;
+  }
+  function removeTracker(t) {
+    // 먼저 저장 폴더를 같은 디스크 안에서 옮김. 실패하면 실행 상태와 기록을 유지.
+    const source = dirOf(t.id), gone = path.join(DIR, '.deleted-' + t.id);
+    try { fs.renameSync(source, gone); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+    t.on = false; T.delete(t.id); recent.delete(t.id); clearTimeout(timers.get(t.id)?.h); timers.delete(t.id);
+    try { fs.rmSync(gone, { recursive: true, force: true }); }
+    catch (e) { console.error('[순위 추적] 삭제 폴더 정리 실패: ' + e.message); }
   }
   function start(t) {
     t.on = true; t.startedAt = Date.now(); t.stoppedAt = null; t.endReason = ''; t.note = ''; t.nextAt = 0;
@@ -551,6 +563,30 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
         }
         return send(res, 200, { added: items.length, skipped, total: t.items.length, on: !!t.on });
       }
+      if (p === '/api/pl/track/batch') {
+        const { action, ids } = b || {};
+        if (!['start', 'stop', 'delete'].includes(action) || !Array.isArray(ids) || !ids.length || ids.length > 20 || ids.some(id => typeof id !== 'string' || !okId(id))) {
+          throw new Error('일괄 동작과 추적을 올바르게 골라 주세요.');
+        }
+        // 확인 창에 없던 ID를 추가하지 않음. 누군가 목록을 바꿨다면 아무 작업도 하지 않음.
+        const chosen = [...new Set(ids)].map(id => T.get(id));
+        if (chosen.some(t => !t)) throw Object.assign(new Error('이미 삭제된 추적이 있어요. 목록을 다시 확인해 주세요.'), { status: 409 });
+        const changed = [], unchanged = [], failed = [];
+        for (const t of chosen) {
+          if (action !== 'delete' && !!t.on === (action === 'start')) { unchanged.push(t.id); continue; }
+          try {
+            if (action === 'delete') removeTracker(t);
+            else {
+              const before = { ...t };
+              if (action === 'start') t.last = Object.fromEntries(Object.entries(t.last || {}).map(([k, l]) => [k, { ...l }]));
+              if (action === 'start') start(t); else stop(t);
+              if (t.saveErr) { const err = t.saveErr; Object.assign(t, before); save(t); throw new Error(err); }
+            }
+            changed.push(t.id);
+          } catch (e) { console.error('[순위 추적] 일괄 작업 실패: ' + e.message); failed.push({ id: t.id }); }
+        }
+        return send(res, 200, { changed, unchanged, failed });
+      }
       if (p === '/api/pl/track/start') { const t = get(b.id); if (!t.on) start(t); return send(res, 200, { ok: true }); }
       if (p === '/api/pl/track/stop') { const t = get(b.id); if (t.on) stop(t); return send(res, 200, { ok: true }); }
       if (p === '/api/pl/track/now') {
@@ -660,9 +696,7 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
         return send(res, 200, { ok: true });
       }
       if (p === '/api/pl/track/delete') {
-        const t = get(b.id);
-        t.on = false; T.delete(t.id); recent.delete(t.id); clearTimeout(timers.get(t.id)?.h); timers.delete(t.id);
-        fs.rmSync(dirOf(t.id), { recursive: true, force: true });
+        removeTracker(get(b.id));
         return send(res, 200, { ok: true });
       }
       return send(res, 404, { error: '없는 주소예요' });
