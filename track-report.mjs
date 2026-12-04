@@ -32,9 +32,9 @@ function firstIn(pa, a, b) {
   return lo < pa.length && pa[lo][0] < b ? pa[lo][1] : undefined;
 }
 
-// t: 추적(tracker.json 형태), pts: [[시각, key, dev, 순위, 광고 수]] (from - 24시간부터), opt: { from, to, all }
-export function bidReport(t, pts, { from, to, all = true } = {}) {
-  const devs = (t.devices || []).filter((d) => d === 'pc' || d === 'mo');
+// t: 추적(tracker.json 형태), pts: [[시각, key, dev, 순위, 광고 수]] (from - 24시간부터)
+export function bidReport(t, pts, { from, to, all = true, device = '' } = {}) {
+  const devs = (t.devices || []).filter(d => (d === 'pc' || d === 'mo') && (!device || d === device));
   const P = new Map();
   for (const p of pts || []) { const k = p[1] + '|' + p[2]; let a = P.get(k); if (!a) P.set(k, (a = [])); a.push([p[0], p[3] ?? null]); }
   for (const a of P.values()) a.sort((x, y) => x[0] - y[0]);
@@ -78,6 +78,19 @@ export function bidReport(t, pts, { from, to, all = true } = {}) {
   return { two: devs.length > 1, rows };
 }
 
+// 엑셀·TXT가 같은 열과 행을 사용해 기기·기간·미노출/미확인 범위가 어긋나지 않음.
+const reportHead = s => ['일자', '키워드', ...(s.two ? ['기기'] : []), '기존 입찰가', '변경 입찰가', '기존 순위', '변경 순위'];
+const rank = r => r === undefined ? '-' : r === null ? '미노출' : r;
+const money = v => v == null || !Number.isFinite(+v) ? '-' : +v;
+const reportRow = (s, r, date) => [date(r.day), r.kw, ...(s.two ? [r.dev === 'pc' ? 'PC' : '모바일'] : []), money(r.bid0), r.changed ? money(r.bid1) : '-', rank(r.r0), r.changed ? rank(r.r1) : '-'];
+export function buildTextTables(sheets) {
+  const line = values => values.map(x => String(x ?? '').replace(/[\t\r\n]+/g, ' ')).join('\t');
+  return '\ufeff' + sheets.map(s => [line(['[' + (s.title || s.name) + ']']), ...s.rows.map(line)].join('\r\n')).join('\r\n\r\n') + '\r\n';
+}
+export function buildBidText(sheets) {
+  return buildTextTables(sheets.map(s => ({ ...s, rows: [reportHead(s), ...s.rows.map(r => reportRow(s, r, ymd))] })));
+}
+
 // ---------------------------------------------------------------- 엑셀
 const escX = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '');
 const colName = (i) => { let s = ''; i++; while (i > 0) { const m = (i - 1) % 26; s = String.fromCharCode(65 + m) + s; i = Math.floor((i - 1) / 26); } return s; };
@@ -116,7 +129,7 @@ export function buildBidXlsx(sheets, { updated = Date.now() } = {}) {
   const names = sheetNames(sheets.map((s) => s.name));
   const files = [], defs = [];
   sheets.forEach((s, si) => {
-    const head = ['일자', '키워드', ...(s.two ? ['기기'] : []), '기존 입찰가', '변경 입찰가', '기존 순위', '변경 순위'];
+    const head = reportHead(s);
     const last = colName(head.length); // B부터 시작 → 마지막 열
     const cell = (ci, ri, v, st) => {
       const ref = colName(ci + 1) + ri;
@@ -124,17 +137,14 @@ export function buildBidXlsx(sheets, { updated = Date.now() } = {}) {
       if (v == null || v === '') return `<c r="${ref}" s="${st}"/>`;
       return `<c r="${ref}" s="${st}" t="inlineStr"><is><t xml:space="preserve">${escX(v)}</t></is></c>`;
     };
-    const rank = (r) => (r === undefined ? '-' : r === null ? '미노출' : r);
-    const money = (v) => (v == null || !Number.isFinite(+v) ? '-' : +v);
+    const styles = [4, 5, ...(s.two ? [5] : []), 6, 6, 7, 7];
     const out = [];
     out.push(`<row r="2" ht="24" customHeight="1">${cell(0, 2, s.title || `${s.name} 키워드 입찰 조정 현황`, 1)}</row>`);
     out.push(`<row r="3">${cell(head.length - 1, 3, `최신화: ${ymd(updated)}`, 2)}</row>`);
     out.push(`<row r="4">${head.map((h, ci) => cell(ci, 4, h, 3)).join('')}</row>`);
     let ri = 5;
     for (const r of s.rows) {
-      const vals = [[serial(r.day), 4], [r.kw, 5], ...(s.two ? [[r.dev === 'pc' ? 'PC' : '모바일', 5]] : []),
-        [money(r.bid0), 6], [r.changed ? money(r.bid1) : '-', 6], [rank(r.r0), 7], [r.changed ? rank(r.r1) : '-', 7]];
-      out.push(`<row r="${ri}">${vals.map(([v, st], ci) => cell(ci, ri, v, st)).join('')}</row>`);
+      out.push(`<row r="${ri}">${reportRow(s, r, serial).map((v, ci) => cell(ci, ri, v, styles[ci])).join('')}</row>`);
       ri++;
     }
     if (!s.rows.length) { out.push(`<row r="5">${cell(0, 5, '이 기간에 입찰가 기록이나 확인 기록이 없어요', 0)}</row>`); }

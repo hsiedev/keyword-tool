@@ -12,7 +12,7 @@ import { randomUUID } from 'node:crypto';
 import WorkTitle from './public/work-title.js';
 import path from 'node:path';
 import { buildXlsx } from './powerlink-core.mjs';
-import { bidReport, buildBidXlsx, parseDay, dayStart, ymd } from './track-report.mjs';
+import { bidReport, buildBidText, buildBidXlsx, buildTextTables, parseDay, dayStart, ymd } from './track-report.mjs';
 
 const MAXN = { pc: 10, mo: 5 };
 const DEVN = { pc: 'PC', mo: '모바일' };
@@ -518,18 +518,32 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
     if (r === 'today') { const d = new Date(now); d.setHours(0, 0, 0, 0); return [d.getTime(), now]; }
     return [now - (RANGE[r] || RANGE['7d']), now];
   }
-  function xlsx(t, range) {
+  function rawSheets(t, range, device) {
     const [a, z] = rangeOf(range);
     const kwOf = new Map(t.items.map((i) => [i.key, i.kw]));
-    const pts = readPoints(t.id, a, z);
+    const pts = readPoints(t.id, a, z, device ? p => p[2] === device : undefined);
     const fmt = (ms) => { const d = new Date(ms); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`; };
     const rows = [['확인 시각', '키워드', '기기', '순위', '순위(숫자)', '광고 수']];
     for (const p of pts) rows.push([fmt(p[0]), kwOf.get(p[1]) || p[1], DEVN[p[2]] || p[2], rankText(p[3], p[2]), p[3] ?? '', p[4] ?? '']);
     const bids = [['기록 시각', '키워드', '기기', '입찰가(원)', '메모']];
-    for (const b of t.bids || []) if (b.at >= a && b.at <= z) bids.push([fmt(b.at), kwOf.get(b.key) || b.key, b.dev === 'pc' ? 'PC' : b.dev === 'mo' ? '모바일' : 'PC·모바일', b.bid ?? '', b.note || '']);
-    const kws = [['키워드', '최초 입찰가(원)', 'PC 목표', '모바일 목표']];
-    for (const i of t.items) kws.push([i.kw, i.bid0 ?? '', i.target?.pc ?? '', i.target?.mo ?? '']);
-    return buildXlsx([{ name: '순위 기록', rows, widths: [20, 28, 8, 12, 10, 8] }, { name: '입찰가 기록', rows: bids, widths: [20, 28, 10, 12, 30] }, { name: '키워드', rows: kws, widths: [28, 14, 10, 10] }]);
+    for (const b of t.bids || []) {
+      if (b.at < a || b.at > z || (device && b.dev !== device && b.dev !== 'both')) continue;
+      bids.push([fmt(b.at), kwOf.get(b.key) || b.key, DEVN[device || b.dev] || 'PC·모바일', b.bid ?? '', b.note || '']);
+    }
+    const devs = device ? [device] : ['pc', 'mo'];
+    const kws = [['키워드', '최초 입찰가(원)', ...devs.map(d => DEVN[d] + ' 목표')]];
+    for (const i of t.items) kws.push([i.kw, i.bid0 ?? '', ...devs.map(d => i.target?.[d] ?? '')]);
+    return [{ name: '순위 기록', rows, widths: [20, 28, 8, 12, 10, 8] }, { name: '입찰가 기록', rows: bids, widths: [20, 28, 10, 12, 30] }, { name: '키워드', rows: kws, widths: [28, 14, ...devs.map(() => 10)] }];
+  }
+  function exportOptions(params) {
+    const device = params.get('dev') || '';
+    if (device && device !== 'pc' && device !== 'mo') throw new Error('내려받을 기기를 다시 선택해 주세요');
+    return { device, text: params.get('format') === 'txt', suffix: device ? '_' + DEVN[device] : '' };
+  }
+  function downloadReport(res, buf, filename, text) {
+    const safe = filename.replace(/[\\/:*?"<>|]/g, '_');
+    res.writeHead(200, { 'Content-Type': text ? 'text/plain; charset=utf-8' : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(safe + (text ? '.txt' : '.xlsx'))}`, 'Cache-Control': 'no-store' });
+    return res.end(buf);
   }
 
   // ---------------------------------------------------------------- HTTP (/api/pl/track...)
@@ -560,26 +574,26 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
         return send(res, 200, { from: a, to: z, pts, bids: (t.bids || []).filter((b) => b.key === key && (b.dev === dev || b.dev === 'both') && b.at >= a && b.at <= z) });
       }
       if (p === '/api/pl/track/xlsx') {
-        const t = get(u.searchParams.get('id'));
-        const buf = xlsx(t, u.searchParams.get('range') || '7d');
-        res.writeHead(200, { 'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent('순위추적_' + t.name.replace(/[\\/:*?"<>|]/g, '_') + '.xlsx')}`, 'Cache-Control': 'no-store' });
-        return res.end(buf);
+        const t = get(u.searchParams.get('id')), opt = exportOptions(u.searchParams);
+        if (opt.device && !t.devices.includes(opt.device)) throw new Error('이 추적에서 사용 중인 기기를 골라 주세요');
+        const sheets = rawSheets(t, u.searchParams.get('range') || '7d', opt.device);
+        return downloadReport(res, opt.text ? buildTextTables(sheets) : buildXlsx(sheets), '순위추적_' + t.name + opt.suffix, opt.text);
       }
       if (p === '/api/pl/track/report') {
-        // 입찰 조정 현황 엑셀 (사용자 양식). id=all 이면 추적마다 시트
-        const idq = u.searchParams.get('id') || '', now = Date.now();
+        // 입찰 조정 현황(사용자 양식). id=all 이면 추적마다 시트
+        const idq = u.searchParams.get('id') || '', now = Date.now(), opt = exportOptions(u.searchParams);
         const list = idq === 'all' ? [...T.values()].sort((a, b) => b.createdAt - a.createdAt) : [get(idq)];
+        const matching = opt.device ? list.filter(t => t.devices.includes(opt.device)) : list;
+        if (opt.device && !matching.length) throw new Error('선택한 기기의 추적이 없어요');
         const f0 = parseDay(u.searchParams.get('from')), t0 = parseDay(u.searchParams.get('to'));
         const to = t0 == null ? now : Math.min(now, t0 + 86400000 - 1), all = u.searchParams.get('all') !== '0';
-        const sheets = list.map((t) => {
+        const sheets = matching.map((t) => {
           const from = f0 ?? dayStart(Math.min(t.createdAt || now, ...(t.bids || []).map((b) => b.at)));
-          const pts = from <= to ? readPoints(t.id, from - 86400000, now) : []; // 끝날 늦게 바꾼 것도 다음 확인 순위를 쓰도록 지금까지 읽음
-          return { name: t.name, title: `${t.name} 키워드 입찰 조정 현황`, ...bidReport(t, pts, { from, to, all }) };
+          const pts = from <= to ? readPoints(t.id, from - 86400000, now, opt.device ? p => p[2] === opt.device : undefined) : [];
+          return { name: t.name, title: `${t.name}${opt.device ? ' · ' + DEVN[opt.device] : ''} 키워드 입찰 조정 현황`, ...bidReport(t, pts, { from, to, all, device: opt.device }) };
         });
-        const buf = buildBidXlsx(sheets, { updated: now });
-        const nm = idq === 'all' ? '전체' : list[0].name.replace(/[\\/:*?"<>|]/g, '_');
-        res.writeHead(200, { 'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent('입찰조정현황_' + nm + '_' + ymd(now, '') + '.xlsx')}`, 'Cache-Control': 'no-store' });
-        return res.end(buf);
+        const nm = idq === 'all' ? '전체' : list[0].name;
+        return downloadReport(res, opt.text ? buildBidText(sheets) : buildBidXlsx(sheets, { updated: now }), '입찰조정현황_' + nm + opt.suffix + '_' + ymd(now, ''), opt.text);
       }
       if (req.method !== 'POST') return send(res, 405, { error: 'POST로 보내주세요' });
       const b = await readBody(req);

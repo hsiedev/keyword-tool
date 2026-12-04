@@ -40,7 +40,7 @@
 
   const S = { list: [], sel: localStorage.getItem('pltSel') || '', row: '', range: localStorage.getItem('pltRange') || 'today', edit: null,
     pause: 0, onCount: 0, onKw: 0, root: null, loaded: false, pts: null, ptsKey: '', detail: null, revision: '', redraw: true,
-    tabPick: new Set(), tabBusy: false,
+    tabPick: new Set(), tabBusy: false, device: localStorage.getItem('pltDevice') || 'all',
     pick: new Set(), switches: new Map(), posN: localStorage.getItem('pltPosN') || 't', hold: 0 }; // pick = 체크한 키워드, posN = 평균 입찰가 볼 순위('t' = 목표 순위), hold = 화살표 누르는 동안 다시 그리기 멈춤
   const api = async (url, body, signal) => {
     const r = await fetch(url, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : { cache: 'no-store', signal });
@@ -51,7 +51,13 @@
   };
   const cur = () => S.detail?.id === S.sel ? S.detail : null;
   const rowId = r => r.key + '|' + r.dev;
-  const pickedRows = t => (t?.rows || []).filter(r => S.pick.has(rowId(r)));
+  const deviceView = t => t?.devices.length > 1 && t.devices.includes(S.device) ? S.device : 'all';
+  const tableRows = t => {
+    const rows = t?.rows || [], device = deviceView(t);
+    return device === 'all' ? rows : rows.filter(r => r.dev === device);
+  };
+  const pickedIn = rows => rows.filter(r => S.pick.has(rowId(r)));
+  const pickedRows = t => pickedIn(tableRows(t));
   const switchId = (t, k) => t.id + '|' + k;
   const visible = () => !document.hidden && !!S.root?.isConnected && !$('#plView')?.classList.contains('hidden');
   function select(id) {
@@ -122,22 +128,24 @@
     if (S.err && !S.list.length) { root.innerHTML = error(); return; }
     if (!S.list.length) { root.innerHTML = emptyHTML(); $('#pltNew', root).onclick = () => openForm(); return; }
     if (!t) { root.innerHTML = chipsHTML() + (S.err ? error() : loading); bindChips(); return; }
-    fixRow(t);
+    const rows = tableRows(t), device = deviceView(t);
+    fixRow(t, rows);
     // 같은 추적 · 같은 줄 구성이면 바뀐 부분만 바꿔 끼움 (깜박임 · 스크롤 튐 없음)
-    if (patch(t)) return;
+    if (patch(t, rows, device)) return;
     const card = root.querySelector('.plt-card'), same = !!card && card.dataset.cid === t.id;
-    const back = keepScroll(root, same);
+    const back = keepScroll(root, same && card.dataset.device === device);
     const oldChart = same ? root.querySelector('#pltChart') : null;
-    const P = parts(t);
-    root.innerHTML = `${P.chips}<div class="card plt-card" data-cid="${e2(t.id)}" data-shift-context="${e2(t.id)}">${P.head}<div id="pltBulkW">${P.bulk}</div><div class="tbl-wrap plt-tbl"><table class="rel plt">${P.thead}<tbody>${P.rows.join('')}</tbody></table></div><div id="pltChart" class="plt-chart"></div></div>`;
+    const P = parts(t, rows, device);
+    root.innerHTML = `${P.chips}<div class="card plt-card" data-cid="${e2(t.id)}" data-device="${device}" data-shift-context="${e2(t.id)}|${device}">${P.head}${P.view}<div id="pltBulkW">${P.bulk}</div><div class="tbl-wrap plt-tbl"><table class="rel plt">${P.thead}<tbody id="pltDeviceRows">${P.rows.join('')}</tbody></table></div><div id="pltChart" class="plt-chart"></div></div>`;
     // 그래프는 예전 것을 그대로 붙여 둠 → 새 기록을 받는 동안 자리가 비지 않음
     if (oldChart) root.querySelector('#pltChart').replaceWith(oldChart);
     const q = (s) => root.querySelector(s);
     q('.plt-chips')._h = P.chips; q('#pltHead')._h = headKey(P.head); q('#pltBulkW')._h = P.bulk; q('table.plt thead')._h = P.thead;
     const tb = q('table.plt tbody');
-    tb._sig = sigOf(t);
+    if (q('#pltDeviceView')) q('#pltDeviceView')._h = P.view;
+    tb._sig = sigOf(rows);
     [...tb.rows].forEach((tr, i) => (tr._h = P.rows[i]));
-    bindChips(); bindHead(); bindTable();
+    bindChips(); bindHead(); bindDeviceView(); bindTable();
     pinLeft();
     back();
     const w = q('.plt-tbl');
@@ -154,7 +162,8 @@
     if (!n) return;
     n._h = key; el.replaceWith(n); bind?.();
   }
-  const parts = (t) => ({ chips: chipsHTML(), head: headHTML(t), bulk: bulkHTML(t), thead: theadHTML(t), rows: t.rows.map((r) => rowHTML(t, r)) });
+  const parts = (t, rows, device) => ({ chips: chipsHTML(), head: headHTML(t), view: deviceViewHTML(t, device),
+    bulk: bulkHTML(t, rows), thead: theadHTML(rows), rows: rows.map((r) => rowHTML(t, r)) });
   // 다시 그리기 전 스크롤(표 안 세로·가로, 화면) 기억 → 그린 뒤 그대로
   function keepScroll(root, withTable) {
     const list = [];
@@ -172,12 +181,15 @@
       }
     };
   }
-  function patch(t) {
+  function patch(t, rows, device) {
     const root = S.root, card = root.querySelector('.plt-card'), tb = root.querySelector('table.plt tbody');
-    if (!card || card.dataset.cid !== t.id || !tb || tb._sig !== sigOf(t)) return false;
-    const P = parts(t);
+    if (!card || card.dataset.cid !== t.id || card.dataset.device !== device || !tb || tb._sig !== sigOf(rows)) return false;
+    const P = parts(t, rows, device);
+    // 설정에서 기기 구성이 달라지면 보기 스위치도 제대로 추가/제거함.
+    if (!!root.querySelector('#pltDeviceView') !== !!P.view) return false;
     swapEl(root.querySelector('.plt-chips'), P.chips, P.chips, bindChips);
     swapEl(root.querySelector('#pltHead'), P.head, headKey(P.head), bindHead);
+    swapEl(root.querySelector('#pltDeviceView'), P.view, P.view, bindDeviceView);
     const bw = root.querySelector('#pltBulkW');
     if (bw && bw._h !== P.bulk) {
       // 일괄 적용 줄에 넣어 둔 값은 그대로
@@ -257,13 +269,31 @@
       <div class="plt-meta muted">${t.interval}분마다 · ${t.devices.map((d) => DEVN[d]).join('·')} · 키워드 ${kwN}개 · 한 바퀴 ${per}번 검색(약 ${dur(load.ms)}) · ${schedText(t)}${t.roundMs ? ` · 지난 바퀴 ${dur(t.roundMs)}` : ''}${warningHTML(load.warnings)}</div>
       <div class="plt-acts">
         <label class="inl" title="목표 순위 도달·이탈, 미노출일 때 화면 알림과 윈도 알림"><input type="checkbox" id="pltNotify" ${t.notify ? 'checked' : ''}> 알림</label>
-        <button class="btn" id="pltNow" ${t.on && !t.waiting && per ? '' : 'disabled'} title="다음 확인을 기다리지 않고 지금 한 바퀴 확인">지금 확인</button>
+        <button class="btn" id="pltNow" ${t.on && !t.waiting && per ? '' : 'disabled'} title="보기와 상관없이 이 추적의 켜진 모든 기기 행을 지금 확인">지금 확인</button>
         <button type="button" class="btn" id="pltAdd" title="추적 설정과 기록은 그대로 두고 새 키워드만 추가">+ 키워드 추가</button>
         <button class="btn" id="pltEdit">설정</button>
-        <button class="btn" id="pltXlsx" title="입찰 조정 현황(일자 · 기존/변경 입찰가 · 기존/변경 순위) 또는 확인 기록 전체를 엑셀로">엑셀</button>
+        <button class="btn" id="pltXlsx" title="입찰 조정 현황 또는 확인 기록을 엑셀·TXT로">내려받기</button>
         <button class="btn" id="pltDel">삭제</button>
-        <button class="btn ${t.on ? '' : 'pri'}" id="pltOn">${t.on ? '멈춤' : '시작'}</button>
+        <button class="btn ${t.on ? '' : 'pri'}" id="pltOn" title="보기와 상관없이 이 추적 전체를 시작하거나 멈춤">${t.on ? '멈춤' : '시작'}</button>
       </div></div>`;
+  }
+  function deviceViewHTML(t, device) {
+    if (t.devices.length < 2) return '';
+    const counts = { all: t.rows.length, pc: 0, mo: 0 };
+    for (const r of t.rows) counts[r.dev]++;
+    return `<div id="pltDeviceView" class="plt-device-view" role="group" aria-label="표 보기">
+      <span class="plt-device-label muted">표 보기</span>
+      ${[['all', '전체'], ['pc', 'PC'], ['mo', '모바일']].map(([d, label]) => `<button type="button" class="btn sm" data-plt-device="${d}" aria-pressed="${d === device}" aria-controls="pltDeviceRows">${label}<span class="plt-device-count" aria-hidden="true">${n0(counts[d])}</span></button>`).join('')}</div>`;
+  }
+  function bindDeviceView() {
+    $$('[data-plt-device]', S.root).forEach(b => b.onclick = () => {
+      const device = b.dataset.pltDevice;
+      if (S.drag || device === deviceView(cur())) return;
+      S.device = device;
+      localStorage.setItem('pltDevice', device);
+      draw();
+      $(`[data-plt-device="${device}"]`, S.root)?.focus({ preventScroll: true });
+    });
   }
   function lastBid(t, key, dev) {
     for (let i = t.bids.length - 1; i >= 0; i--) { const b = t.bids[i]; if (b.key === key && (b.dev === dev || b.dev === 'both')) return b; }
@@ -288,17 +318,19 @@
   // 목표 순위 입력: ▲ = 한 순위 위(1위 쪽), ▼ = 한 순위 아래. 키보드 ↑↓도 같음
   const stepHTML = (val, attrs, start) => `<span class="plt-step"><input class="plt-tgi" inputmode="numeric" autocomplete="off" placeholder="-" value="${val ?? ''}" data-start="${start ?? ''}" ${attrs} title="목표 순위 · ▲(↑)는 1위 쪽, ▼(↓)는 아래 순위 쪽 · 비우면 목표 없음"><span class="plt-stb"><button type="button" data-st="-1" tabindex="-1" title="한 순위 위로 (1위 쪽)">▲</button><button type="button" data-st="1" tabindex="-1" title="한 순위 아래로">▼</button></span></span>`;
   const posName = (t) => t.posErr ? `<span class="plt-warn">${e2(t.posErr)}</span>` : t.posBusy ? '순위별 평균 입찰가 받는 중…' : t.posAt ? `순위별 평균 입찰가: ${dayClock(t.posAt)} 받음 (네이버 최근 4주 기준)` : '순위별 평균 입찰가 아직 없음';
-  function bulkHTML(t) {
-    const picks = pickedRows(t), n = picks.length;
+  function bulkHTML(t, rows) {
+    const picks = pickedIn(rows), n = picks.length;
+    const hidden = S.pick.size - n;
+    const held = hidden ? `<span class="muted plt-kept">다른 기기 ${n0(hidden)}개 선택 유지</span>` : '';
     const devices = t.devices.filter(d => picks.some(r => r.dev === d));
     const pos = `<span>${posName(t)}</span> <button type="button" class="btn sm" id="pltPosRe" ${t.posBusy ? 'disabled' : ''}>새로 받기</button>`;
-    if (!n) return `<div class="plt-bulk-hint muted"><span>키워드의 PC·모바일 행을 각각 골라 <b>목표 순위 · 입찰가 기록 · 추적 켜기/끄기</b>를 적용할 수 있어요</span><span class="plt-sep">·</span>${pos}</div>`;
+    if (!n) return `<div class="plt-bulk-hint muted"><span>키워드의 PC·모바일 행을 각각 골라 <b>목표 순위 · 입찰가 기록 · 추적 켜기/끄기</b>를 적용할 수 있어요</span>${held}<span class="plt-sep">·</span>${pos}</div>`;
     const ranks = Array.from({ length: 10 }, (_, i) => `<option value="${i + 1}">${i + 1}위</option>`).join('');
-    return `<div class="plt-bulk" id="pltBulk"><b>${n}개 행 선택</b>
+    return `<div class="plt-bulk" id="pltBulk"><b>보이는 행 ${n0(n)}개 선택</b>${held}
       <span class="plt-bk-g"><span class="plt-bk-l">목표 순위</span>${devices.map((d) => `${t.devices.length > 1 ? DEVN[d] + ' ' : ''}${stepHTML('', `data-bk="${d}"`, d === 'pc' ? 3 : 2)}`).join(' ')}<button type="button" class="btn sm" id="pbkT">일괄 적용</button></span>
       <span class="plt-bk-g"><span class="plt-bk-l" title="네이버 광고관리에서 입찰가를 바꾼 뒤 눌러 기록해요. 실제 입찰가는 바뀌지 않아요">목표 입찰가</span><select class="inp" id="pbkMode"><option value="target">각 키워드 목표 순위의 평균 입찰가</option><option value="rank">정한 순위의 평균 입찰가</option><option value="fixed">직접 입력</option></select><select class="inp hidden" id="pbkRank">${ranks}</select><input class="inp hidden" id="pbkWon" inputmode="numeric" placeholder="예: 1200" style="width:90px"><button type="button" class="btn sm pri" id="pbkB">일괄 적용</button></span>
       <span class="plt-bk-g"><span class="plt-bk-l">추적</span><button type="button" class="btn sm" id="pbkOn">켜기</button><button type="button" class="btn sm" id="pbkOff">끄기</button></span>
-      <button type="button" class="btn sm" id="pbkClr">선택 해제</button>
+      <button type="button" class="btn sm" id="pbkClr" title="보이는 행만 선택 해제">선택 해제</button>
       <div class="plt-bk-pos muted">${pos}</div></div>`;
   }
   function posCell(t, r) {
@@ -311,18 +343,23 @@
     const diff = base != null && v !== base ? `<div class="muted" style="font-size:11px" title="${lastBid(t, r.key, r.dev)?.bid != null ? '마지막 입찰가 기록' : '최초 입찰가'} ${n0(base)}원 대비">${v > base ? '+' : '−'}${n0(Math.abs(v - base))}원</div>` : '';
     return `<span class="muted" style="font-size:11px">${n}위</span> ${n0(v)}원${diff}`;
   }
-  // 고른 줄(그래프)이 없어졌으면 첫 줄로, 없어진 키워드는 체크에서 뺌
-  function fixRow(t) {
-    if (!S.row || !t.rows.some((r) => r.key + '|' + r.dev === S.row)) S.row = t.rows[0] ? t.rows[0].key + '|' + t.rows[0].dev : '';
-    const keys = new Set(t.rows.map(rowId));
-    for (const k of [...S.pick]) if (!keys.has(k)) S.pick.delete(k);
+  // 보기 전환 때 같은 키워드의 기기 행을 우선 표시. 숨은 선택은 남기고 삭제된 행만 정리.
+  function fixRow(t, rows) {
+    if (!rows.some(r => rowId(r) === S.row)) {
+      const old = t.rows.find(r => rowId(r) === S.row);
+      const next = (old && rows.find(r => r.key === old.key)) || rows[0];
+      S.row = next ? rowId(next) : '';
+    }
+    if (S.pick.size) {
+      const keys = new Set(t.rows.map(rowId));
+      for (const k of S.pick) if (!keys.has(k)) S.pick.delete(k);
+    }
   }
-  const sigOf = (t) => t.rows.map((r) => r.key + '|' + r.dev).join('\n');
-  function theadHTML(t) {
-    const keys = t.rows.map(rowId);
-    const allOn = keys.length > 0 && keys.every((k) => S.pick.has(k));
+  const sigOf = rows => rows.map(rowId).join('\n');
+  function theadHTML(rows) {
+    const n = pickedIn(rows).length, allOn = n > 0 && n === rows.length;
     const posHead = `<select id="pltPosN" class="plt-posn" title="네이버 검색광고 API 순위별 평균 입찰가 (최근 4주) · 어느 순위를 볼지">${[['t', '목표 순위'], ...Array.from({ length: 10 }, (_, i) => [String(i + 1), i + 1 + '위'])].map(([v, nm]) => `<option value="${v}" ${S.posN === v ? 'selected' : ''}>${nm}</option>`).join('')}</select> 평균 입찰가`;
-    return `<thead><tr><th class="plt-pin"><span class="plt-grip-sp"></span><input type="checkbox" id="pltAll" ${allOn ? 'checked' : ''} title="전체 선택 · 다시 누르면 전체 해제"></th><th class="l plt-pin2">키워드</th><th class="l">기기</th><th title="이 키워드의 이 기기만 추적 켜기/끄기">추적</th><th>지금</th><th>직전 대비</th><th>목표</th><th>${posHead}</th><th class="l">최근 3시간</th><th>확인</th><th title="키워드 파일·분석에서 가져온 처음 입찰가">최초 입찰가</th><th class="l">입찰가 기록</th></tr></thead>`;
+    return `<thead><tr><th class="plt-pin"><span class="plt-grip-sp"></span><input type="checkbox" id="pltAll" ${allOn ? 'checked' : ''} data-partial="${n > 0 && !allOn}" aria-label="보이는 행 전체 선택" title="보이는 행만 전체 선택 · 다시 누르면 해제"></th><th class="l plt-pin2">키워드</th><th class="l">기기</th><th title="이 키워드의 이 기기만 추적 켜기/끄기">추적</th><th>지금</th><th>직전 대비</th><th>목표</th><th>${posHead}</th><th class="l">최근 3시간</th><th>확인</th><th title="키워드 파일·분석에서 가져온 처음 입찰가">최초 입찰가</th><th class="l">입찰가 기록</th></tr></thead>`;
   }
   function rowHTML(t, r) {
     const k = rowId(r), lock = switchId(t, k), hit = r.r != null && r.target && r.r <= r.target;
@@ -337,7 +374,7 @@
     const how = r.partial ? '읽은 광고 '+r.partial.checked+'개'+(r.partial.listed!=null?' / 전체 '+r.partial.listed+'개':'')+'. '+(r.partial.reason||'') : '이전 방식은 첫 목록만 확인했어요. 다음 확인에서 다시 판단해요.';
     const now = !r.on ? `<span class="muted" title="${r.at ? '마지막 ' + clock(r.at) + ' ' + rankText(r.r, r.dev) : ''}">꺼짐</span>` : r.blank ? '<span class="muted" title="광고가 하나도 안 읽혔어요. 이 키워드에 광고가 없거나 네이버 화면 문제일 수 있어요. 순위로 기록하지 않았어요">확인 불가</span>' : (r.partial || r.legacyMiss) ? `<span class="muted" title="${e2(how)}">확인 범위에서 못 찾음</span>` : r.at ? `<span class="plt-rk ${r.r == null || r.r > MAXN[r.dev] ? 'dim' : hit ? 'ok' : ''}">${rankText(r.r, r.dev)}</span>` : '<span class="muted">아직</span>';
     return `<tr data-row="${e2(k)}" data-key="${e2(r.key)}" class="${k === S.row ? 'sel' : ''} ${r.on ? '' : 'plt-off'}">
-          <td class="plt-pin"><span class="plt-grip" title="끌어서 순서 바꾸기 · 체크한 키워드가 여럿이면 같이 옮겨요">⠿</span><input type="checkbox" data-pick="${e2(k)}" ${S.pick.has(k) ? 'checked' : ''} aria-label="${e2(r.kw)} · ${DEVN[r.dev]} 선택" title="이 행만 일괄 적용 대상으로 선택"></td>
+          <td class="plt-pin"><span class="plt-grip" title="끌어서 키워드 순서 바꾸기 (PC·모바일 공통 순서) · 보이는 선택만 같이 옮겨요">⠿</span><input type="checkbox" data-pick="${e2(k)}" ${S.pick.has(k) ? 'checked' : ''} aria-label="${e2(r.kw)} · ${DEVN[r.dev]} 선택" title="이 행만 일괄 적용 대상으로 선택"></td>
           <td class="l plt-pin2"><button type="button" class="plt-kw-copy" title="클릭해서 키워드 복사" aria-label="${e2(r.kw)} 복사">${e2(r.kw)}</button>${r.focus ? ' <span class="plt-tag" title="입찰가 기록 뒤 20분 동안 1분마다 확인">집중 확인</span>' : ''}</td>
           <td class="l muted">${DEVN[r.dev]}</td>
           <td class="plt-swc"><input type="checkbox" class="sw" data-onkey="${e2(r.key)}" data-dev="${r.dev}" ${(S.switches.get(lock) ?? r.on) ? 'checked' : ''} ${S.switches.has(lock) ? 'disabled' : ''} title="${e2(r.kw)} · ${DEVN[r.dev]} 추적 ${r.on ? '끄기' : '켜기'}"></td>
@@ -356,9 +393,13 @@
     const box = $('#pltChart', S.root);
     if (!box) return;
     const row = S.row, range = S.range;
-    const [key, dev] = row.split('|');
-    const r = t.rows.find((x) => x.key === key && x.dev === dev);
+    const r = t.rows.find(x => rowId(x) === row);
     if (!r) return;
+    const { key, dev } = r;
+    if (box._row !== row) {
+      box._row = row; box._ck = '';
+      box.innerHTML = `<div class="muted">${e2(r.kw)} · ${DEVN[dev]} 기록을 불러오는 중…</div>`;
+    }
     const want = `${t.id}|${row}|${range}|${r.at || 0}|${t.bids.length}`;
     let fresh = false;
     if (S.ptsKey !== want) {
@@ -577,9 +618,15 @@
     if (S.sel === id) { S.hold = Date.now() + 600; setTimeout(() => refresh(true), 700); }
   }
   function bindThead() {
-    // 전체 선택 (다시 누르면 전체 해제)
+    // 보이는 행만 전체 선택·해제. 다른 보기의 선택은 보존.
     const all = $('#pltAll', S.root);
-    if (all) all.onchange = () => { const keys = (cur()?.rows || []).map(rowId); if (keys.every((k) => S.pick.has(k))) S.pick.clear(); else keys.forEach((k) => S.pick.add(k)); draw(); };
+    if (all) {
+      all.indeterminate = all.dataset.partial === 'true';
+      all.onchange = () => {
+        for (const r of tableRows(cur())) all.checked ? S.pick.add(rowId(r)) : S.pick.delete(rowId(r));
+        draw();
+      };
+    }
     // 평균 입찰가 볼 순위
     const pn = $('#pltPosN', S.root);
     if (pn) { pn.onclick = (e) => e.stopPropagation(); pn.onchange = () => { S.posN = pn.value; localStorage.setItem('pltPosN', S.posN); pn.blur(); draw(); }; }
@@ -594,7 +641,7 @@
     const mode = $('#pbkMode', bar);
     const showMode = () => { $('#pbkRank', bar).classList.toggle('hidden', mode.value !== 'rank'); $('#pbkWon', bar).classList.toggle('hidden', mode.value !== 'fixed'); };
     mode.onchange = showMode; showMode();
-    $('#pbkClr', bar).onclick = () => { S.pick.clear(); draw(); };
+    $('#pbkClr', bar).onclick = () => { for (const r of pickedRows(cur())) S.pick.delete(rowId(r)); draw(); };
     $('#pbkT', bar).onclick = () => {
       const t = cur(), rows = pickedRows(t), target = {};
       $$('[data-bk]', bar).forEach((inp) => { if (inp.value.trim()) target[inp.dataset.bk] = inp.value.trim(); });
@@ -668,7 +715,7 @@
   }
   // ⠿ 끌어서 줄 순서 바꾸기 (키워드 단위 · PC·모바일 줄은 같이). 체크한 키워드를 끌면 체크한 것 모두 같이
   function startDrag(e, tr) {
-    if (e.button !== 0 || !tr.isConnected) return;
+    if (e.button !== 0 || !tr.isConnected || S.drag) return;
     e.preventDefault(); e.stopPropagation();
     const t = cur(), tbody = tr.parentElement, wrap = tbody.closest('.plt-tbl'), head = wrap.querySelector('thead');
     const all = () => [...tbody.rows];
@@ -718,7 +765,11 @@
       const rest = order.filter((k) => !mv.has(k));
       const at = rest.indexOf(drop.key) + (drop.after ? 1 : 0);
       const next = [...rest.slice(0, at), ...moving, ...rest.slice(at)];
-      if (next.join('\n') !== order.join('\n')) reorder(t, next);
+      if (next.join('\n') !== order.join('\n')) {
+        // 서버 순서는 공통이지만 보이지 않는 키워드가 있다면 그 자리는 유지.
+        const shown = new Set(order); let i = 0;
+        reorder(t, t.items.map(it => shown.has(it.key) ? next[i++] : it.key));
+      }
     };
     const esc = (ev) => { if (ev.key === 'Escape') { ev.preventDefault(); drop = null; end('cancel'); } };
     addEventListener('pointermove', move, true); addEventListener('pointerup', end, true); addEventListener('pointercancel', end, true); addEventListener('keydown', esc, true);
@@ -733,7 +784,7 @@
     if (tb) [...tb.rows].sort((a, b) => by(a.dataset.key) - by(b.dataset.key)).forEach((x) => tb.appendChild(x));
     t.items.sort((a, b) => by(a.key) - by(b.key));
     t.rows.sort((a, b) => by(a.key) - by(b.key));
-    if (tb) tb._sig = sigOf(t);
+    if (tb) tb._sig = sigOf(tableRows(t));
     try { await api('/api/pl/track/order', { id: t.id, keys }); toast('순서를 바꿨어요', 'ok', 1800); }
     catch (e) { toast(e.message, 'warn'); S.ver++; }
     refresh(true);
@@ -800,27 +851,31 @@
     let O = {}; try { O = JSON.parse(localStorage.getItem('pltRep') || '{}') || {}; } catch {}
     const ymdL = (ms) => { const d = new Date(ms); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
     const today = ymdL(Date.now()), many = S.list.length > 1;
+    const device = deviceView(t), scope = device === 'all' ? '전체 기기' : DEVN[device] + '만 (현재 보기)';
     const firstOf = (who) => ymdL(Math.min(...(who === 'all' ? S.list : [t]).map((x) => x.createdAt || Date.now())));
     const rangeName = (RANGES.find((r) => r[0] === S.range) || [0, '오늘'])[1];
     const bg = document.createElement('div');
     bg.className = 'cfm-bg';
-    bg.innerHTML = `<div class="cfm" role="dialog" aria-modal="true" style="width:min(500px,94vw)">
-      <div class="cfm-msg"><b>엑셀 내려받기</b></div>
+    bg.innerHTML = `<div class="cfm" role="dialog" aria-modal="true" aria-labelledby="pltDownloadTitle" style="width:min(500px,94vw)">
+      <div class="cfm-msg"><b id="pltDownloadTitle">추적 기록 내려받기</b><div class="muted plt-download-scope">기기: ${scope}</div></div>
       <label class="plt-rp"><input type="radio" name="prKind" value="rep" ${O.kind !== 'raw' ? 'checked' : ''}><span><b>입찰 조정 현황</b><br><span class="muted">일자 · 키워드 · 기존/변경 입찰가 · 기존/변경 순위</span></span></label>
-      <label class="plt-rp"><input type="radio" name="prKind" value="raw" ${O.kind === 'raw' ? 'checked' : ''}><span><b>확인 기록 전체</b><br><span class="muted">확인할 때마다 한 줄 · 그래프 기간(${e2(rangeName)}) 기준</span></span></label>
+      <label class="plt-rp"><input type="radio" name="prKind" value="raw" ${O.kind === 'raw' ? 'checked' : ''}><span><b>확인 기록</b><br><span class="muted">확인할 때마다 한 줄 · 그래프 기간(${e2(rangeName)}) 기준</span></span></label>
       <div id="prOpts" class="plt-rp-opts">
-        ${many ? `<label class="plt-f">추적 <select class="inp" id="prWho" style="width:auto"><option value="one">이 추적만 (${e2(t.name)})</option><option value="all" ${O.who === 'all' ? 'selected' : ''}>모든 추적 ${S.list.length}개 · 추적마다 시트</option></select></label>` : ''}
+        ${many ? `<label class="plt-f">추적 <select class="inp" id="prWho" style="width:auto"><option value="one">이 추적만 (${e2(t.name)})</option><option value="all" ${O.who === 'all' ? 'selected' : ''}>모든 추적${device === 'all' ? ' ' + S.list.length + '개' : '에서 ' + DEVN[device] + '만'} · 추적별로 구분</option></select></label>` : ''}
         <div class="plt-f">기간 <div class="plt-rp-d"><input type="date" class="inp" id="prFrom" max="${today}"> ~ <input type="date" class="inp" id="prTo" value="${today}" max="${today}">
           <button type="button" class="btn sm" data-q="today">오늘</button><button type="button" class="btn sm" data-q="7">최근 7일</button><button type="button" class="btn sm" data-q="all">처음부터</button></div></div>
         <label class="inl"><input type="checkbox" id="prAll" ${O.all === false ? '' : 'checked'}> 바꾸지 않은 키워드도 넣기 <span class="muted">(그날 입찰가 · 순위만, 변경 칸은 '-')</span></label>
         <div class="muted plt-rp-note">입찰가 기록 1건 = 1줄 · 기존 순위는 바꾸기 직전 확인 순위, 변경 순위는 바꾼 뒤 그날 마지막 확인 순위예요. 순위 확인 기록은 30일까지 남아요.</div>
       </div>
-      <div class="cfm-btns"><button type="button" class="btn" data-v="0">취소</button><button type="button" class="btn pri" data-v="1">내려받기</button></div></div>`;
+      <div class="cfm-btns"><button type="button" class="btn" data-v="0">취소</button><button type="button" class="btn" data-format="txt">TXT</button><button type="button" class="btn pri" data-format="xlsx">엑셀</button></div></div>`;
     document.body.appendChild(bg);
     const who = () => $('#prWho', bg)?.value || 'one';
     const from = $('#prFrom', bg), to = $('#prTo', bg);
     from.value = firstOf(who());
-    const sync = () => $('#prOpts', bg).classList.toggle('off', $('input[name=prKind]:checked', bg).value === 'raw');
+    const sync = () => {
+      const opts = $('#prOpts', bg), raw = $('input[name=prKind]:checked', bg).value === 'raw';
+      opts.classList.toggle('off', raw); opts.inert = raw;
+    };
     $$('input[name=prKind]', bg).forEach((r) => (r.onchange = sync)); sync();
     const w = $('#prWho', bg); if (w) w.onchange = () => { from.value = firstOf(who()); };
     $$('[data-q]', bg).forEach((b) => (b.onclick = () => {
@@ -828,20 +883,25 @@
       from.value = q === 'today' ? today : q === '7' ? ymdL(Date.now() - 6 * 86400000) : firstOf(who());
     }));
     const close = () => { document.removeEventListener('keydown', onKey, true); bg.remove(); };
-    const ok = () => {
+    const ok = (format) => {
       const kind = $('input[name=prKind]:checked', bg).value, all = $('#prAll', bg).checked;
-      if (kind === 'raw') location.href = `/api/pl/track/xlsx?id=${encodeURIComponent(t.id)}&range=${S.range}`;
+      const q = new URLSearchParams({ id: t.id });
+      if (device !== 'all') q.set('dev', device);
+      if (format === 'txt') q.set('format', 'txt');
+      if (kind === 'raw') q.set('range', S.range);
       else {
         if (from.value && to.value && from.value > to.value) { toast('기간 시작이 끝보다 늦어요', 'warn'); return; }
-        location.href = `/api/pl/track/report?id=${who() === 'all' ? 'all' : encodeURIComponent(t.id)}&from=${from.value}&to=${to.value}&all=${all ? 1 : 0}`;
+        q.set('id', who() === 'all' ? 'all' : t.id);
+        q.set('from', from.value); q.set('to', to.value); q.set('all', all ? '1' : '0');
       }
+      location.href = `/api/pl/track/${kind === 'raw' ? 'xlsx' : 'report'}?${q}`;
       localStorage.setItem('pltRep', JSON.stringify({ kind, who: who(), all }));
-      close(); toast('엑셀을 내려받아요', 'ok');
+      close();
     };
     const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); close(); } };
     document.addEventListener('keydown', onKey, true);
     bg.querySelector('[data-v="0"]').onclick = close;
-    bg.querySelector('[data-v="1"]').onclick = ok;
+    $$('[data-format]', bg).forEach(b => b.onclick = () => ok(b.dataset.format));
     bg.addEventListener('mousedown', (e) => { if (e.target === bg) close(); });
   }
   function bidDialog(t, key, dev) {
@@ -1012,19 +1072,21 @@
     const jobs = (window.__PL_JOBS?.() || []).filter((m) => !m.parentId).slice(0, 40);
     return `<div class="card" id="pltForm">
       <h3>${f.id ? '추적 설정' : '새 추적'}<span class="muted" style="font-size:12px">${f.id && f.on ? '저장하면 바로 다시 확인해요' : ''}</span></h3>
+      <div class="grid g2 plt-form-context">
+        <label class="plt-f">이름 <input class="inp" id="pfName" maxlength="60" placeholder="비우면 날짜와 시간으로 지정 (예: 1202 11:49)" value="${e2(f.name)}"></label>
+        ${jobs.length ? `<label class="plt-f">분석에서 가져오기 <select class="inp" id="pfJob"><option value="">파워링크 분석 내역에서 URL·기기·키워드 불러오기</option>${jobs.map((m) => `<option value="${e2(m.id)}">${e2(m.name)} (${m.total}개)</option>`).join('')}</select></label>` : ''}
+      </div>
+      <div class="plt-f plt-url-fields" id="pfUrlFields" role="group" aria-labelledby="pfUrlTitle" aria-describedby="pfUrlHint">
+        <b id="pfUrlTitle">내 파워링크 URL</b>
+        <span class="muted" id="pfUrlHint">같은 주소는 공통 URL에 넣으세요. 기기 전용 URL을 넣으면 그 기기에는 전용 주소만 써요. 여러 주소는 한 줄에 하나씩 넣으세요.</span>
+        ${[
+          ['pfUrls', '공통 URL', f.urls, '두 기기에서 같은 URL을 쓰면 여기에 입력'],
+          ['pfUrlsPc', 'PC 전용 URL', f.deviceUrls.pc, 'https://www.example.com/event'],
+          ['pfUrlsMo', '모바일 전용 URL', f.deviceUrls.mo, 'https://m.example.com/event'],
+        ].map(([id, label, value, example]) => `<div class="plt-url-row"><label for="${id}">${label}</label><div class="plt-url-input"><textarea class="inp" id="${id}" data-urlbook="multi" rows="2" wrap="off" placeholder="${example}">${e2(value)}</textarea></div></div>`).join('')}
+      </div>
       <div class="grid g2 plt-fgrid">
         <div>
-          <label class="plt-f">이름 <input class="inp" id="pfName" maxlength="60" placeholder="비우면 날짜와 시간으로 지정 (예: 1202 11:49)" value="${e2(f.name)}"></label>
-          ${jobs.length ? `<label class="plt-f">분석에서 가져오기 <select class="inp" id="pfJob"><option value="">파워링크 분석 내역에서 URL·기기·키워드 불러오기</option>${jobs.map((m) => `<option value="${e2(m.id)}">${e2(m.name)} (${m.total}개)</option>`).join('')}</select></label>` : ''}
-          <div class="plt-f" id="pfUrlFields">
-            <span>내 파워링크 URL</span>
-            <span class="muted" style="font-size:12px">기기마다 URL이 다르면 전용 칸에 입력하세요. 전용 칸을 비운 기기는 공통 URL을 써요. 한 줄에 하나씩 넣을 수 있어요.</span>
-            <div class="grid g2">
-              <div><label for="pfUrlsPc">PC 전용 URL</label><textarea class="inp" id="pfUrlsPc" data-urlbook="multi" rows="2" placeholder="https://www.example.com/event">${e2(f.deviceUrls.pc)}</textarea></div>
-              <div><label for="pfUrlsMo">모바일 전용 URL</label><textarea class="inp" id="pfUrlsMo" data-urlbook="multi" rows="2" placeholder="https://m.example.com/event">${e2(f.deviceUrls.mo)}</textarea></div>
-            </div>
-            <div><label for="pfUrls">공통 URL</label><textarea class="inp" id="pfUrls" rows="2" placeholder="두 기기에서 같은 URL을 쓰면 여기에 입력">${e2(f.urls)}</textarea></div>
-          </div>
           <div class="plt-f">키워드 파일 <span class="muted" style="font-size:12px">광고관리 키워드 다운로드나 입찰 조정 현황 같은 엑셀을 넣으면 줄마다 키워드와 <b>최초 입찰가</b>를 맞춰 읽어요 ('노출가능'만) · DRM으로 못 열면 표를 복사해 아래 키워드 칸에 붙여넣기 (머리글 없어도 돼요)</span>
             <div style="margin-top:4px"><label class="btn sm" style="cursor:pointer">파일 선택<input type="file" id="pfFile" accept=".xlsx,.xlsm,.csv,.txt" hidden multiple></label> <span class="muted" id="pfBidN" style="font-size:12px"></span></div></div>
           <label class="plt-f">키워드 <span class="muted" style="font-size:12px">한 줄에 하나 · 목표 "키워드, 3" (PC·모바일 같게) 또는 "키워드, 3, 2" (PC, 모바일 · 없으면 -) · 최초 입찰가 "키워드, 1200원"</span><textarea class="inp" id="pfKws" rows="7" placeholder="비씨카드발급, 3, 1200원&#10;비씨바로카드신청, 3, 2&#10;BC카드캐시백이벤트, -, 2, 800원&#10;비씨카드온라인발급">${e2(f.kws)}</textarea></label>

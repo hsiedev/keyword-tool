@@ -997,6 +997,12 @@ td.kwc.kw-starred a::before{content:"★";color:#f59e0b;margin-right:4px;font-si
 .plt-st{font-size:13px;font-weight:500;color:var(--muted-fg)}
 .plt-st.on{color:var(--ok-fg)}
 .plt-st.wait,.plt-st.warn{color:var(--warn-fg)}
+.plt-device-view{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:0 0 10px}
+.plt-device-label{font-size:12px;margin-right:4px}
+.plt-device-view button{display:inline-flex;align-items:center;gap:6px;min-height:30px;padding-inline:11px;white-space:nowrap}
+.plt-device-view button[aria-pressed="true"]{color:var(--accent);border-color:var(--accent);background:color-mix(in oklab,var(--accent) 10%,var(--card));font-weight:700}
+.plt-device-count{font-variant-numeric:tabular-nums;font-size:11px;color:var(--muted-fg)}
+.plt-kept{font-size:12px}
 .plt-tbl{max-height:460px}
 table.rel.plt{min-width:820px}
 table.rel.plt tbody tr{cursor:pointer}
@@ -1037,10 +1043,19 @@ table.rel.plt tbody tr.sel td{background:color-mix(in oklab,var(--accent) 9%,tra
 .plt-tip{position:absolute;pointer-events:none;background:var(--card);border:1px solid var(--border);border-radius:8px;padding:4px 8px;font-size:12px;white-space:nowrap;box-shadow:var(--shadow-sm)}
 .plt-foot{font-size:12px;margin-top:4px}
 .plt-fgrid{gap:18px}
+.plt-form-context>*,.plt-fgrid>*{min-width:0}
+.plt-f.plt-url-fields{display:grid;gap:6px;margin-bottom:18px}
+.plt-url-fields>span{font-size:12px}
+.plt-url-row{display:grid;grid-template-columns:7.4rem minmax(0,1fr);align-items:start;gap:8px}
+.plt-url-row>label{padding-top:9px}
+.plt-url-input{min-width:0}
+.plt-url-input .inp{display:block;width:100%;font-weight:400;resize:vertical}
+@media(max-width:560px){.plt-url-row{grid-template-columns:minmax(0,1fr);gap:4px}.plt-url-row>label{padding-top:0}}
 .plt-f{display:block;margin-bottom:12px;font-size:13px;font-weight:600}
 .plt-rp{display:flex;gap:10px;align-items:flex-start;padding:9px 12px;margin-top:8px;border:1px solid var(--border);border-radius:10px;font-size:13px;line-height:1.5;cursor:pointer}
 .plt-rp:has(input:checked){border-color:var(--accent);background:color-mix(in oklab,var(--accent) 6%,transparent)}
 .plt-rp input{margin-top:3px}
+.plt-download-scope{font-size:12px;margin-top:3px}
 .plt-rp-opts{margin-top:14px}
 .plt-rp-opts.off{opacity:.4;pointer-events:none}
 .plt-rp-d{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:4px;font-weight:400}
