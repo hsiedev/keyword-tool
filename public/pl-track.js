@@ -10,11 +10,31 @@
   const pad = (n) => String(n).padStart(2, '0');
   const clock = (t, sec) => { const d = new Date(t); return `${pad(d.getHours())}:${pad(d.getMinutes())}${sec ? ':' + pad(d.getSeconds()) : ''}`; };
   const dayClock = (t) => { const d = new Date(t); return new Date().toDateString() === d.toDateString() ? clock(t) : `${d.getMonth() + 1}/${d.getDate()} ${clock(t)}`; };
-  const dur = (ms) => { const s = Math.max(0, Math.round(ms / 1000)); return s < 60 ? `${s}초` : s < 3600 ? `${Math.floor(s / 60)}분${s % 60 ? ' ' + (s % 60) + '초' : ''}` : `${Math.floor(s / 3600)}시간 ${Math.round((s % 3600) / 60)}분`; };
+  const dur = ms => {
+    const s = Math.max(0, Math.round(ms / 1000));
+    if (s < 60) return `${s}초`;
+    if (s < 3600) return `${Math.floor(s / 60)}분${s % 60 ? ' ' + (s % 60) + '초' : ''}`;
+    const m = Math.round(s / 60);
+    return `${Math.floor(m / 60)}시간${m % 60 ? ' ' + (m % 60) + '분' : ''}`;
+  };
   const fmtMin = (m) => (m < 60 ? `${m}분` : m % 60 ? `${Math.floor(m / 60)}시간 ${m % 60}분` : `${m / 60}시간`);
   const rankText = (r, dev) => (r == null ? '미노출' : r > MAXN[dev] ? `더보기 ${r}위` : `${r}위`);
-  const gapS = () => (window.SETTINGS?.rules?.powerlink?.gapMs || 1200) / 1000 + 0.15;
-  const INTERVALS = [1, 3, 5, 10, 15, 30, 60], CAPS = [10, 30, 50, 100];
+  const gapS = () => (Math.max(500, Number(window.SETTINGS?.rules?.powerlink?.gapMs) || 1200) + 150) / 1000;
+  const INTERVALS = [1, 3, 5, 10, 15, 30, 60];
+  const deviceEnabled = (it, dev) => typeof it?.deviceOn?.[dev] === 'boolean' ? it.deviceOn[dev] : it?.on !== false;
+  const asMinutes = s => { const [h, m] = String(s).split(':').map(Number); return h * 60 + m; };
+  function roundEstimate(pairs, interval, sched) {
+    const ms = Math.round(pairs * gapS() * 1000);
+    const span = sched?.mode === 'hours' ? asMinutes(sched.to) - asMinutes(sched.from) : 1440;
+    const length = sched?.mode === 'for' ? sched.minutes : span < 0 ? span + 1440 : span;
+    const volume = Math.ceil(length / Math.max(interval, ms / 60000)) * pairs;
+    const warnings = [];
+    if (ms > interval * 60000) warnings.push(`한 바퀴가 설정한 ${interval}분보다 오래 걸릴 수 있어요. 같은 키워드를 다시 확인하기까지 더 기다릴 수 있어요.`);
+    else if (ms >= 10 * 60000) warnings.push(`확인 대상이 많아 첫 바퀴에 약 ${dur(ms)} 걸려요.`);
+    if (volume > 15000) warnings.push('예상 검색량이 많아 네이버 검색 제한으로 확인이 늦어질 수 있어요.');
+    return { ms, volume, warnings };
+  }
+  const warningHTML = (warnings) => warnings.map(w => `<div class="plt-warn">${e2(w)}</div>`).join('');
   const DURS = [[30, '30분'], [60, '1시간'], [120, '2시간'], [180, '3시간'], [360, '6시간'], [720, '12시간']];
   const RANGES = [['1h', '1시간'], ['3h', '3시간'], ['today', '오늘'], ['7d', '7일'], ['30d', '30일']];
 
@@ -231,9 +251,10 @@
   }
   function headHTML(t) {
     const active = t.rows.filter(r => r.on), kwN = new Set(active.map(r => r.key)).size, per = active.length;
+    const load = roundEstimate(per, t.interval, t.sched);
     return `<div id="pltHead" class="plt-head">
       <div class="plt-title"><span class="plt-dot big ${t.on ? (t.waiting ? 'wait' : 'on') : ''}"></span><b>${e2(t.name)}</b>${statusHTML(t)}</div>
-      <div class="plt-meta muted">${t.interval}분마다 · ${t.devices.map((d) => DEVN[d]).join('·')} · 키워드 ${kwN}개 · 한 바퀴 ${per}번 검색(약 ${dur(per * gapS() * 1000)}) · ${schedText(t)}${t.roundMs ? ` · 지난 바퀴 ${dur(t.roundMs)}` : ''}</div>
+      <div class="plt-meta muted">${t.interval}분마다 · ${t.devices.map((d) => DEVN[d]).join('·')} · 키워드 ${kwN}개 · 한 바퀴 ${per}번 검색(약 ${dur(load.ms)}) · ${schedText(t)}${t.roundMs ? ` · 지난 바퀴 ${dur(t.roundMs)}` : ''}${warningHTML(load.warnings)}</div>
       <div class="plt-acts">
         <label class="inl" title="목표 순위 도달·이탈, 미노출일 때 화면 알림과 윈도 알림"><input type="checkbox" id="pltNotify" ${t.notify ? 'checked' : ''}> 알림</label>
         <button class="btn" id="pltNow" ${t.on && !t.waiting && per ? '' : 'disabled'} title="다음 확인을 기다리지 않고 지금 한 바퀴 확인">지금 확인</button>
@@ -724,16 +745,34 @@
     dlg.setAttribute('aria-labelledby', 'pltAddTitle');
     dlg.innerHTML = `<form class="cfm">
       <h2 id="pltAddTitle">키워드 추가</h2>
-      <p><b>${e2(t.name)}</b><br><span class="muted">현재 ${t.items.length}/${t.cap}개 · 기존 설정과 기록은 그대로예요.</span></p>
+      <p><b>${e2(t.name)}</b><br><span class="muted">현재 ${t.items.length.toLocaleString('ko-KR')}개 · 기존 설정과 기록은 그대로예요.</span></p>
       <label class="plt-f">추가할 키워드
-        <textarea id="pltAddText" class="inp" rows="6" maxlength="20000" aria-describedby="pltAddHint" placeholder="키워드만 한 줄에 하나씩 붙여넣기" required autofocus></textarea>
+        <textarea id="pltAddText" class="inp" rows="6" aria-describedby="pltAddHint pltAddEstimate" placeholder="키워드만 한 줄에 하나씩 붙여넣기" required autofocus></textarea>
       </label>
       <p id="pltAddHint" class="muted">줄바꿈 또는 쉼표로 구분해 주세요. 중복은 건너뛰고, 새 키워드는 다음 순위 확인부터 대상에 들어가요.</p>
+      <div id="pltAddEstimate" class="plt-est" role="status" hidden></div>
       <p id="pltAddError" class="plt-add-error" role="alert" hidden></p>
       <div class="cfm-btns"><button type="button" class="btn" data-cancel>취소</button><button type="submit" class="btn pri">추가</button></div>
     </form>`;
     document.body.appendChild(dlg);
     const form = $('form', dlg), cancel = $('[data-cancel]', dlg), submit = $('button[type=submit]', dlg), text = $('#pltAddText', dlg), error = $('#pltAddError', dlg);
+    const preview = $('#pltAddEstimate', dlg), existing = new Set(t.items.map(it => it.key)), active = t.rows.filter(r => r.on).length;
+    const showEstimate = () => {
+      const names = new Set(); let invalid = false;
+      for (const raw of text.value.split(/[\r\n,]+/)) {
+        const kw = raw.replace(/\s+/g, ''), key = keyOf(kw);
+        if (!key || existing.has(key)) continue;
+        if (kw.length > 60) { invalid = true; continue; }
+        names.add(key);
+      }
+      const extra = names.size, total = t.items.length + extra, pairs = active + extra * t.devices.length;
+      if (!extra && !invalid) { preview.hidden = true; return; }
+      const { ms, warnings } = roundEstimate(pairs, t.interval, t.sched);
+      if (invalid) warnings.push('60자가 넘는 키워드가 있어요. 그 키워드만 줄여 주세요.');
+      preview.innerHTML = (extra ? `추가 후 ${total.toLocaleString('ko-KR')}개 · 한 바퀴 ${pairs.toLocaleString('ko-KR')}번 검색 · 약 ${dur(ms)}` : '') + warningHTML(warnings);
+      preview.hidden = false;
+    };
+    text.addEventListener('input', showEstimate);
     let pending = false;
     dlg.addEventListener('close', () => dlg.remove(), { once: true });
     dlg.addEventListener('cancel', (e) => { if (pending) e.preventDefault(); });
@@ -845,10 +884,10 @@
   // ---------------------------------------------------------------- 새 추적 · 설정
   function openForm(t) {
     const f = t ? {
-      id: t.id, baseKeys: t.items.map(i => i.key), name: t.name, urls: t.urls.join('\n'), deviceUrls: { pc: (t.deviceUrls?.pc || []).join('\n'), mo: (t.deviceUrls?.mo || []).join('\n') }, devices: [...t.devices], interval: t.interval, cap: t.cap,
+      id: t.id, baseKeys: t.items.map(i => i.key), name: t.name, urls: t.urls.join('\n'), deviceUrls: { pc: (t.deviceUrls?.pc || []).join('\n'), mo: (t.deviceUrls?.mo || []).join('\n') }, devices: [...t.devices], interval: t.interval, byKey: new Map(t.items.map(it => [it.key, it])),
       kws: t.items.map((i) => fmtLine({ kw: i.kw, pc: i.target?.pc ?? '', mo: i.target?.mo ?? '', bid: i.bid0 ?? null })).join('\n'),
       sched: { ...t.sched }, notify: t.notify, on: t.on, bid0: Object.fromEntries(t.items.filter((i) => i.bid0 != null).map((i) => [i.key, i.bid0])),
-    } : { bid0: {}, id: '', name: '', urls: localStorage.getItem('plUrls') || '', deviceUrls: { pc: '', mo: '' }, devices: ['pc', 'mo'], interval: 5, cap: 30, kws: '', sched: { mode: 'always', from: '09:00', to: '24:00', minutes: 60 }, notify: true, on: false };
+    } : { bid0: {}, id: '', name: '', urls: localStorage.getItem('plUrls') || '', deviceUrls: { pc: '', mo: '' }, devices: ['pc', 'mo'], interval: 5, kws: '', sched: { mode: 'always', from: '09:00', to: '24:00', minutes: 60 }, notify: true, on: false };
     S.edit = f; draw();
   }
   // 키워드 칸 한 줄 = "키워드, PC목표, 모바일목표, 1200원" (목표 하나면 PC·모바일 같게, 없으면 -). '원'이 붙거나 70 이상인 수는 최초 입찰가
@@ -872,10 +911,15 @@
     if (bid != null) out.push(bid + '원');
     return out.join(', ');
   }
-  const parseKws = (txt) => String(txt || '').split(/\n/).map((l) => l.trim()).filter(Boolean).map((l) => {
-    const x = lineOf(l);
-    return { kw: x.kw, targetPc: x.pc, targetMo: x.mo, bid0: x.bid };
-  }).filter((x) => x.kw);
+  function parseKws(txt) {
+    const keys = new Set(), out = [];
+    for (const line of String(txt || '').split('\n')) {
+      const x = lineOf(line), kw = x.kw.slice(0, 60), k = keyOf(kw);
+      if (!k || keys.has(k)) continue;
+      keys.add(k); out.push({ kw, targetPc: x.pc, targetMo: x.mo, bid0: x.bid });
+    }
+    return out;
+  }
   // 붙여넣은 표 · 파일 시트 → 줄마다 { kw, bid, on }. 머리글 이름에 덜 기대고 줄 단위로 맞춤
   // - 머리글이 있으면: 키워드 열 + 입찰가가 들어간 열 (변경·현재·최종 → 그냥 입찰가 → 기존·최초 순, 비어 있거나 '-'면 다음 열) + 상태 열('노출가능'만) + 일자 열(같은 키워드면 최근 날짜)
   // - 머리글이 없으면: 글자가 가장 많고 서로 다른 값이 많은 열 = 키워드, 줄의 70원 이상 금액 중 마지막 = 입찰가
@@ -944,9 +988,8 @@
       at.set(k, lines.length); lines.push(fmtLine({ kw: x.kw, pc: '', mo: '', bid })); add++;
     }
     box.value = lines.join('\n');
-    const cap = +$('#pfCap', r).value;
     const how = res.head === false ? ' (머리글이 없어 줄마다 마지막 금액)' : res.bidCol ? ` (${res.bidCol})` : withBid ? '' : ' (입찰가 열 없음)';
-    toast(`${from}: 키워드 ${add}개 추가${upd ? ` · ${upd}개는 입찰가만 바꿈` : ''} · 입찰가 ${withBid}개${how}${lines.length > cap ? ` · 상한 ${cap}개를 넘으니 추적할 키워드만 남겨 주세요` : ''}`, lines.length > cap ? 'warn' : 'ok', 8000);
+    toast(`${from}: 키워드 ${add}개 추가${upd ? ` · ${upd}개는 입찰가만 바꿈` : ''} · 입찰가 ${withBid}개${how}`, 'ok', 8000);
     estimate();
   }
   async function takeFile(f) {
@@ -989,7 +1032,6 @@
         <div>
           <div class="plt-f">기기 <span><label class="inl"><input type="checkbox" class="no-sw" data-pfdev="pc" ${f.devices.includes('pc') ? 'checked' : ''}> PC</label> <label class="inl"><input type="checkbox" class="no-sw" data-pfdev="mo" ${f.devices.includes('mo') ? 'checked' : ''}> 모바일</label></span></div>
           <div class="plt-f">확인 간격 <select class="inp" id="pfInt" style="width:auto">${INTERVALS.map((m) => `<option value="${m}" ${f.interval === m ? 'selected' : ''}>${m}분마다${m === 5 ? ' (기본)' : ''}</option>`).join('')}</select></div>
-          <div class="plt-f">키워드 상한 <select class="inp" id="pfCap" style="width:auto">${CAPS.map((m) => `<option value="${m}" ${f.cap === m ? 'selected' : ''}>${m}개${m === 30 ? ' (기본)' : ''}</option>`).join('')}</select><span class="muted" style="font-size:12px">많을수록 네이버 검색 제한에 걸리기 쉬워요</span></div>
           <div class="plt-f">추적 시간
             <div class="plt-radio">
               <label><input type="radio" name="pfMode" value="always" ${s.mode === 'always' ? 'checked' : ''}> 24시간 계속 (멈출 때까지)</label>
@@ -998,7 +1040,7 @@
                 <span id="pfCustomW" class="${durCustom ? '' : 'hidden'}"><input class="inp" id="pfMin" type="number" min="10" max="1440" value="${s.minutes}" style="width:80px"> 분</span> 뒤 자동으로 멈춤</label>
             </div></div>
           <label class="inl plt-f"><input type="checkbox" id="pfNotify" ${f.notify ? 'checked' : ''}> 알림 (목표 순위 도달·이탈, 광고가 안 보일 때, 추적 시간이 끝났을 때)</label>
-          <div class="plt-est" id="pfEst"></div>
+          <div class="plt-est" id="pfEst" role="status"></div>
         </div>
       </div>
       <div class="pl-bar" style="margin-top:12px;justify-content:flex-end"><button class="btn" id="pfCancel">취소</button><button class="btn" id="pfSave">저장</button><button class="btn pri" id="pfStart">${f.id && f.on ? '저장 (추적 계속)' : '저장하고 시작'}</button></div>
@@ -1009,7 +1051,7 @@
     f.name = $('#pfName', r).value; f.urls = $('#pfUrls', r).value; f.kws = $('#pfKws', r).value;
     f.deviceUrls = { pc: $('#pfUrlsPc', r).value, mo: $('#pfUrlsMo', r).value };
     f.devices = $$('[data-pfdev]', r).filter((c) => c.checked).map((c) => c.dataset.pfdev);
-    f.interval = +$('#pfInt', r).value; f.cap = +$('#pfCap', r).value;
+    f.interval = +$('#pfInt', r).value;
     const mode = $('input[name=pfMode]:checked', r)?.value || 'always';
     const dv = $('#pfDur', r).value;
     f.sched = { mode, from: $('#pfFrom', r).value, to: $('#pfTo', r).value, minutes: dv === 'custom' ? Math.round(+$('#pfMin', r).value || 60) : +dv };
@@ -1017,25 +1059,21 @@
     return f;
   }
   function estimate() {
-    const f = readForm(), kws = parseKws(f.kws), n = kws.length * f.devices.length, sec = n * gapS();
+    const f = readForm(), kws = parseKws(f.kws);
+    const pairs = kws.reduce((n, x) => n + f.devices.filter(d => deviceEnabled(f.byKey?.get(keyOf(x.kw.trim())), d)).length, 0);
     const el = $('#pfEst', S.root); if (!el) return;
-    const perDay = f.sched.mode === 'for' ? Math.ceil(f.sched.minutes / Math.max(f.interval, sec / 60)) * n
-      : Math.round(((f.sched.mode === 'hours' ? ((parseInt(f.sched.to) - parseInt(f.sched.from) + 24) % 24 || 24) : 24) * 60 / Math.max(f.interval, sec / 60)) * n);
-    const warns = [];
-    if (kws.length > f.cap) warns.push(`키워드가 ${kws.length}개라 상한(${f.cap}개)을 넘어요`);
-    if (sec > f.interval * 60) warns.push(`한 바퀴(약 ${dur(sec * 1000)})가 확인 간격보다 길어서 쉬지 않고 계속 돌아요`);
-    if (perDay > 15000) warns.push('하루 검색이 많아요. 네이버 검색 제한에 걸리면 이 PC에서 네이버 검색할 때 자동입력 방지 문자가 나올 수 있어요');
-    const bn = $('#pfBidN', S.root); if (bn) { const c = kws.filter((x) => x.bid0 != null).length; bn.textContent = c ? `최초 입찰가 ${c}개 읽음` : ''; }
-    el.innerHTML = kws.length ? `키워드 ${kws.length}개 × ${f.devices.length}기기 = 한 바퀴 <b>${n}번</b> 검색 · 약 ${dur(sec * 1000)} · ${f.sched.mode === 'for' ? `${fmtMin(f.sched.minutes)} 동안` : '하루'} 최대 약 ${perDay.toLocaleString('ko-KR')}번
-      ${warns.map((w) => `<div class="plt-warn">${e2(w)}</div>`).join('')}` : '<span class="muted">키워드를 넣으면 한 바퀴 걸리는 시간을 계산해 드려요</span>';
+    const { ms, volume, warnings } = roundEstimate(pairs, f.interval, f.sched);
+    const bn = $('#pfBidN', S.root); if (bn) { const c = kws.filter((x) => x.bid0 != null).length; bn.textContent = c ? `최초 입찰가 ${c.toLocaleString('ko-KR')}개 읽음` : ''; }
+    el.innerHTML = pairs ? `키워드 ${kws.length.toLocaleString('ko-KR')}개 · 한 바퀴 <b>${pairs.toLocaleString('ko-KR')}번</b> 검색 · 약 ${dur(ms)} · ${f.sched.mode === 'for' ? '설정 시간 동안' : '하루'} 약 ${volume.toLocaleString('ko-KR')}번
+      ${warningHTML(warnings)}` : kws.length ? '확인할 기기 행이 없어요. 기기 또는 키워드별 추적 상태를 확인해 주세요.' : '<span class="muted">키워드를 넣으면 한 바퀴 걸리는 시간을 계산해 드려요</span>';
   }
   function bindForm() {
     const r = S.root;
     $$('input,select,textarea', r).forEach((el) => el.addEventListener('input', estimate));
     $$('input[type=radio],input[type=checkbox],select', r).forEach((el) => el.addEventListener('change', estimate));
-    $('#pfDur', r).addEventListener('change', () => { $('#pfCustomW', r).classList.toggle('hidden', $('#pfDur', r).value !== 'custom'); const fr = $('input[name=pfMode][value=for]', r); fr.checked = true; });
-    $('#pfFrom', r).addEventListener('change', () => { $('input[name=pfMode][value=hours]', r).checked = true; });
-    $('#pfTo', r).addEventListener('change', () => { $('input[name=pfMode][value=hours]', r).checked = true; });
+    $('#pfDur', r).addEventListener('change', () => { $('#pfCustomW', r).classList.toggle('hidden', $('#pfDur', r).value !== 'custom'); const fr = $('input[name=pfMode][value=for]', r); fr.checked = true; estimate(); });
+    $('#pfFrom', r).addEventListener('change', () => { $('input[name=pfMode][value=hours]', r).checked = true; estimate(); });
+    $('#pfTo', r).addEventListener('change', () => { $('input[name=pfMode][value=hours]', r).checked = true; estimate(); });
     $('#pfNotify', r).addEventListener('change', (e) => { if (e.target.checked) askPermission(); });
     const job = $('#pfJob', r);
     if (job) job.onchange = async () => {
@@ -1045,10 +1083,9 @@
         $('#pfUrls', r).value = (jb.urls || []).join('\n');
         // 분석기의 URL은 공통값. 기존에 따로 지정한 URL은 덮어쓰지 않음.
         $$('[data-pfdev]', r).forEach((c) => (c.checked = (jb.devices || []).includes(c.dataset.pfdev)));
-        const rows = (jb.rows || []).filter((x) => x.on !== false);
-        const cap = +$('#pfCap', r).value;
-        $('#pfKws', r).value = rows.slice(0, 100).map((x) => fmtLine({ kw: x.kw, pc: '', mo: '', bid: won0(x.bid) })).join('\n');
-        toast(rows.length > cap ? `키워드 ${rows.length}개를 불러왔어요. 상한 ${cap}개에 맞게 추적할 키워드만 남겨 주세요` : `키워드 ${rows.length}개를 불러왔어요`, rows.length > cap ? 'warn' : 'ok');
+        const rows = (jb.rows || []).filter((x) => x.on !== false && x.kw);
+        $('#pfKws', r).value = rows.map(x => fmtLine({ kw: x.kw, pc: '', mo: '', bid: won0(x.bid) })).join('\n');
+        toast(`키워드 ${rows.length.toLocaleString('ko-KR')}개를 불러왔어요`, 'ok');
       } catch (e) { toast(e.message, 'warn'); }
       estimate();
     };
@@ -1070,7 +1107,7 @@
       const f = readForm(), items = parseKws(f.kws);
       if (f.notify) await askPermission();
       try {
-        const j = await api('/api/pl/track/save', { id: f.id || undefined, baseKeys: f.baseKeys, name: f.name, urls: f.urls, deviceUrls: f.deviceUrls, devices: f.devices, interval: f.interval, cap: f.cap, items, sched: f.sched, notify: f.notify, start });
+        const j = await api('/api/pl/track/save', { id: f.id || undefined, baseKeys: f.baseKeys, name: f.name, urls: f.urls, deviceUrls: f.deviceUrls, devices: f.devices, interval: f.interval, items, sched: f.sched, notify: f.notify, start });
         if (f.urls.trim()) localStorage.setItem('plUrls', f.urls.trim());
         S.edit = null; select(j.id); S.row = ''; S.ptsKey = '';
         toast(start && !f.on ? '추적을 시작했어요. 첫 확인을 바로 해요' : '저장했어요', 'ok');

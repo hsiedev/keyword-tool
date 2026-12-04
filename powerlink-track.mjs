@@ -20,7 +20,6 @@ const KEEP_DAYS = 30;
 const FOCUS_MS = 20 * 60000, FOCUS_GAP = 60000;
 const RECENT_MS = 3 * 3600000;
 const INTERVALS = [1, 3, 5, 10, 15, 30, 60];
-const CAPS = [10, 30, 50, 100];
 const pad = (n) => String(n).padStart(2, '0');
 const dayOf = (t) => { const d = new Date(t); return `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}`; };
 export const trackKey = (kw) => String(kw || '').replace(/\s+/g, '').toUpperCase();
@@ -55,6 +54,13 @@ const rowKey = (key, dev) => key + '|' + dev;
 const deviceOn = (it, dev) => typeof it.deviceOn?.[dev] === 'boolean' ? it.deviceOn[dev] : it.on !== false;
 const enabledRows = (t, it) => t.devices.filter(dev => deviceOn(it, dev));
 const workSize = t => t.items.reduce((n, it) => n + enabledRows(t, it).length, 0);
+// 큰 목록에서도 확인 중 키워드를 매번 전체 검색하지 않음. 목록이 바뀌면 새 배열의 인덱스를 씀.
+const indexes = new WeakMap();
+function itemIndex(t) {
+  let index = indexes.get(t.items);
+  if (!index) { index = new Map(t.items.map(it => [it.key, it])); indexes.set(t.items, index); }
+  return index;
+}
 
 // 추적 설정 검사 (화면에서 받은 값 → 저장할 값)
 export function cleanTracker(b, old) {
@@ -63,7 +69,6 @@ export function cleanTracker(b, old) {
   const devices = ['pc', 'mo'].filter((d) => (Array.isArray(b.devices) ? b.devices : ['pc', 'mo']).includes(d));
   if (!devices.length) throw new Error('PC나 모바일 중 하나는 골라주세요');
   for (const dev of devices) if (!urlsFor({ urls, deviceUrls }, dev).length) throw new Error(`${dev === 'pc' ? 'PC' : '모바일'} 전용 URL이나 공통 URL을 넣어 주세요`);
-  const cap = CAPS.includes(+b.cap) ? +b.cap : 30;
   const interval = INTERVALS.includes(+b.interval) ? +b.interval : 5;
   const tg = (v) => { if (v == null || v === '') return null; const n = Math.round(Number(v)); return n >= 1 && n <= 25 ? n : null; };
   const before = new Map((old?.items || []).map((i) => [i.key, i]));
@@ -79,19 +84,18 @@ export function cleanTracker(b, old) {
       target: { pc: obj && 'targetPc' in obj ? tg(obj.targetPc) : o.target?.pc ?? null, mo: obj && 'targetMo' in obj ? tg(obj.targetMo) : o.target?.mo ?? null } });
   }
   if (!items.length) throw new Error('추적할 키워드를 넣어주세요');
-  if (items.length > cap) throw new Error(`키워드가 ${items.length}개예요. 키워드 상한(${cap}개)을 올리거나 키워드를 줄여 주세요`);
   const s = b.sched || {};
   const mode = ['always', 'hours', 'for'].includes(s.mode) ? s.mode : 'always';
   const sched = { mode, from: hm(s.from) != null ? String(s.from).trim() : '09:00', to: hm(s.to) != null ? String(s.to).trim() : '24:00',
     minutes: Math.min(1440, Math.max(10, Math.round(Number(s.minutes) || 60))) };
   if (mode === 'hours' && hm(sched.from) === hm(sched.to)) throw new Error('추적 시작 시각과 끝 시각이 같아요');
   const name = WorkTitle.clean(b.name) || old?.name || WorkTitle.dateTitle();
-  return { name, urls, deviceUrls, devices, cap, interval, items, sched, notify: b.notify !== false };
+  return { name, urls, deviceUrls, devices, interval, items, sched, notify: b.notify !== false };
 }
 
 // 추가만: 현재 목록을 기준으로 중복·상한 검사. 기존 키워드 객체와 순서를 유지.
 function addedKeywords(t, text) {
-  if (typeof text !== 'string' || text.length > 20000) throw new Error('키워드만 20,000자 이내로 넣어 주세요');
+  if (typeof text !== 'string') throw new Error('추가할 키워드를 넣어 주세요');
   const seen = new Set(t.items.map(i => i.key)), items = [];
   let skipped = 0;
   for (const raw of text.split(/[\r\n,]+/)) {
@@ -103,8 +107,6 @@ function addedKeywords(t, text) {
     items.push({ key, kw, on: true, bid0: null, target: { pc: null, mo: null } });
   }
   if (!items.length && !skipped) throw new Error('추가할 키워드를 넣어 주세요');
-  const remaining = Math.max(0, t.cap - t.items.length);
-  if (items.length > remaining) throw new Error(`새 키워드 ${items.length}개 중 최대 ${remaining}개를 더 넣을 수 있어요. 개수를 줄이거나 [설정]에서 키워드 상한(${t.cap}개)을 올려 주세요. 아무것도 추가하지 않았어요.`);
   return { items, skipped };
 }
 
@@ -262,13 +264,13 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
     addEvent(t, { type: 'warn', text: `${t.name}: ${text}` });
   }
   async function check(t, key, dev) {
-    const it = t.items.find(x => x.key === key);
+    const it = itemIndex(t).get(key);
     if (!alive(t) || !it || !t.devices.includes(dev) || !deviceOn(it, dev)) return;
     const urls = urlsFor(t, dev), k = rowKey(key, dev), token = { row: k, dev };
     checking.set(t, token);
     const currentItem = () => {
       if (checking.get(t) !== token || !alive(t) || !t.devices.includes(dev) || !sameUrls(urls, urlsFor(t, dev))) return null;
-      const now = t.items.find(x => x.key === key);
+      const now = itemIndex(t).get(key);
       return now && deviceOn(now, dev) ? now : null;
     };
     let res, current;
@@ -355,10 +357,13 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
   async function focusDue() {
     for (const t of [...T.values()]) {
       if (!alive(t) || t.waiting || !t.deviceFocus) continue;
-      for (const it of t.items) for (const dev of t.devices) {
-        if (!alive(t) || !deviceOn(it, dev)) continue;
-        const k = rowKey(it.key, dev), f = t.deviceFocus[k], now = Date.now();
-        if (!f) continue;
+      // 바퀴가 길어져도 매 키워드 앞에서 집중 확인 목록만 읽음.
+      for (const [k, f] of Object.entries(t.deviceFocus)) {
+        if (!alive(t)) break;
+        if (t.deviceFocus[k] !== f) continue;
+        const bar = k.lastIndexOf('|'), dev = k.slice(bar + 1), it = itemIndex(t).get(k.slice(0, bar));
+        if (!it || !t.devices.includes(dev) || !deviceOn(it, dev)) continue;
+        const now = Date.now();
         if (f.until <= now) { delete t.deviceFocus[k]; save(t); continue; }
         if ((f.next || 0) > now) continue;
         if (f.once) { delete t.deviceFocus[k]; save(t); } else f.next = now + FOCUS_GAP;
@@ -394,7 +399,7 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
           await focusDue();
           for (const dev of devs) {
             if (!alive(t)) break;
-            const it = t.items.find(i => i.key === key);
+            const it = itemIndex(t).get(key);
             if (!it || !t.devices.includes(dev) || !deviceOn(it, dev)) continue;
             t.cur = it.kw; await check(t, key, dev);
           }
@@ -480,7 +485,7 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
         legacyMiss: !!(on && dev==='mo' && L.at && L.r==null && !L.coverage), blank: !!(L.blankAt && L.blankAt > (L.at || 0)), focus: !!(t.on && on && !t.deviceFocus?.[k]?.once && t.deviceFocus?.[k]?.until > now),
         sp: withSpark ? (m?.get(k) || []) : undefined });
     }
-    return { id: t.id, name: t.name, urls: t.urls, deviceUrls: t.deviceUrls || { pc: [], mo: [] }, devices: t.devices, cap: t.cap, interval: t.interval, sched: t.sched, notify: t.notify !== false,
+    return { id: t.id, name: t.name, urls: t.urls, deviceUrls: t.deviceUrls || { pc: [], mo: [] }, devices: t.devices, interval: t.interval, sched: t.sched, notify: t.notify !== false,
       items: t.items, on: !!t.on, waiting: !!t.waiting, inRound: !!t.inRound, cur: t.cur || '', note: t.note || '', nextAt: t.nextAt || 0, endAt: t.endAt || null,
       startedAt: t.startedAt || null, stoppedAt: t.stoppedAt || null, endReason: t.endReason || '', roundMs: t.roundMs || null, rounds: t.rounds || 0, checks: t.checks || 0,
       posAt: t.pos?.at || null, posErr: t.pos?.err || '', posBusy: fetching.has(t.id),
@@ -665,10 +670,11 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
         return send(res, 200, { ok: true, at: t.pos?.at });
       }
       if (p === '/api/pl/track/bulk') {
-        const t = get(b.id), byKey = new Map(t.items.map(it => [it.key, it])), scoped = new Map();
+        const t = get(b.id), byKey = itemIndex(t), scoped = new Map();
         if (Object.hasOwn(b, 'rows')) {
-          if (!Array.isArray(b.rows) || !b.rows.length || b.rows.length > 200) throw new Error('적용할 키워드 행을 골라 주세요');
-          for (const { key, dev } of b.rows.map(row => row || {})) {
+          if (!Array.isArray(b.rows) || !b.rows.length) throw new Error('적용할 키워드 행을 골라 주세요');
+          for (const row of b.rows) {
+            const { key, dev } = row || {};
             const it = byKey.get(key);
             if (!it || !t.devices.includes(dev)) throw Object.assign(new Error('선택한 키워드나 기기가 바뀌었어요. 새로고침한 뒤 다시 선택해 주세요.'), { status: 409 });
             scoped.set(rowKey(key, dev), { it, dev });
@@ -704,6 +710,7 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
             add.push({ at: now, key: it.key, dev, bid: v, note: note || `${mode === 'target' ? '목표 ' : ''}${n}위 평균 입찰가` });
           }
         }
+        if (add.length > BIDS_MAX) throw new Error('입찰가 기록을 나눠 적용해 주세요. 한 번에 기록할 수 있는 건수는 20,000건이에요.');
         // 검증이 끝난 뒤에만 상태를 변경.
         const resumed = [];
         for (const { it, dev } of pairs) {

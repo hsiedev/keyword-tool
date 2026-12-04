@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import { createTracker } from '../powerlink-track.mjs';
 
 const api = '/api/pl/track';
-test('append only: next round, dedup, cap, stale form, restarts and existing records', async () => {
+test('append only: next round, dedup, stale form, restarts and existing records', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'rank-add-'));
   let q = [], block, release;
   const tracker = createTracker({ root, rankOnce: async (kw, urls, dev) => {
@@ -35,7 +35,7 @@ test('append only: next round, dedup, cap, stale form, restarts and existing rec
     assert.deepEqual(await add('  정지키워드 ,ALPHA\r\nalpha '), { added:0, skipped:3, total:2, on:false });
     assert.match((await add(' ,\n\r', 400)).error, /추가할 키워드/);
     assert.match((await add('x'.repeat(61), 400)).error, /60자/);
-    assert.match((await add('x'.repeat(20001), 400)).error, /20,000자/);
+    assert.match((await add('x'.repeat(20001), 400)).error, /60자/);
     assert.match((await call('/add-keywords', { id:'missing', keywords:'키워드' }, 404)).error, /없는 추적/);
     await call('/start', { id });
     await tracker._tick();
@@ -52,12 +52,10 @@ test('append only: next round, dedup, cap, stale form, restarts and existing rec
     const source = tracker._T.get(id), oldItem = source.items[0], count = source.rounds;
     try {
       assert.equal(before.selected.inRound, true);
-      assert.match((await add(Array.from({length:9}, (_, i) => `새키워드${i}`).join('\n'), 400)).error, /최대 8개/);
-      assert.equal((await poll(before.revision)).unchanged, true, 'cap rejects the entire batch');
       assert.deepEqual(await add('a l p h a\n새 키워드, 두번째\n새키워드'), {added:2, skipped:2, total:4, on:true});
       const after = await poll(before.revision);
       assert.equal(after.unchanged, false);
-      for (const k of ['name','urls','interval','devices','cap','sched','notify','on','inRound','nextAt','startedAt','endAt','cur','checks','rounds','bids']) assert.deepEqual(after.selected[k], before.selected[k], k);
+      for (const k of ['name','urls','interval','devices','sched','notify','on','inRound','nextAt','startedAt','endAt','cur','checks','rounds','bids']) assert.deepEqual(after.selected[k], before.selected[k], k);
       assert.deepEqual(after.selected.rows.slice(0,4), before.selected.rows);
       assert.ok(after.selected.rows.slice(4).every(r => r.on && r.target === null && r.bid0 === null && r.at === null && r.n === 0));
       assert.equal(source.items[0], oldItem);
