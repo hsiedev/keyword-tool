@@ -129,10 +129,11 @@
     pop.querySelectorAll('[data-ub]').forEach((b) => (b.onclick = (e) => { e.stopPropagation(); act(b.dataset.ub, +b.dataset.i, list, rec); }));
     place();
   }
+  const fieldUrls = el => el.hasAttribute('data-urlbook-lines') ? String(el.value || '').split(/\r?\n|\r/).map(x => x.trim()).filter(Boolean) : split(el.value);
   function fill(el, urls, add) {
     if (el.disabled || el.readOnly) { say('이 칸은 지금 바꿀 수 없어요', 'warn'); return false; }
     const mode = modeOf(el);
-    const v = mode === 'multi' ? [...new Set([...(add ? split(el.value) : []), ...urls])].join('\n') : mode === 'host' ? host(urls[0]) : full(urls[0]);
+    const v = mode === 'multi' ? [...new Set([...(add ? fieldUrls(el) : []), ...urls])].join('\n') : mode === 'host' ? host(urls[0]) : full(urls[0]);
     el.value = v;
     el.dispatchEvent(new Event('input', { bubbles: true }));
     el.dispatchEvent(new Event('change', { bubbles: true }));
@@ -159,7 +160,7 @@
   async function act(a, i, list, rec) {
     const el = pop._el;
     if (a === 'save') {
-      const urls = modeOf(el) === 'multi' ? split(el.value) : split(el.value).slice(0, 1);
+      const urls = modeOf(el) === 'multi' ? fieldUrls(el) : fieldUrls(el).slice(0, 1);
       if (!urls.length) return say('칸에 URL을 먼저 넣어 주세요', 'warn');
       return save(urls, defName(el, urls));
     }

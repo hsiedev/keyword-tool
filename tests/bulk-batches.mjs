@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 const src = fs.readFileSync(new URL('../public/bulk.js', import.meta.url), 'utf8');
+const title = fs.readFileSync(new URL('../public/work-title.js', import.meta.url), 'utf8');
 const nodes = new Map();
 const $ = id => {
   if (!nodes.has(id)) nodes.set(id, { style: {}, classList: { toggle(){}, add(){}, remove(){} }, textContent: '', closest: () => ({ classList: { toggle(){}, add(){}, remove(){} } }) });
@@ -30,7 +31,9 @@ function boot() {
   const ctx = { addEventListener() {}, window: { addEventListener() {} }, localStorage: { getItem: () => null }, fetch, $, RULES: () => ({}), esc: String, setInterval, clearInterval, clearTimeout, AbortController, DOMException, TextDecoder, scrollTo() {} };
   const fixture = src.replace(/  mount\(\);\r?\n\}\)\(\);/, '  drawResult = drawSide = fillVC = () => {};\n})();');
   assert.notEqual(fixture, src);
-  vm.runInNewContext(fixture, ctx);
+  const sandbox = vm.createContext(ctx);
+  vm.runInContext(title, sandbox); // index.html처럼 공통 제목 모듈을 먼저 로드
+  vm.runInContext(fixture, sandbox);
   return ctx.window.__BULK;
 }
 const paste = Array.from({ length: 2500 }, (_, i) => 'kw' + i).join('\n');

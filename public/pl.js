@@ -91,7 +91,7 @@
     if (!r.ok || j.error) throw new Error(j.error || '서버 오류 ' + r.status);
     return j;
   };
-  async function loadJobs() { try { const j = await api('/api/pl/jobs'); S.jobs = j.jobs; S.running = j.running; } catch {} drawSide(); }
+  async function loadJobs() { try { const j = await api('/api/pl/jobs'); S.jobs = j.jobs; S.running = j.running; window.__PLT?.searchGuard?.(j.searchGuard); } catch {} drawSide(); }
   async function openJob(id) {
     const same = !!S.job && S.cur === id;
     S.track = false; localStorage.setItem('plTrack', '');
@@ -158,10 +158,23 @@
   }
 
   // ---------------------------------------------------------------- 화면
+  let averageReady;
+  function loadAverage() {
+    if (averageReady) return averageReady;
+    const css = document.createElement('link'), js = document.createElement('script');
+    css.rel = 'stylesheet'; css.href = 'track-average.css'; js.src = 'track-average.js';
+    averageReady = Promise.all((window.__PLT_AVG ? [css] : [css, js]).map(el => new Promise((resolve, reject) => {
+      el.onload = resolve; el.onerror = () => reject(new Error('공식 평균 순위 화면을 불러오지 못했어요. 다시 눌러 주세요.'));
+      document.head.appendChild(el);
+    }))).then(() => {
+      if (!window.__PLT_AVG) throw new Error('공식 평균 순위 화면이 열리지 않았어요. 새로고침 후 다시 눌러 주세요.');
+    }).catch(e => { css.remove(); js.remove(); averageReady = null; throw e; });
+    return averageReady;
+  }
   function mount() {
     const v = document.createElement('div');
     v.id = 'plView'; v.className = 'hidden';
-    v.innerHTML = `<div class="ai-wrap"><aside class="side" id="pSide"></aside><main class="ai-main" style="max-width:1400px"><div id="plBody"></div></main></div>`;
+    v.innerHTML = `<div class="ai-wrap"><aside class="side" id="pSide"></aside><main class="ai-main" style="max-width:1400px"><div id="plSearchGuard" class="plt-guard" hidden></div><div id="plBody"></div></main></div>`;
     $('#main').after(v);
     const cx = document.createElement('div'); cx.className = 'ctx hidden'; cx.id = 'pCtx'; document.body.appendChild(cx);
     document.addEventListener('click', (e) => { if (!e.target.closest('#pCtx')) cx.classList.add('hidden'); });
@@ -502,7 +515,14 @@
     drawSide();
     window.__LAYOUT?.sync?.(); // 왼쪽 메뉴 강조 (파워링크 분석기 ↔ 순위 추적)
     if (S.track && window.__PLT) {
-      box.innerHTML = `<div class="sec"><h2>파워링크 순위 추적 <span class="muted" style="font-size:13px;font-weight:500">켜 두면 이 PC가 정해진 간격으로 내 파워링크 순위를 계속 확인 · 클릭·캡처 없음</span></h2><div id="pltRoot"></div></div>`;
+      box.innerHTML = `<div class="sec"><div class="plt-panel-heading"><h2>파워링크 순위 추적</h2><button type="button" class="btn" id="pltAvg" title="검색 페이지와 별개로 공식 광고 성과 보고서 읽기">공식 평균 순위</button></div><p class="muted plt-panel-intro">켜 두면 이 PC가 정해진 간격으로 내 파워링크 순위를 계속 확인 · 클릭·캡처 없음</p><div id="pltRoot"></div></div>`;
+      const avg = $('#pltAvg');
+      avg.onclick = async () => {
+        avg.disabled = true;
+        try { await loadAverage(); if (avg.isConnected && S.track && !$('#plView').classList.contains('hidden')) window.__PLT_AVG.open(); }
+        catch (e) { toast(e.message, 'warn'); }
+        finally { avg.disabled = false; }
+      };
       window.__PLT.mount($('#pltRoot'));
       return;
     }

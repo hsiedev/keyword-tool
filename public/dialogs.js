@@ -55,7 +55,7 @@
       bg.querySelectorAll('[data-v]').forEach((b) => (b.onclick = () => done(b.dataset.v === '1')));
       bg.addEventListener('mousedown', (e) => { if (e.target === bg) done(false); });
       // 지우기 같은 위험한 확인은 [취소]가 먼저 골라져 있음 (Enter를 눌러도 안 지워지게)
-      bg.querySelector(danger ? '[data-v="0"]' : '[data-v="1"]').focus();
+      bg.querySelector(danger || opt.focusCancel ? '[data-v="0"]' : '[data-v="1"]').focus();
     });
   }
 

@@ -59,6 +59,8 @@ test('bounded poll, revision, legacy API, and server rank/alert behavior', async
     assert.ok(JSON.stringify(unchanged).length < JSON.stringify(full).length);
     assert.equal((await call(poll(b, initial.revision))).selected.id, b, 'revision is selection-scoped');
     assert.equal((await call(poll('missing'))).selected.id, b);
+    await call(endpoint + '/start', { id: b }, 409);
+    pauseUntil = 0;
     await call(endpoint + '/start', { id: b });
     const summaryUpdate = await call(poll(a, initial.revision));
     assert.equal(summaryUpdate.unchanged, true);

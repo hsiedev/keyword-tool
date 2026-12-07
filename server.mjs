@@ -70,8 +70,12 @@ function urlBookOp(b) {
   const items = readUrlBook();
   const fail = (status, msg) => { const e = new Error(msg); e.status = status; throw e; };
   const cleanName = (v) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, 40);
-  const cleanUrls = (v) => [...new Set((Array.isArray(v) ? v : String(v ?? '').split(/[\s,]+/)).map((x) => String(x).trim())
-    .filter((x) => x && x.length <= 500 && !/\s/.test(x) && !/^(javascript|data|vbscript|file):/i.test(x)))].slice(0, 20);
+  const cleanUrls = v => {
+    const items = [...new Set((Array.isArray(v) ? v : String(v ?? '').split(/[\s,]+/)).map(x => String(x).trim()).filter(Boolean))];
+    if (items.length > 20 || items.some(x => x.length > 4096 || /\s/.test(x) || /^(javascript|data|vbscript|file):/i.test(x)))
+      fail(400, '주소는 20개까지, 각 4,096자 이내로 넣어 주세요. 글자나 공백이 잘못 들어가지 않았는지 확인해 주세요.');
+    return items;
+  };
   const keyOf = (urls) => urls.map((x) => x.replace(/^https?:\/\//i, '').replace(/\/+$/, '').toLowerCase()).sort().join('\n');
   const find = (id) => items.find((x) => x.id === String(id || '')) || fail(404, '없는 항목이에요 (다른 창에서 지웠을 수 있어요)');
   const op = String(b?.op || '');
@@ -1727,7 +1731,7 @@ function guard(req, u) {
 }
 
 // ---------------------------------------------------------------- 버전: 서버 코드가 바뀌었는지 (다시 시작 필요 여부)
-const SERVER_FILES = ['server.mjs', 'search-trend.mjs', 'search-trend-query.mjs', 'source-catalog.mjs', 'local-backup.mjs', 'ad-guard.mjs', 'powerlink-track.mjs', 'track-report.mjs', 'bid-tracking.mjs', 'bid-diagnosis.mjs', 'public/bid-track-rules.js', 'ai-cli.mjs', 'github-sync.mjs', 'sections.mjs', 'settings-defaults.mjs', 'copy-core.mjs', 'public/copy-spec.js', 'google-core.mjs', 'powerlink-core.mjs', 'powerlink-compare.mjs', 'public/pl-columns.js', 'public/work-title.js', 'ai-persona.mjs', 'ai-data.mjs', 'public/ai-brief.js'];
+const SERVER_FILES = ['server.mjs', 'search-trend.mjs', 'search-trend-query.mjs', 'source-catalog.mjs', 'local-backup.mjs', 'ad-guard.mjs', 'powerlink-search-guard.mjs', 'powerlink-track.mjs', 'track-report.mjs', 'bid-tracking.mjs', 'bid-diagnosis.mjs', 'public/bid-track-rules.js', 'ai-cli.mjs', 'github-sync.mjs', 'sections.mjs', 'settings-defaults.mjs', 'copy-core.mjs', 'public/copy-spec.js', 'google-core.mjs', 'powerlink-core.mjs', 'powerlink-compare.mjs', 'public/pl-columns.js', 'public/work-title.js', 'ai-persona.mjs', 'ai-data.mjs', 'public/ai-brief.js'];
 const codeHash = () => {
   const h = crypto.createHash('sha1');
   for (const f of SERVER_FILES) { try { h.update(fs.readFileSync(path.join(__dirname, f))); } catch {} }

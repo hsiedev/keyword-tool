@@ -13,6 +13,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { spawn } from 'node:child_process';
+import { createSearchGuard, searchHeld } from './powerlink-search-guard.mjs';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export const UA_PC = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36';
@@ -48,6 +49,29 @@ export function findMine(ads, targets) {
     if (s && (!best || s > best.score || (s === best.score && a.rank < best.rank))) best = { rank: a.rank, display: a.display, score: s };
   }
   return best;
+}
+
+// 순위 추적은 다음 입찰 판단에 쓰이므로 약한 도메인 매칭으로 순위를 확정하지 않음.
+function trackerUrl(raw) {
+  try {
+    const value = String(raw ?? '').trim();
+    if (!value) return null;
+    const u = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(value) ? value : 'https://' + value);
+    if (!/^https?:$/.test(u.protocol) || u.username || u.password) return null;
+    u.searchParams.sort();
+    return { host: u.hostname.replace(/^www\./, ''), port: u.port, path: u.pathname.replace(/\/+$/, ''), query: u.searchParams.toString(), anchor: u.hash };
+  } catch { return null; }
+}
+export function trackedMatch(ads, urls) {
+  const targets = urls.map(trackerUrl).filter(Boolean);
+  const exact = ads.filter(ad => {
+    const d = trackerUrl(ad.display);
+    return d && targets.some(t => d.host === t.host && d.port === t.port && (!t.path || d.path === t.path) && (!t.query || d.query === t.query) && (!t.anchor || d.anchor === t.anchor));
+  });
+  if (exact.length === 1) return { me: { ...exact[0], score: 3 }, unsure: '' };
+  if (exact.length > 1) return { me: null, unsure: '대상 주소와 일치하는 광고가 여러 개라 어느 광고인지 확정하지 못했어요.' };
+  if (!targets.length || findMine(ads, urls)) return { me: null, unsure: '주소 일부만 같아 내 광고로 확정하지 못했어요. PC·모바일 광고 표시 주소를 확인해 주세요.' };
+  return { me: null, unsure: '' };
 }
 
 // ---------------------------------------------------------------- 광고 목록 읽기 (HTML)
@@ -112,8 +136,9 @@ export async function trackMobileRank(url, targets, load, stop = () => false) {
     const consecutive=page.ads.every((a,j)=>a.rank===start+j);
     if(i>1&&(!page.list||!page.ads.length||!consecutive||page.total!==expected||start-1+page.ads.length>expected))return incomplete('다음 광고 목록이 이전 목록과 이어지지 않아요.');
     for(const ad of page.ads) if(!ads.has(ad.rank)) ads.set(ad.rank,ad);
-    const me=findMine([...ads.values()],targets);
-    if (me) return result(me,'found');
+    const { me, unsure } = trackedMatch([...ads.values()], targets);
+    if (me) return result(me, 'found');
+    if (unsure) return result(null, 'ambiguous', unsure); // 약한 후보 때문에 추가 요청을 늘리지 않음
     if(!page.list||!page.ads.length||!consecutive||[...ads.values()].some(a=>!a.display))return incomplete('광고 순위나 표시 URL을 모두 읽지 못했어요.');
     if(expected==null||page.total!==expected||ads.size>expected)return incomplete('네이버 목록의 전체 개수를 확인하지 못했어요.');
     if(ads.size===expected)return result(null,'complete');
@@ -122,12 +147,10 @@ export async function trackMobileRank(url, targets, load, stop = () => false) {
     const next=safeMobilePage(first,route,i+1);
     if(!next)return incomplete('다음 광고 페이지 주소를 확인하지 못했어요.');
     try { page=mobilePage(await load(next,true)); }
-    catch(e){if(e?.message==='STOP'||stop())throw new Error('STOP');return incomplete('네이버의 다음 광고 목록을 가져오지 못했어요.');}
+    catch(e){if (searchHeld(e)) throw e; if(e?.message==='STOP'||stop())throw new Error('STOP');return incomplete('네이버의 다음 광고 목록을 가져오지 못했어요.');}
   }
   return incomplete('광고 목록 확인을 끝내지 못했어요.');
 }
-
-const isBlocked = (status, html) => status === 403 || status === 429 || /검색 서비스 이용이 (일시적으로 )?제한|비정상적인 (검색|접근)|자동입력 방지/.test(html.slice(0, 60000));
 
 // ---------------------------------------------------------------- 화면 없는 브라우저 (Chrome DevTools Protocol, 추가 설치 없음)
 function findBrowser() {
@@ -156,12 +179,16 @@ class Headless {
     this.ws.onmessage = (e) => {
       const m = JSON.parse(typeof e.data === 'string' ? e.data : Buffer.from(e.data).toString());
       if (m.id && this.wait.has(m.id)) { const w = this.wait.get(m.id); this.wait.delete(m.id); m.error ? w.no(new Error(m.error.message)) : w.ok(m.result); }
-      else if (m.method) { this.events.push(m); if (this.events.length > 200) this.events.shift(); }
+      else if (m.method) {
+        if (m.method === 'Network.responseReceived' && m.sessionId === this.sid && m.params?.type === 'Document') this.documents?.push(m.params);
+        this.events.push(m); if (this.events.length > 200) this.events.shift();
+      }
     };
     const { targetId } = await this.send('Target.createTarget', { url: 'about:blank' });
     const { sessionId } = await this.send('Target.attachToTarget', { targetId, flatten: true });
     this.sid = sessionId;
     await this.send('Page.enable', {}, true);
+    await this.send('Network.enable', {}, true);
     await this.send('Runtime.enable', {}, true);
   }
   send(method, params = {}, inPage = false, timeout = 30000) {
@@ -178,11 +205,13 @@ class Headless {
     // 매번 쿠키·저장소를 지워서 처음 온 사람처럼 (지난 검색이 다음 결과에 영향 주지 않게)
     await this.send('Network.clearBrowserCookies', {}, true).catch(() => {});
     await this.send('Storage.clearDataForOrigin', { origin: '*', storageTypes: 'cookies,local_storage,session_storage' }, true).catch(() => {});
-    this.events = [];
-    await this.send('Page.navigate', { url }, true);
+    this.events = []; this.documents = [];
+    const nav = await this.send('Page.navigate', { url }, true);
+    const response = () => this.documents.find(x => x.frameId === nav.frameId && x.loaderId === nav.loaderId)?.response;
     const t0 = Date.now();
-    while (Date.now() - t0 < 20000 && !this.events.some((e) => e.method === 'Page.loadEventFired')) await sleep(100);
-    await sleep(700); // 늦게 붙는 이미지·글꼴
+    // 문서 응답에서 먼저 차단을 보고, 페이지 렌더링과 캡처는 그다음.
+    while (!response() && Date.now() - t0 < 10000 && !this.events.some(e => e.method === 'Page.loadEventFired')) await sleep(100);
+    return { response: response(), error: nav.errorText, t0 };
   }
   async eval(fn, arg) {
     const r = await this.send('Runtime.evaluate', { expression: `(${fn})(${JSON.stringify(arg ?? null)})`, returnByValue: true, awaitPromise: true }, true);
@@ -404,41 +433,29 @@ export function createPowerlink({ dataDir, adRequest, hasAd, getRules }) {
     return out.sort((a, b) => b.createdAt - a.createdAt);
   }
 
-  // 네이버 검색 요청 사이 간격 + 제한 걸리면 쉬기
-  let last = 0, pauseUntil = 0, blockN = 0;
+  // 직접 순위 확인·분석·캡처는 요청 간격과 서비스 제한을 공유함.
+  const guard = createSearchGuard({ stateFile: path.join(ROOT, 'search-guard.json'), readGap: () => R().gapMs, onError: msg => console.error('[파워링크] ' + msg) });
   let RUN = null; // { id, stop, browser, note, cur }
-  // stop: 멈춰야 하면 true (분석 = [중지], 순위 추적 = 추적 멈춤). 분석과 순위 추적이 이 간격을 함께 씀
-  async function gate(stop = () => RUN?.stop) {
-    const gap = Math.max(500, Number(R().gapMs) || 1200);
-    for (;;) {
-      if (stop()) throw new Error('STOP');
-      const wait = Math.max(last + gap + Math.random() * 300, pauseUntil) - Date.now();
-      if (wait <= 0) break;
-      await sleep(Math.min(wait, 500));
+  async function getHtml(url, ua, stop = () => RUN?.stop, followMore = false) {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await guard.run(stop, async () => {
+          const r = await fetch(url, { signal: AbortSignal.timeout(20000), ...(followMore ? { redirect: 'error' } : {}), headers: { 'User-Agent': ua, 'Accept-Language': 'ko-KR,ko;q=0.9', Accept: 'text/html,application/xhtml+xml', Referer: 'https://www.naver.com/' } });
+          const retryAfter = r.headers?.get?.('Retry-After');
+          let h;
+          // 429에도 자동입력 방지 화면이 함께 올 수 있어 분리하지 않고 판정.
+          try { h = await r.text(); }
+          catch (e) { guard.onResponse(r.status, '', retryAfter); throw e; }
+          guard.onResponse(r.status, h, retryAfter);
+          if (stop()) throw new Error('STOP');
+          if (!r.ok) throw Object.assign(new Error(`네이버가 오류 페이지를 줬어요 (${r.status})`), { retry: r.status >= 500 });
+          return h;
+        });
+      } catch (e) {
+        if (searchHeld(e) || e.message === 'STOP' || followMore || attempt >= 1 || e.retry === false) throw e;
+        await sleep(2000); // 일반 네트워크·일시 서버 오류만 한 번 더
+      }
     }
-    last = Date.now();
-  }
-  function blocked() {
-    blockN++;
-    const sec = Math.min(600, 60 * 2 ** (blockN - 1));
-    pauseUntil = Date.now() + sec * 1000;
-    if (RUN) RUN.note = `네이버 검색 제한 → ${sec}초 쉬었다 이어가요`;
-  }
-  async function getHtml(url, ua, stop, followMore = false) {
-    let bad = '';
-    for (let a = 0; a < 6; a++) {
-      await gate(stop);
-      let r, h;
-      try { r = await fetch(url, { signal: AbortSignal.timeout(20000), ...(followMore ? {redirect:'error'} : {}), headers: { 'User-Agent': ua, 'Accept-Language': 'ko-KR,ko;q=0.9', Accept: 'text/html,application/xhtml+xml', Referer: 'https://www.naver.com/' } }); h = await r.text(); }
-      catch (e) { if (followMore || a === 5) throw e; await sleep(2000); continue; }
-      if (isBlocked(r.status, h)) { blocked(); if (followMore) throw new Error('네이버 검색이 제한됐어요.'); continue; }
-      // 네이버 오류 페이지(5xx 등)는 광고 0개로 읽혀 '미노출'로 잘못 남으므로 잠깐 쉬고 다시
-      if (!r.ok) { bad = `네이버가 오류 페이지를 줬어요 (${r.status})`; if (followMore) throw new Error(bad); await sleep(3000); continue; }
-      if (blockN && RUN) RUN.note = '';
-      blockN = 0;
-      return h;
-    }
-    throw new Error(bad || '네이버 검색 제한이 계속돼요');
   }
 
   // 순위별 평균 입찰가 (PC 1~10위, 모바일 1~5위), 키워드 여러 개를 한 번에
@@ -518,7 +535,7 @@ export function createPowerlink({ dataDir, adRequest, hasAd, getRules }) {
     if (res.n) res.seen = seen.length;
     if (seen.length) { res.avg = Math.round((seen.reduce((a, b) => a + b, 0) / seen.length) * 10) / 10; res.min = Math.min(...seen); res.max = Math.max(...seen); }
     // 캡처: 통합검색 화면에서 내 광고가 보이면 그 영역, 아니면 광고 더보기
-    if (R().capture === true) { try { res.cap = await capture(j, row, dev); } catch (e) { if (e.message === 'STOP') throw e; res.capErr = String(e.message).slice(0, 140); } }
+    if (R().capture === true) { try { res.cap = await capture(j, row, dev); } catch (e) { if (e.message === 'STOP' || searchHeld(e)) throw e; res.capErr = String(e.message).slice(0, 140); } }
   }
   async function browser() {
     if (RUN.browser?.ws) return RUN.browser;
@@ -528,7 +545,23 @@ export function createPowerlink({ dataDir, adRequest, hasAd, getRules }) {
   }
   async function capture(j, row, dev) {
     const b = await browser(), q = encodeURIComponent(row.kw), D = DEV[dev], mo = dev === 'mo', dsf = mo ? 2 : 1, pad = 8;
-    const go = async (url) => { for (let a = 0; a < 4; a++) { await gate(); await b.load(url, dev); const t = await b.eval('() => document.title + " " + (document.body?.innerText || "").slice(0, 3000)'); if (!isBlocked(200, t)) return; blocked(); } };
+    const go = url => guard.run(() => RUN?.stop, async () => {
+      const nav = await b.load(url, dev), r = nav.response;
+      const retryAfter = Object.entries(r?.headers || {}).find(([k]) => k.toLowerCase() === 'retry-after')?.[1];
+      if (r?.status >= 400) {
+        const text = await b.eval('() => document.title + " " + (document.body?.innerText || "").slice(0, 3000)').catch(() => '');
+        guard.onResponse(r.status, text, retryAfter);
+      }
+      if (nav.error || r?.status >= 400) throw new Error(nav.error || `네이버가 오류 페이지를 줬어요 (${r.status})`);
+      while (Date.now() - nav.t0 < 20000 && !b.events.some(e => e.method === 'Page.loadEventFired')) {
+        if (RUN?.stop) throw new Error('STOP');
+        await sleep(100);
+      }
+      await sleep(700); // 늦게 붙는 이미지·글꼴
+      if (RUN?.stop) throw new Error('STOP');
+      const text = await b.eval('() => document.title + " " + (document.body?.innerText || "").slice(0, 3000)');
+      guard.onResponse(r?.status, text, retryAfter);
+    });
     // 찍을 영역 정하기 → 원본 · 내 광고 주변(표·엑셀용) 두 장
     const shoot = async (info, me, where) => {
       let clip;
@@ -573,6 +606,7 @@ export function createPowerlink({ dataDir, adRequest, hasAd, getRules }) {
   }
 
   async function runJob(j) {
+    guard.available();
     if (RUN) throw new Error('다른 파워링크 분석이 진행 중이에요. 끝나거나 중지한 뒤에 시작하세요');
     RUN = { id: j.id, stop: false, browser: null, note: '', cur: '' };
     j.status = 'running'; j.error = ''; save(j, true);
@@ -594,7 +628,7 @@ export function createPowerlink({ dataDir, adRequest, hasAd, getRules }) {
         }
         j.status = 'done';
       } catch (e) {
-        j.status = e.message === 'STOP' ? 'stopped' : 'error';
+        j.status = e.message === 'STOP' || searchHeld(e) ? 'stopped' : 'error';
         if (e.message !== 'STOP') j.error = String(e.message).slice(0, 300);
       } finally {
         RUN.browser?.close();
@@ -713,7 +747,8 @@ export function createPowerlink({ dataDir, adRequest, hasAd, getRules }) {
   async function handle(req, res, u, readBody, send) {
     const p = u.pathname;
     try {
-      if (p === '/api/pl/jobs') return send(res, 200, { jobs: list(), running: RUN ? { id: RUN.id, note: RUN.note, cur: RUN.cur } : null });
+      if (p === '/api/pl/search-guard' && req.method === 'GET') return send(res, 200, guard.snapshot());
+      if (p === '/api/pl/jobs') return send(res, 200, { jobs: list(), searchGuard: guard.snapshot(), running: RUN ? { id: RUN.id, note: RUN.note, cur: RUN.cur } : null });
       if (p === '/api/pl/job') {
         const j = load(u.searchParams.get('id'));
         if (!j) return send(res, 404, { error: '없는 작업이에요' });
@@ -751,6 +786,7 @@ export function createPowerlink({ dataDir, adRequest, hasAd, getRules }) {
       }
       if (req.method !== 'POST') return send(res, 405, { error: 'POST로 보내주세요' });
       const b = await readBody(req);
+      if (p === '/api/pl/search-guard') return send(res, 200, guard.requestResume(b.confirmed));
       if (p === '/api/pl/compare') {
         const a = load(b.a), z = load(b.b);
         if (!a || !z || a.id === z.id) return send(res, 400, { error: '서로 다른 두 분석을 고르세요.' });
@@ -771,11 +807,12 @@ export function createPowerlink({ dataDir, adRequest, hasAd, getRules }) {
         if (j.saveErr) throw new Error(j.saveErr);
         return send(res, 200, { report: j.report });
       }
-      if (p === '/api/pl/start') { const j = create(b); await runJob(j); return send(res, 200, { id: j.id }); }
+      if (p === '/api/pl/start') { guard.available(); const j = create(b); await runJob(j); return send(res, 200, { id: j.id }); }
       if (p === '/api/pl/resume') { const j = load(b.id); if (!j) return send(res, 404, { error: '없는 작업이에요' }); if (j.status === 'done') return send(res, 200, { id: j.id }); await runJob(j); return send(res, 200, { id: j.id }); }
       if (p === '/api/pl/stop') { if (RUN && (!b.id || RUN.id === b.id)) RUN.stop = true; return send(res, 200, { ok: true }); }
       if (p === '/api/pl/perf') { const j = load(b.id); if (!j) return send(res, 404, { error: '없는 작업이에요' }); const dev = b.dev === 'mo' ? 'mo' : 'pc'; const n = Math.min(DEV[dev].maxN, Math.max(1, Number(b.n) || 1)); if (!j.bids) await posBids(j); return send(res, 200, await perf(j, dev, n)); }
       if (p === '/api/pl/rerun') {
+        guard.available();
         const src = load(b.id); if (!src) return send(res, 404, { error: '없는 작업이에요' });
         const root = load(src.parentId || src.id) || src;
         const k = threadOf(root).length; // 첫 분석 = 1 → 재분석 1, 2, …
@@ -843,10 +880,11 @@ export function createPowerlink({ dataDir, adRequest, hasAd, getRules }) {
   async function rankOnce(kw, urls, dev = 'pc', stop = () => false) {
     const D = DEV[dev] || DEV.pc, url=D.more(encodeURIComponent(kw));
     if(dev==='mo') return trackMobileRank(url,urls,(u,next)=>getHtml(u,D.ua,stop,next),stop);
-    const ads=parseAds(await getHtml(url,D.ua,stop)), me=findMine(ads,urls);
+    const ads = parseAds(await getHtml(url, D.ua, stop)), { me, unsure } = trackedMatch(ads, urls);
+    if (unsure) return { rank: null, total: ads.length, coverage: 'ambiguous', reason: unsure };
     const partial=!me&&(ads.length>=25||ads.some((a,i)=>a.rank!==i+1||!a.display));
     return { rank:me?.rank??null,total:ads.length,display:me?.display||'',score:me?.score||0,coverage:me?'found':partial?'partial':'complete',reason:partial?'PC 더보기의 확인 범위 안에서 찾지 못했어요.':'' };
   }
 
-  return { handle, probe, rankOnce, limiter: () => ({ pauseUntil, blockN }), isRunning: () => !!RUN, stopAll: () => { if (RUN) RUN.stop = true; } };
+  return { handle, probe, rankOnce, limiter: guard.snapshot, isRunning: () => !!RUN, stopAll: () => { if (RUN) RUN.stop = true; } };
 }

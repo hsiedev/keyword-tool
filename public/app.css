@@ -997,6 +997,17 @@ td.kwc.kw-starred a::before{content:"★";color:#f59e0b;margin-right:4px;font-si
 .plt-st{font-size:13px;font-weight:500;color:var(--muted-fg)}
 .plt-st.on{color:var(--ok-fg)}
 .plt-st.wait,.plt-st.warn{color:var(--warn-fg)}
+/* 파워링크 순위 추적: 공유 검색 보호와 보고서 입구 */
+.plt-panel-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.plt-panel-heading h2{margin:0}
+.plt-panel-intro{margin:5px 0 12px;font-size:13px}
+.plt-guard:not([hidden]){display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px 14px;padding:11px 13px;margin:0 0 12px;border:1px solid var(--warn-fg);border-radius:9px;background:color-mix(in oklab,var(--warn-fg) 7%,var(--card));font-size:13px;line-height:1.55}
+.plt-guard>div{min-width:0;flex:1 1 240px}
+.plt-guard b,.plt-observation{color:var(--warn-fg);font-weight:650}
+.plt-guard-time{margin-left:7px;color:var(--muted-fg)}
+.plt-last-good{font-size:11px;line-height:1.4;min-width:7.5em}
+#pfKws[aria-invalid="true"]{border-color:var(--bad-fg)}
+@media(max-width:700px){.plt-head{grid-template-columns:minmax(0,1fr)}.plt-acts{grid-column:1;grid-row:auto;justify-content:flex-start}}
 .plt-device-view{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:0 0 10px}
 .plt-device-label{font-size:12px;margin-right:4px}
 .plt-device-view button{display:inline-flex;align-items:center;gap:6px;min-height:30px;padding-inline:11px;white-space:nowrap}
