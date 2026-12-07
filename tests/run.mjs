@@ -450,7 +450,8 @@ await test('새 작업 제목: 한국 시간 형식, 기존 제목 유지, 공�
   const ctx = { window: {} };
   vm.runInNewContext(fs.readFileSync(path.join(TMP, 'public', 'work-title.js'), 'utf8'), ctx);
   const { field, apply, resolve, dateTitle, assign } = ctx.window.WorkTitle;
-  for (const [file, id] of [['pl','plName'],['bulk','bTitle'],['ai','aiTitle'],['copy','cpTitle'],['admock','mkTitle'],['bid','bidTitle']]) {
+  // 입찰 조정은 파일을 그 자리에서 검증하며 이름 있는 프로젝트를 저장하지 않아요.
+  for (const [file, id] of [['pl','plName'],['bulk','bTitle'],['ai','aiTitle'],['copy','cpTitle'],['admock','mkTitle']]) {
     ok(fs.readFileSync(path.join(TMP, 'public', file + '.js'), 'utf8').includes("WorkTitle.field('" + id + "')"));
     ok(field(id).includes('for="' + id + '"'));
   }
@@ -475,73 +476,24 @@ await test('순위 추적 제목: 비우면 날짜, 기존 이름과 직접 입�
   ok(/^\d{4} \d{2}:\d{2}$/.test(cleanTracker(b).name));
   eq(cleanTracker(b,{name:'기존 추적'}).name,'기존 추적');eq(cleanTracker({...b,name:' 직접 지정 '}).name,'직접 지정');
 });
-// ---------------------------------------------------------------- 입찰 검토 / 네이버 원본 CSV
-{
-  const B = (await import(pathToFileURL(path.join(TMP, 'public', 'bid-rules.js')).href)).default;
-  const id=i=>'nkw-a001-01-'+String(i).padStart(15,'0');
-  const cfg={group:'검증그룹',device:'mo',cpa:'6000',scopeOK:true,from:'2026-11-17',to:'2026-11-19',nFrom:'2026-11-17',nTo:'2026-11-19',download:'2026-11-20',pFrom:'2026-11-14',pTo:'2026-11-16'};
-  const today='2026-11-24';
-  const dHead=['ROAS','순위','그룹','추정 실적','신청하기','비용(VAT별도/마크업 포함)','노출','순방문','클릭'];
-  const nHead=['상태','키워드 ID','수정시각','입찰가','키워드','클릭수','입찰가 유형'];
-  const dData=[dHead,[0,1,'검증그룹','-', '-',36500,470,110,130],[0,1,'하향대상','-', '-',20000,180,16,60],[3,3,'상향대상',24000,4,8000,150,28,40],[2,2,'유지대상',17000,3,8500,140,18,30],[0,1,'총합계','-', '-',36500,470,110,130]];
-  const nData=[nHead,['노출가능',id(1),'2026-11-10T13:00:00+09:00',500,'하향대상',23,'키워드'],['노출가능',id(2),'2026-11-10',640,'상향대상',40,'키워드'],['노출가능',id(3),'2026-11-10',360,'유지대상',30,'키워드'],['노출가능',id(4),'2026-11-10',320,'성과없음',0,'키워드']];
-  const previous=B.parseSheet([dHead,[2,1,'상향대상',24000,4,10000,210,40,54]],'daily').rows;
-  const daily=B.parseSheet(dData,'daily',cfg.group).rows, naver=B.parseSheet(nData,'naver').rows;
-  const run=(over={},ns=naver,ds=daily,prev=previous)=>B.evaluate({daily:ds,naver:ns,previous:prev,settings:{...cfg,...over}},today);
-  await test('입찰: 재배열한 머리글·합계 제거, 신청 대시 0, CPA·순위·상하향',()=>{
-    const a=run(); eq(a.matched,3);eq(a.naverOnly.length,1);eq(a.discrep,1);eq(a.rows.map(x=>[x.state,x.bid??null]),[['down',450],['up',670],['keep',null]]);
-    eq(a.rows[0].roas,0);eq(a.rows[0].d.conv,0);eq(a.rows[1].cpa,2000);eq(a.rows[1].allowed,600);eq(run({},naver,daily,[]).rows[1].state,'keep');
-  });
-  await test('입찰: 기간·날짜·최근 수정·중복·미집계·노출 제한 가드',()=>{
-    for(const o of [{to:'2026-11-16'},{cpa:''},{scopeOK:false},{download:'2026-11-18'},{from:'2026-11-31'},{device:''},{download:'2026-11-26'}]) ok(run(o).rows.every(r=>r.state==='hold'));
-    for(const n of [{modified:'2026-11-17T23:59:00+09:00'},{modified:''},{status:'중지: 키워드 노출 제한'},{type:'기본'}]) eq(run({},[{...naver[0],...n},...naver.slice(1)]).rows[0].state,'hold');
-    eq(run({},[...naver,{...naver[0],id:id(9)}]).rows[0].state,'hold');
-    eq(run({},naver,[{...daily[0],conv:null},...daily.slice(1)]).rows[0].state,'hold');
-    eq(run({pFrom:'2026-11-15'}).rows[1].state,'up');
-    eq(run({pTo:'2026-11-17'}).rows[1].state,'keep');
-    eq(run({},[{...naver[0],bid:70},...naver.slice(1)]).rows[0].state,'keep');
-    ok(B.period({...cfg,from:'2026-11-12',to:'2026-11-15',nFrom:'2026-11-12',nTo:'2026-11-15',download:'2026-11-16'},today).errors.some(x=>x.includes('7일')));
-  });
-  await test('입찰: 7일 대 14일, 네이버 기간 독립, 일평균과 실제 표본 분리',()=>{
-    const ns=naver.map(n=>({...n,modified:'2026.11.1. 오전 9:00',clicks:9999}));
-    const opts={from:'2026-11-13',nFrom:'2026-10-22',nTo:'2026-11-19',pFrom:'2026-10-30',pTo:'2026-11-12'};
-    const daily2=daily.map((d,i)=>i===1?{...d,imp:140,value:null}:d);
-    const prev=previous.map(d=>({...d,imp:280,clicks:80,conv:8,cost:16000}));
-    const a=run(opts,ns,daily2,prev); eq([a.p.dailyDays,a.p.priorDays,a.p.naverDays],[7,14,29]);eq(a.p.errors,[]);eq(a.discrep,0);
-    eq(a.rows.map(r=>r.state),['down','up','keep']);eq(a.rows[1].cpa,2000);eq(a.rows[1].roas,null);
-    eq(a.rows[1].dailyAverage.imp,{before:20,after:20});eq(a.rows[1].dailyAverage.conv,{before:8/14,after:4/7});eq(a.rows[1].notes.some(s=>s.includes('노출이')),false);
-    eq(run({...opts,nFrom:'',nTo:''},ns).rows[0].state,'down');
-    ok(run({...opts,nFrom:''},ns).p.exportErrors.length);
-    ok(run({...opts,download:'2026-11-18'},ns).p.exportErrors.length);
-    eq(run(opts,[{...ns[0],modified:''},...ns.slice(1)]).rows[0].holdCode,'modifiedUnknown');
-    eq(run({...opts,stableOK:true},[{...ns[0],modified:''},...ns.slice(1)]).rows[0].state,'down');
-    eq(run({...opts,stableOK:true},[{...ns[0],modified:'2026-11-12T17:00:00Z'},...ns.slice(1)]).rows[0].holdCode,'modified');
-    const minimal=B.parseSheet([['키워드','클릭수','총비용(VAT포함)','전환건수'],['검증',30,18000,0]],'daily');eq(minimal.rows[0].value,null);
-  });
-  await test('입찰 매칭 미리보기: 다른 파일·꼭 같은 ID·광고그룹 확인·표기 정리',()=>{
-    const no=B.matchPreview(daily,[{...naver[0],kw:'완전히다른키워드'}],cfg.group);
-    eq([no.matched,no.commonKeywords,no.dailyRows,no.naverRows],[0,0,3,1]);eq(no.counts,{absent:3});
-    const [d]=daily,[n]=naver;
-    const equal=B.matchPreview([{...d,kw:'하향 대상\u200b'}],[n],cfg.group);eq(equal.matched,1);
-    eq(B.matchPreview([{...d,kw:'하향-대상'}],[n]).matched,0);
-    const idDiff=B.matchPreview([{...d,id:id(99)}],[n]);eq(idDiff.counts,{idConflict:1});eq(idDiff.matched,0);
-    eq(B.matchPreview([{...d,id:n.id,kw:'다른키워드'}],[n]).counts,{keywordConflict:1});
-    eq(B.matchPreview([{...d,group:'다른 광고그룹'}],[{...n,group:'같은 그룹'}]).counts,{scope:1});
-    eq(B.matchPreview([d],[n,{...n,id:id(99)}]).counts,{naverDuplicate:1});
-    const double=B.matchPreview([d,{...d,id:n.id}],[n]);eq(double.counts,{dailyDuplicate:2});eq(double.matched,0);eq(double.naverOnly.length,1);
-    const ok=B.matchPreview(daily,naver,cfg.group);eq(run().matched,ok.matched);eq(ok.matched,3);
-    eq(B.parseSheet(dData,'daily',cfg.group).keywordColumn,'그룹');
-  });
-  await test('입찰: CSV 원본 538바이트 유지 · CP949 · 10,000행 분할과 중복 차단',()=>{
-    const t=fs.readFileSync(path.join(TMP,'public','ko_edit_keyword_bid_template.csv'));
-    const rows=Array.from({length:10001},(_,i)=>({id:id(i+1),kw:i===0?'롯데카드혜택':'키워드',gid:'',bid:450,before:500}));
-    const files=B.csvFiles(t,rows);eq(files.length,2);
-    for (const f of files) ok(Buffer.from(f.subarray(0,538)).equals(t));
-    const decode=f=>new TextDecoder('euc-kr',{fatal:true}).decode(f).split('\r\n');
-    eq(decode(files[0])[6],','+id(1)+',롯데카드혜택,450');eq(decode(files[0]).length,10007);eq(decode(files[1]).length,8);
-    for(const rows2 of [[rows[0],rows[0]],[{...rows[0],bid:451}],[{...rows[0],bid:500}]]) {let rejected=false;try{B.csvFiles(t,rows2);}catch{rejected=true;}ok(rejected);}
-  });
-}
+await test('입찰 RAW: 파워링크의 캠페인·그룹·키워드 읽기만 허용', async () => {
+  const s = await get('/api/bid-raw/campaigns');
+  eq(s.status, 200); eq(s.headers.get('cache-control'), 'no-store');
+  const {account,campaigns}=await s.json();
+  ok(typeof account==='string' && account.length>=16);
+  eq(campaigns.map(x=>x.id),['cmp-1']);
+  const prefix='/api/bid-raw/';
+  const groups=await (await get(prefix+'groups?'+new URLSearchParams({campaign:'cmp-1',account}))).json();
+  eq(groups.groups.map(g=>g.id),['grp-1']);
+  const query=new URLSearchParams({group:'grp-1',account});
+  const {rows}=await (await get(prefix+'keywords?'+query)).json();
+  eq(rows.map(r=>[r.gid,r.id,r.kw,r.bidMode,r.bid]),[['grp-1','nkw-1','운전자보험비교','group',null],['grp-1','nkw-2','운전자보험추천','keyword',3000]]);
+  ok((globalThis.__adCalls||[]).includes('GET /ncc/keywords'));
+  const count=globalThis.__adCalls.length;
+  eq((await post(prefix+'keywords?'+query,{bid:300})).status,405);
+  ok((await get(prefix+'keywords?group=grp-1&account=wrong')).status>=400);
+  eq(globalThis.__adCalls.length,count);
+});
 
 await test('입찰 트래킹: 다음 달 동일 일수 제안, ID 연결과 누락 구분', async () => {
   const T=(await import(pathToFileURL(path.join(TMP,'public','bid-track-rules.js')).href)).default;
@@ -582,24 +534,6 @@ await test('입찰 트래킹: 다음 달 동일 일수 제안, ID 연결과 누�
     const files=await fs.promises.readdir(path.join(dir,'bid-market'));eq(files.length,1);
   });
 }
-
-await test('입찰 수동 검토: 보류와 편집, CSV 보호 분리', async()=>{
-  const R=(await import(pathToFileURL(path.join(TMP,'public','bid-rules.js')).href)).default;
-  const n={kw:'검증키워드',kk:'검증키워드',id:'nkw-a001-01-000000000000001',gid:'grp-a001-01-000000000000001',group:'내광고그룹',bid:500,status:'노출가능',type:'키워드',modified:'2026-11-23'};
-  const d={kw:n.kw,kk:n.kk,id:n.id,gid:n.gid,group:n.group,clicks:80,cost:50000,conv:0};
-  const cfg={group:n.group,device:'mo',scopeOK:true,cpa:'6500',from:'2026-11-01',to:'2026-11-24',nFrom:'2026-11-01',nTo:'2026-11-24',download:'2026-11-24'};
-  const run=(daily=[d],naver=[n],settings=cfg)=>R.evaluate({daily,naver,settings},'2026-11-24');
-  const normal=run(),r=normal.rows[0];eq(r.holdCode,'modified');eq(R.finalBid(r,'450'),450);eq(normal.p.exportErrors,[]);
-  for(const v of ['','455','0','69','100010','4.5e2','450.0','500'])eq(R.finalBid(r,v),null);
-  eq(run([{...d,clicks:0,cost:0,conv:null}]).rows[0].holdCode,'noSample');eq(run([{...d,conv:null}]).rows[0].holdCode,'missingConversion');
-  for(const patch of [{cpa:''}]){const x=run([d],[n],{...cfg,...patch});eq(x.rows[0].holdCode,'settings');eq(x.p.exportErrors,[]);}
-  for(const patch of [{scopeOK:false},{nTo:'2026-11-01',download:'2026-11-02'}])ok(run([d],[n],{...cfg,...patch}).p.exportErrors.length>0);
-  ok(run([d],[{...n,gid:'grp-a001-01-000000000000002'}]).p.exportErrors.length>0);
-  for(const ns of [[n,{...n}],[{...n,status:'중지'}],[{...n,bid:455}],[{...n,type:'기본'}]])eq(R.finalBid(run([d],ns).rows[0],'450'),null);
-  const bytes=fs.readFileSync(path.join(TMP,'public','ko_edit_keyword_bid_template.csv'));
-  const csv=R.csvFiles(bytes,[{id:n.id,gid:n.gid,kw:n.kw,bid:R.finalBid(r,'450'),before:n.bid}])[0];
-  ok(Buffer.from(csv).subarray(0,bytes.length).equals(bytes));ok(new TextDecoder('euc-kr',{fatal:true}).decode(csv).includes('검증키워드,450\r\n'));
-});
 
 await test('입찰 진단: 근거 먼저 표시, 선택 모델만 실행하고 대체 모델 호출 금지',async()=>{
   const local={Origin:'http://localhost:'+PORT};

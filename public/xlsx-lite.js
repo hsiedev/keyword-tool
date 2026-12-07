@@ -54,7 +54,7 @@
   const xml = (s) => new DOMParser().parseFromString(s, 'application/xml');
   const byTag = (node, tag) => [...node.getElementsByTagName('*')].filter((e) => e.localName === tag);
 
-  async function readXlsx(buf, raw = false) {
+  async function readXlsx(buf, raw = false, rejectFormulas = false) {
     const z = await unzip(buf);
     const wb = xml(await z.text('xl/workbook.xml'));
     const relsTxt = await z.text('xl/_rels/workbook.xml.rels');
@@ -74,6 +74,7 @@
         const r = [];
         let auto = 0;
         for (const c of byTag(row, 'c')) {
+          if (rejectFormulas && byTag(c, 'f').length) throw new Error(`‘${s.getAttribute('name')}’ 시트 ${c.getAttribute('r') || ''}에 수식이 있어요. 계산한 값을 붙여넣어 저장한 뒤 넣어 주세요.`);
           let ci = colIndex(c.getAttribute('r'));
           if (ci < 0) ci = auto;
           auto = ci + 1;
@@ -119,10 +120,10 @@
     return rows;
   }
 
-  async function readFile(file, { raw = false, buffer, csvHeader } = {}) {
+  async function readFile(file, { raw = false, buffer, csvHeader, rejectFormulas = false } = {}) {
     const buf = buffer || await file.arrayBuffer();
     const name = file.name.toLowerCase();
-    if (name.endsWith('.xlsx') || name.endsWith('.xlsm')) return readXlsx(buf, raw);
+    if (name.endsWith('.xlsx') || name.endsWith('.xlsm')) return readXlsx(buf, raw, rejectFormulas);
     if (name.endsWith('.xls')) throw new Error('예전 .xls 형식은 읽을 수 없어요. 엑셀에서 "다른 이름으로 저장 > Excel 통합 문서(.xlsx)"로 저장해 주세요.');
     if (name.endsWith('.txt')) {
       // 메모장 파일: 줄바꿈, 쉼표, 탭 어느 것으로 구분해도 키워드 하나씩 한 열로 읽음

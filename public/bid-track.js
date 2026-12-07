@@ -8,15 +8,15 @@
   const ratio=(a,b)=>a!=null&&b>0?a/b:null;
   const pct=x=>x==null?'—':n(100*x,1)+'%';
   const signed=x=>(x>0?'+':x<0?'−':'')+n(Math.abs(x));
-  async function api(id,body){
-    const r=await fetch('/api/bid-tracking'+(id?'?id='+encodeURIComponent(id):''),body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({snapshot:body})}:{cache:'no-store'});
+  async function api(id){
+    const r=await fetch('/api/bid-tracking'+(id?'?id='+encodeURIComponent(id):''),{cache:'no-store'});
     if(r.status===404 && !r.headers.get('content-type')?.includes('json'))throw Error('서버를 다시 시작해야 트래킹을 쓸 수 있어요. 상단 안내의 [서버 다시 시작]을 눌러 주세요.');
     const j=await r.json();if(!r.ok)throw Error(j.error||'트래킹 저장소를 열지 못했어요.');return j;
   }
   const label=m=>m.from+' ~ '+m.to+' · '+m.title+' · '+new Date(m.at).toLocaleString('ko-KR',{timeZone:'Asia/Seoul',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})+' 저장';
-  function mount(target,{capture,flash}){
+  function mount(target){
     target.innerHTML='<section class="sec"><h2>입찰가 트래킹</h2><p class="muted">검토 내역과 별개로, 이 PC에 저장한 당시의 성과와 입찰가를 비교해요.</p><div class="card"><div class="bid-fields"><label>기준 기록<select class="inp" id="btBase"></select></label><label>비교 기록<select class="inp" id="btOther"></select></label></div><p id="btHint" class="muted"></p><div class="bid-tools"><button class="btn pri" id="btCompare" type="button">기간 비교</button><button class="btn" id="btReload" type="button">기록 새로고침</button></div><p id="btMsg" role="status"></p></div><div class="hidden" id="btResult"><div class="bid-tools"><label>보기 <select class="hsel" id="btFilter"><option value="">전체</option><option value="up">입찰가 상승</option><option value="down">입찰가 하락</option><option value="roasUp">추정 ROAS 상승</option><option value="roasDown">추정 ROAS 하락</option><option value="new">기준 파일에 없음</option><option value="absent">비교 파일에 없음</option><option value="unknown">ID 미확인</option></select></label><label>키워드 <input class="inp" type="search" id="btSearch"></label></div><p id="btSummary" class="muted"></p><div id="btRows"></div><div class="bid-tools" id="btPages"><button class="btn sm" id="btBack" type="button">이전</button><span id="btPage"></span><button class="btn sm" id="btNext" type="button">다음</button></div></div></section>';
-    let list=[], result=null, pg=0, rev=0, busy=false;
+    let list=[], result=null, pg=0, rev=0;
     const msg=s=>{$('btMsg').textContent=s;};
     function clear(){rev++;result=null;pg=0;$('btResult').classList.add('hidden');}
     function opts(sel,rows,prefer){sel.replaceChildren(new Option('선택', ''),...rows.map(m=>new Option(label(m),m.id)));sel.value=rows.some(x=>x.id===prefer)?prefer:'';}
@@ -29,7 +29,7 @@
     }
     async function refresh(prefer){
       const prev=$('btBase').value, other=$('btOther').value;
-      try{const rr=await api();list=rr.list;opts($('btBase'),list,prefer||prev||list[0]?.id);choose(other);msg(rr.broken?'읽지 못한 기록 '+rr.broken+'개를 제외했어요.':list.length?'':'저장 기록이 없어요. 입찰 조정 결과에서 [트래킹에 저장]을 눌러 주세요.');}
+      try{const rr=await api();list=rr.list;opts($('btBase'),list,prefer||prev||list[0]?.id);choose(other);msg(rr.broken?'읽지 못한 기록 '+rr.broken+'개를 제외했어요.':list.length?'':'이 PC에 저장된 이전 입찰가 트래킹 기록이 없어요.');}
       catch(e){msg(e.message);}
     }
     $('btBase').onchange=()=>choose('');$('btOther').onchange=()=>{clear();$('btCompare').disabled=!$('btOther').value;};$('btReload').onclick=()=>refresh();$('btCompare').disabled=true;
@@ -62,7 +62,7 @@
       $('btPages').classList.toggle('hidden',max===1);$('btPage').textContent=(pg+1)+' / '+max;$('btBack').disabled=pg===0;$('btNext').disabled=pg+1>=max;
     }
     $('btFilter').onchange=$('btSearch').oninput=()=>{pg=0;paint();};$('btBack').onclick=()=>{pg--;paint();};$('btNext').onclick=()=>{pg++;paint();};
-    return {refresh,async save(btn){if(busy)return;busy=true;btn.disabled=true;try{const {meta}=await api('',capture());flash('트래킹에 '+n(meta.count)+'행을 저장했어요.');await refresh(meta.id);}catch(e){flash(e.message,true);}finally{busy=false;btn.disabled=false;}}};
+    return {refresh};
   }
   window.BidTracking={mount};
 })();

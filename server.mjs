@@ -1,6 +1,7 @@
 import { createTrendQuery } from './search-trend-query.mjs';
 import { createBidDiagnosis } from './bid-diagnosis.mjs';
 import { createBidTracking } from './bid-tracking.mjs';
+import { createBidRaw } from './bid-raw.mjs';
 // 로컬 키워드 분석기 서버 (외부 패키지 없이 Node.js 18+ 에서 실행)
 // 실행: node server.mjs  ->  http://localhost:8787
 
@@ -173,7 +174,7 @@ const ymd = (d) => d.toISOString().slice(0, 10);
 const addDays = (d, n) => new Date(d.getTime() + n * 86400e3);
 
 // ---------------------------------------------------------------- 네이버 검색광고 API
-async function adRequest(method, uri, { query, body, signal } = {}) {
+async function adRequest(method, uri, { query, body, signal, retryRateLimit = true } = {}) {
   assertAdAllowed(method, uri); // 읽기·예상치 호출만 (광고 켜기/끄기·입찰가 변경 등은 네트워크로 보내기 전에 차단)
   const url = 'https://api.searchad.naver.com' + uri + (query ? '?' + new URLSearchParams(query) : '');
   for (let attempt = 0; attempt < 4; attempt++) {
@@ -191,6 +192,10 @@ async function adRequest(method, uri, { query, body, signal } = {}) {
       body: body ? JSON.stringify(body) : undefined,
       signal,
     });
+    if (!res.ok && !retryRateLimit) {
+      await res.body?.cancel().catch(() => {});
+      throw Object.assign(new Error('검색광고 API 조회 실패'), {status: res.status});
+    }
     if (res.status === 429) { await sleep(800 * (attempt + 1)); continue; }
     const text = await res.text();
     if (!res.ok) throw new Error(`검색광고 API 오류 ${res.status}: ${text.slice(0, 200)}`);
@@ -198,6 +203,8 @@ async function adRequest(method, uri, { query, body, signal } = {}) {
   }
   throw new Error('검색광고 API 호출 한도 초과 (잠시 후 다시 시도)');
 }
+
+const BID_RAW = createBidRaw({adRequest, accountId: () => hasAd() ? config.adCustomerId : null});
 
 const normKw = (s) => String(s).replace(/\s+/g, '').toUpperCase();
 const cnt = (v) => (typeof v === 'number' ? v : String(v).includes('<') ? 5 : Number(v) || 0);
@@ -1731,7 +1738,7 @@ function guard(req, u) {
 }
 
 // ---------------------------------------------------------------- 버전: 서버 코드가 바뀌었는지 (다시 시작 필요 여부)
-const SERVER_FILES = ['server.mjs', 'search-trend.mjs', 'search-trend-query.mjs', 'source-catalog.mjs', 'local-backup.mjs', 'ad-guard.mjs', 'powerlink-search-guard.mjs', 'powerlink-track.mjs', 'track-report.mjs', 'bid-tracking.mjs', 'bid-diagnosis.mjs', 'public/bid-track-rules.js', 'ai-cli.mjs', 'github-sync.mjs', 'sections.mjs', 'settings-defaults.mjs', 'copy-core.mjs', 'public/copy-spec.js', 'google-core.mjs', 'powerlink-core.mjs', 'powerlink-compare.mjs', 'public/pl-columns.js', 'public/work-title.js', 'ai-persona.mjs', 'ai-data.mjs', 'public/ai-brief.js'];
+const SERVER_FILES = ['server.mjs', 'search-trend.mjs', 'search-trend-query.mjs', 'source-catalog.mjs', 'local-backup.mjs', 'ad-guard.mjs', 'powerlink-search-guard.mjs', 'powerlink-track.mjs', 'track-report.mjs', 'bid-tracking.mjs', 'bid-diagnosis.mjs', 'bid-raw.mjs', 'public/bid-track-rules.js', 'ai-cli.mjs', 'github-sync.mjs', 'sections.mjs', 'settings-defaults.mjs', 'copy-core.mjs', 'public/copy-spec.js', 'google-core.mjs', 'powerlink-core.mjs', 'powerlink-compare.mjs', 'public/pl-columns.js', 'public/work-title.js', 'ai-persona.mjs', 'ai-data.mjs', 'public/ai-brief.js'];
 const codeHash = () => {
   const h = crypto.createHash('sha1');
   for (const f of SERVER_FILES) { try { h.update(fs.readFileSync(path.join(__dirname, f))); } catch {} }
@@ -1767,6 +1774,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (['/api/bid-diagnosis','/api/bid-diagnosis/explain'].includes(u.pathname)) return await BID_DIAG(req,res,u,readBody,send);
     if (u.pathname === '/api/bid-tracking') return await TRACK(req, res, u, readBody, send);
+    if (u.pathname.startsWith('/api/bid-raw/')) return await BID_RAW(req, res, u, send);
     if (u.pathname === '/api/pl/track' || u.pathname.startsWith('/api/pl/track/')) return TRK.handle(req, res, u, readBody, send);
     if (u.pathname.startsWith('/api/pl/')) return PL.handle(req, res, u, readBody, send);
     if (u.pathname === '/api/suggest') {

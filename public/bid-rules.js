@@ -1,249 +1,208 @@
-// Local Powerlink bid review: source mapping, decision rules, and Naver CSV.
-(() => {
+// 입찰 변경 목록과 네이버 RAW의 1:1 연결. 성과 분석이나 입찰가 계산은 하지 않아요.
+(function () {
+  'use strict';
+  const MIN_BID = 70, MAX_BID = 100000, BID_STEP = 10, MAX_CSV_ROWS = 10000;
+  const BID_HELP = '새 입찰가는 70~100,000원, 10원 단위로 입력해 주세요.';
+  const header = v => String(v ?? '').replace(/^\ufeff/, '').replace(/[（(].*$/, '').replace(/[\s_-]/g, '').toLowerCase();
   const text = v => String(v ?? '').trim();
-  const key = v => text(v).normalize('NFKC').toLowerCase().replace(/[\s\u200b\u2060\ufeff]+/g, '');
-  const head = v => key(v).replace(/[\p{P}\p{S}]/gu, '');
-  const defs = {
-    daily: { kw:['키워드','검색키워드','그룹'], id:['키워드ID'], gid:['광고그룹ID'], group:['광고그룹','광고그룹명'], imp:['노출','노출수'], clicks:['클릭','클릭수'], cost:['비용(VAT별도/마크업 포함)','비용','광고비','총비용(VAT포함)','총비용(VAT별도)','총비용'], visits:['순방문','순방문수'], conv:['신청하기','신청수','신청건수','전환수','전환건수','전환'], value:['추정 실적','추정 전환가치','전환가치'], rank:['순위','평균노출순위'], roas:['ROAS','ROAS(%)'] },
-    naver: { kw:['키워드'], id:['키워드ID','키워드 ID (필수)'], gid:['광고그룹ID','광고그룹ID (선택)'], group:['광고그룹','광고그룹명'], bid:['입찰가','키워드입찰가'], type:['입찰가 유형','입찰가유형'], status:['상태','키워드 상태'], modified:['수정시각','수정일시','최종수정시각'], imp:['노출','노출수'], clicks:['클릭','클릭수'], rank:['평균노출순위'], pc:['PC통검평균노출순위'], mo:['모바일통검평균노출순위'], quality:['광고 연관지수'], expected:['클릭 기대지수'] }
+  const key = v => text(v).normalize('NFC').replace(/\s+/g, '').toLowerCase();
+  const has = v => text(v) !== '';
+  const gidOk = v => typeof v === 'string' && v.length <= 128 && /^grp-[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$/.test(v);
+  const idOk = v => typeof v === 'string' && v.length <= 128 && /^nkw-[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$/.test(v);
+  const literalKw = v => typeof v === 'string' && !!key(v) && !/[\x00-\x1f\x7f\ufffd]/.test(v);
+  const outputKw = v => literalKw(v) && !/^[=+@-]/.test(v.trimStart());
+  const KW = ['키워드', '등록키워드', '키워드명', 'keyword'];
+  const GID = ['광고그룹id', '광고그룹고유id', 'nccadgroupid', 'adgroupid'];
+  const ID = ['키워드id', '키워드고유id', 'ncckeywordid', 'keywordid'];
+  const NEW_BID = ['변경입찰가', '새입찰가', '조정입찰가', 'newbid'];
+  const rawNames = {gid:GID, id:ID, kw:KW};
+  const matches = (r, names) => Array.from(r ?? []).flatMap((v, i) => names.includes(header(v)) ? [i] : []);
+  const any = r => r?.some(has);
+  function index(r, names, label) {
+    const cells = matches(r, names);
+    if (cells.length > 1) throw Error(`${label} 열이 여러 개예요. 쓸 열 하나만 남겨 주세요.`);
+    return cells[0] ?? -1;
+  }
+  function isRawHeader(row) { return Object.values(rawNames).every(a => matches(row, a).length > 0); }
+  const parseBid = v => {
+    const s = text(v);
+    if (!/^\d+$/.test(s)) return null;
+    const n = Number(s);
+    return n >= MIN_BID && n <= MAX_BID && n % BID_STEP === 0 ? n : null;
   };
-  const req={daily:['kw','clicks','cost','conv'], naver:['kw','id','bid','status']};
-  function header(row, kind) {
-    const cols = row.map(head), found = {};
-    for (const [k, labels] of Object.entries(defs[kind])) {
-      if (k==='cost' && cols.includes(head('총비용(VAT포함)')) && cols.includes(head('총비용(VAT별도)')) && !labels.slice(0,3).some(label=>cols.includes(head(label)))) { found[k]=-1; continue; }
-      for (const alias of new Set(labels.map(head))) {
-        const hits = cols.flatMap((c,i) => c === alias && c ? [i] : []);
-        if (!hits.length) continue;
-        found[k] = hits.length === 1 ? hits[0] : -1;
-        break;
-      }
+  function observedBid(v) {
+    // RAW의 표시용 천 단위 쉼표/원만 인정해요. 소수나 불완전한 금액은 미확인이에요.
+    const s = text(v).replace(/\s*원$/, '');
+    if (!/^(?:\d+|\d{1,3}(?:,\d{3})+)$/.test(s)) return null;
+    const n = Number(s.replace(/,/g, ''));
+    return Number.isSafeInteger(n) && n > 0 ? n : null;
+  }
+  function rawBid(r) { return typeof r?.bid === 'number' && Number.isSafeInteger(r.bid) && r.bid > 0 ? r.bid : null; }
+
+  function parseTargets(rows) {
+    const at = rows.findIndex(any);
+    if (at < 0) throw Error('키워드가 있는 행이 없어요.');
+    const h = rows[at], kw = index(h, KW, '키워드'), withHeader = kw >= 0;
+    const gid = withHeader ? index(h, GID, '광고그룹ID') : -1;
+    const id = withHeader ? index(h, ID, '키워드ID') : -1;
+    const bid = withHeader ? index(h, NEW_BID, '변경 입찰가') : -1;
+    const result = [];
+    for (let i = at + Number(withHeader); i < rows.length; i++) {
+      const r = rows[i];
+      if (!any(r)) continue;
+      if (!withHeader && r.slice(1).some(has)) throw Error('열이 여러 개면 첫 줄에 ‘키워드’ 머리글을 넣어 주세요. 새 입찰가를 가져오려면 ‘변경입찰가’ 열을 사용해 주세요.');
+      const w = r[withHeader ? kw : 0];
+      result.push({ line:i+1, kw:text(w), id:text(r[id]), gid:text(r[gid]), bid:text(r[bid]), ...(typeof w === 'number' ? {inputError:'숫자로 저장된 키워드예요. 원문을 확인해 텍스트로 저장해 주세요.'} : {}) });
     }
-    return req[kind].every(k => Object.hasOwn(found,k)) ? found : null;
+    if (!result.length) throw Error('키워드가 있는 행이 없어요.');
+    return result;
   }
-  const dash = s => /^[-–—]$/.test(text(s));
-  function num(v) {
-    const s = text(v).replace(/[\s,₩]/g,'').replace(/원$/,'');
-    if (!/^\d+(?:\.\d+)?$/.test(s)) return null;
-    const n = Number(s); return Number.isFinite(n) ? n : null;
+  function parseTargetText(source) {
+    const rows = String(source ?? '').replace(/^\ufeff/, '').split(/\r\n|\r|\n/).map(s => [s]);
+    return parseTargets(rows);
   }
-  const metric = v => dash(v) ? 0 : num(v);
-  function parseSheet(rows, kind, scope = '') {
-    const hi = rows.findIndex(r => header(r,kind));
-    if (hi === -1) return null;
-    const h = header(rows[hi],kind);
-    if (Object.values(h).includes(-1)) throw Error('같은 의미의 머리글이 한 줄에 반복돼요. 중복 열을 정리해 주세요.');
-    const out=[]; let skipped=0;
-    for (let i=hi+1;i<rows.length;i++) {
-      const r=rows[i], v=k=>r[h[k]], kw=text(v('kw')), kk=key(kw), id=text(v('id')), gid=text(v('gid')), group=text(v('group'));
-      if (!kw || /^(?:총합계|전체합계|소계|합계|전체|총계|총합|total|subtotal|grandtotal|키워드[\d,]+개결과)$/.test(kk)
-          || (kind==='daily' && !id && scope && kk===key(scope))
-          || (kind==='daily' && !id && kw===group && group)) { if(kw)skipped++; continue; }
-      if (kind==='daily') {
-        const clicks=metric(v('clicks')), cost=metric(v('cost'));
-        const conv=metric(v('conv')), value=num(v('value')) ?? (dash(v('value')) && conv===0 ? 0 : null);
-        out.push({kw,kk,id,gid,group,line:i+1,imp:metric(v('imp')),clicks,cost,conv,value,visits:metric(v('visits')),rank:num(v('rank')) || null});
-      } else {
-        out.push({kw,kk,id,gid,group,line:i+1,bid:num(v('bid')),type:text(v('type')), status:text(v('status')),modified:text(v('modified')),imp:metric(v('imp')),clicks:metric(v('clicks')),rank:num(v('rank')) || null, pc:num(v('pc')) || null,mo:num(v('mo')) || null,quality:num(v('quality')),expected:num(v('expected'))});
-      }
+  function parseRaw(rows) {
+    const at = rows.slice(0, 50).findIndex(isRawHeader);
+    if (at < 0) throw Error('네이버 광고다운로드 원본에서 ‘광고그룹ID · 키워드ID · 키워드’ 열을 찾지 못했어요.');
+    if (rows.slice(0, at).some(r => r?.some(v => /7\s*행부터\s*입력값/.test(text(v))))) throw Error('수정용 양식이 아닌 네이버 광고다운로드 원본을 넣어 주세요.');
+    const h = rows[at];
+    const col = (names, label) => index(h, names, label);
+    const gid = col(GID, '광고그룹ID'), id = col(ID, '키워드ID'), kw = col(KW, '키워드');
+    const group = col(['광고그룹명', '광고그룹', 'adgroupname'], '광고그룹명');
+    const campaign = col(['캠페인명', '캠페인', 'campaignname'], '캠페인명');
+    const amount = col(['입찰가', '현재입찰가'], '현재 입찰가');
+    const keywordBid = col(['키워드입찰가'], '키워드 입찰가');
+    const normalBid = col(['기본입찰가', '광고그룹입찰가'], '그룹 기본 입찰가');
+    const type = col(['입찰가유형', '입찰유형', '기본입찰가사용', 'usegroupbidamt'], '입찰가 유형');
+    const parsed = [];
+    for (let i = at + 1; i < rows.length; i++) {
+      const r = rows[i];
+      if (!any(r)) continue;
+      const w = r[kw], a = text(r[gid]), b = text(r[id]);
+      if (!a && !b && /^(총합계|전체합계|합계)$/.test(text(w).replace(/\s+/g, ''))) continue;
+      if (!gidOk(a) || !idOk(b) || !literalKw(w)) throw Error(`네이버 RAW ${i + 1}행의 광고그룹ID·키워드ID·키워드를 확인해 주세요. 일부 행을 빼고 매칭하지 않아요.`);
+      const value = header(r[type]);
+      const bidMode = /^(그룹|기본|기본입찰가|그룹입찰가|광고그룹입찰가|true|y|사용)$/.test(value) ? 'group' : /^(키워드|키워드입찰가|개별|false|n|미사용)$/.test(value) ? 'keyword' : '';
+      const current = observedBid(r[amount]) ?? (bidMode === 'group' ? observedBid(r[normalBid]) : bidMode === 'keyword' || (type < 0 && normalBid < 0) ? observedBid(r[keywordBid]) : null);
+      parsed.push({line:i+1,gid:a,id:b,kw:w,group:text(r[group]),campaign:text(r[campaign]),bid:current,bidMode});
     }
-    return {rows:out,skipped,keywordColumn:text(rows[hi][h.kw])};
+    if (!parsed.length) throw Error('네이버 RAW에 키워드 데이터가 없어요.');
+    return parsed;
   }
-  function iso(value) {
-    const s=text(value);
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return '';
-    const d=new Date(s+'T00:00:00Z');
-    return !Number.isNaN(+d) && d.toISOString().slice(0,10)===s ? s : '';
+
+  function groupIndex(rows, fn) {
+    const out = new Map();
+    for (const row of rows) {
+      const k = fn(row);
+      if (!k) continue;
+      if (!out.has(k)) out.set(k, []);
+      out.get(k).push(row);
+    }
+    return out;
   }
-  const dayKst = (d = new Date()) => new Date(+d + 9*3600000).toISOString().slice(0,10);
-  const days=(a,b)=>(Date.parse(a)-Date.parse(b))/86400000;
-  const duration=(a,b)=>a&&b&&a<=b?days(b,a)+1:0;
-  function modDay(value) {
-    const s=text(value);
-    // Explicit timestamps map to KST; local spreadsheet dates are already KST.
-    if (/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})$/i.test(s) && iso(s.slice(0,10)) && Number.isFinite(Date.parse(s))) return dayKst(new Date(s));
-    const m=/^(\d{4})\s*[-./년]\s*(\d{1,2})\s*[-./월]\s*(\d{1,2})(?=$|[\s.T일])/.exec(s);
-    if(m && !/(?:Z|[+-]\d{2}:?\d{2})$/i.test(s))return iso(m[1]+'-'+m[2].padStart(2,'0')+'-'+m[3].padStart(2,'0'));
-    if(/^\d{8}$/.test(s))return iso(s.slice(0,4)+'-'+s.slice(4,6)+'-'+s.slice(6));
-    const excel=num(s);
-    return excel>=20000 && excel<=100000 ? new Date(Date.UTC(1899,11,30)+Math.floor(excel)*86400000).toISOString().slice(0,10) : '';
-  }
-  const perDay=(v,n)=>Number.isFinite(v)&&v>=0&&n>0?v/n:null;
-  function period(s, today=dayKst()) {
-    const start=iso(s.from), end=iso(s.to), nf=iso(s.nFrom), nt=iso(s.nTo), dl=iso(s.download);
-    const dailyDays=end<=today?duration(start,end):0, naverDays=nt<=today?duration(nf,nt):0;
-    const naverEntered=Boolean(text(s.nFrom)||text(s.nTo));
-    const same=Boolean(dailyDays&&naverDays&&start===nf&&end===nt);
-    const prev0=iso(s.pFrom), prev1=iso(s.pTo), priorDays=duration(prev0,prev1);
-    const before=Boolean(dailyDays&&priorDays&&prev1<start);
-    const errors=[], exportErrors=[];
-    const both=message=>{errors.push(message);exportErrors.push(message);};
-    if(!text(s.group)||!['pc','mo','both'].includes(s.device)||!s.scopeOK) both('같은 광고그룹·기기에서 내려받은 자료인지 확인해 주세요.');
-    if(!(num(s.cpa)>0)) errors.push('목표 CPA를 입력해 주세요.');
-    if(!dailyDays) both('데일리 성과 시작일·종료일을 확인해 주세요.');
-    if(naverEntered&&!naverDays) both('네이버 조회 기간을 둘 다 올바르게 입력하거나, 조회 기간을 모르면 두 칸을 비워 주세요.');
-    if(!dl || dl>today || (dailyDays&&dl<end) || (naverDays&&dl<nt)) both('네이버 파일 다운로드일은 데일리 종료일과 네이버 조회 종료일(입력 시) 이후여야 해요.');
-    else if(days(today,dl)>7) both('다운로드일이 7일보다 오래됐어요. 최신 입찰가 파일로 바꿔 주세요.');
-    return {same,before,start,end,download:dl,dailyDays,naverDays,priorDays,naverEntered,errors,exportErrors};
-  }
-  const bidOK = n => Number.isInteger(n) && n>=70 && n<=100000 && n%10===0;
-  const idOK = (v,p) => new RegExp('^'+p+'-[a-zA-Z0-9]+(?:-[a-zA-Z0-9]+)+$').test(v);
-  function indexed(rows, k) {
-    const m=new Map(); for(const row of rows) if(row[k]) { const g=m.get(row[k])||[]; g.push(row); m.set(row[k],g); } return m;
-  }
-  const sameScope = (a,b) => (!a.gid || !b.gid || a.gid===b.gid) && (!a.group || !b.group || key(a.group)===key(b.group));
-  const matchReasons={
-    absent:'네이버 파일에 같은 키워드가 없어요.',
-    missingId:'데일리의 키워드 ID가 네이버 파일에 없어요.',
-    idConflict:'키워드 문구는 같지만 키워드 ID가 달라요.',
-    keywordConflict:'키워드 ID는 같지만 키워드 문구가 달라요.',
-    scope:'두 행의 광고그룹이 달라요.',
-    dailyDuplicate:'데일리의 키워드 또는 ID가 중복돼요.',
-    naverDuplicate:'네이버 파일의 키워드 또는 ID가 중복돼요.',
-    collision:'같은 네이버 행에 여러 데일리 행이 연결돼요.'
-  };
-  const excludeSubtotal=(rows,scope)=>rows.filter(r=>r.id || r.kk!==key(scope));
-  function matchPreview(daily,n,scope='') {
-    const refresh=r=>{const kk=key(r.kw);return r.kk===kk?r:{...r,kk};};
-    const d=excludeSubtotal(daily.map(refresh),scope);n=n.map(refresh);
-    const byId=indexed(n,'id'), byKw=indexed(n,'kk'), did=indexed(d,'id'), dkw=indexed(d,'kk');
-    const reject=(d,code,related=[])=>({d,code,issue:matchReasons[code],related:related.slice(0,3)});
-    const mixed=new Set([...dkw].filter(([,rows])=>rows.length>1&&rows.some(r=>!r.id)).map(([k])=>k));
-    const matches=d.map(x=>{
-      const names=byKw.get(x.kk)||[];
-      if(mixed.has(x.kk) || (x.id && did.get(x.id)?.length>1)) return reject(x,'dailyDuplicate');
-      const all=x.id ? byId.get(x.id)||[] : names;
-      if(!all.length){
-        if(!x.id)return reject(x,'absent');
-        const sameGroup=names.filter(y=>sameScope(x,y));
-        return sameGroup.length?reject(x,'idConflict',sameGroup):reject(x,names.length?'scope':'missingId',names);
+  function match(targets, raw) {
+    const words = groupIndex(raw, r => key(r.kw)), ids = groupIndex(raw, r => r.id);
+    const results = targets.map((target, index) => {
+      const result = (status, message, candidates = [], row = null) => ({index,target,status,message,candidates,raw:row});
+      if (target.inputError || !literalKw(target.kw)) return result('invalid', target.inputError || '입력 파일의 키워드가 비었거나 올바르지 않아요.');
+      if ((target.gid && !gidOk(target.gid)) || (target.id && !idOk(target.id))) return result('invalid', '입력 파일의 광고그룹ID 또는 키워드ID 형식이 달라요.');
+      const k = key(target.kw);
+      const sameWord = words.get(k) || [];
+      const candidates = target.id ? ids.get(target.id) || [] : target.gid ? sameWord.filter(r => r.gid === target.gid) : sameWord;
+      if (!candidates.length) {
+        if (sameWord.length) return result('conflict', '키워드는 있지만 입력한 광고그룹ID 또는 키워드ID와 일치하지 않아요.', sameWord);
+        return result('missing', '선택한 네이버 RAW에 일치하는 키워드가 없어요.');
       }
-      const cand=all.filter(y=>sameScope(x,y));
-      if(!cand.length)return reject(x,'scope',all);
-      if(cand.length!==1 || (cand[0].id && byId.get(cand[0].id)?.length!==1))return reject(x,'naverDuplicate',cand);
-      const y=cand[0];
-      if(x.kk!==y.kk)return reject(x,'keywordConflict',cand);
-      return {d:x,n:y};
+      if (candidates.length > 1) return result('ambiguous', target.id ? '같은 키워드ID가 RAW에 여러 번 있어요.' : 'RAW에 같은 키워드가 여러 건 있어요. 광고그룹을 좁히거나 파일에 키워드ID를 넣어 주세요.', candidates);
+      const [r] = candidates;
+      if (key(r.kw) !== k || (target.gid && target.gid !== r.gid)) return result('conflict', 'RAW의 키워드 또는 광고그룹ID가 입력 파일과 달라요.', candidates);
+      if (!gidOk(r.gid) || !idOk(r.id) || !outputKw(r.kw)) return result('invalid', '네이버 RAW의 광고그룹ID·키워드ID·키워드 중 CSV에 쓸 수 없는 값이 있어요.', candidates);
+      if (ids.get(r.id)?.length !== 1) return result('ambiguous', '같은 키워드ID가 RAW에 여러 번 있어요.', ids.get(r.id));
+      try { encode949(r.kw); } catch { return result('invalid', 'RAW의 키워드를 네이버 원본 CSV 인코딩(CP949)으로 저장할 수 없어요.', candidates); }
+      return result('matched', '광고그룹ID·키워드ID·키워드 일치', candidates, r);
     });
-    const hits=new Map();
-    for(const x of matches)if(x.n){const list=hits.get(x.n)||[];list.push(x);hits.set(x.n,list);}
-    for(const group of hits.values())if(group.length>1)for(const x of group){Object.assign(x,reject(x.d,'collision',[x.n]));delete x.n;}
-    const used=new Set(matches.filter(x=>x.n).map(x=>x.n));
-    const counts={};for(const x of matches)if(x.code)counts[x.code]=(counts[x.code]||0)+1;
-    return {matches, matched:used.size, dailyRows:d.length, naverRows:n.length, commonKeywords:[...dkw.keys()].filter(k=>byKw.has(k)).length,
-      counts, naverOnly:n.filter(x=>!used.has(x))};
+    const hits = groupIndex(results.filter(r => r.raw), r => r.raw.id);
+    return results.map(r => r.raw && hits.get(r.raw.id).length > 1 ? {...r,raw:null,status:'duplicate',message:'입력 목록에서 같은 네이버 키워드ID가 두 번 이상 선택됐어요. 중복 행을 제거해 주세요.'} : r);
   }
-  const ratio=(a,b)=>a!=null && b>0 ? a/b:null;
-  const pct=x=>Math.round(x*100)+'%';
-  const won=x=>Math.round(x).toLocaleString('ko-KR')+'원';
-  function evaluate({daily, naver, previous=[], settings}, today) {
-    const p=period(settings,today), target=num(settings.cpa), scope=key(settings.group);
-    const preview=matchPreview(daily,naver,scope), {matches,naverOnly}=preview;
-    const d=matches.map(x=>x.d), dPrev=excludeSubtotal(previous.map(r=>({...r,kk:key(r.kw)})),scope);
-    const multi=rows=>['gid','group'].some(k=>new Set(rows.map(x=>key(x[k])).filter(Boolean)).size>1);
-    const scopeBad=rows=>rows.some(x=>x.group && key(x.group)!==scope);
-    const currentGroups=new Set([...d,...naver].map(x=>key(x.gid)).filter(Boolean));
-    if(multi(d)||multi(naver)||currentGroups.size>1) p.exportErrors.push('현재 파일의 광고그룹이 여러 개이거나 서로 달라요. 같은 그룹의 자료를 넣어 주세요.');
-    if(scopeBad(d)||scopeBad(naver)) p.exportErrors.push('입력한 광고그룹 이름과 현재 파일의 그룹명이 달라요.');
-    if(multi(dPrev)||scopeBad(dPrev)||dPrev.some(x=>x.gid&&currentGroups.size&&!currentGroups.has(key(x.gid)))) {
-      p.before=false;
-      p.priorIssue='이전 파일의 광고그룹이 현재 자료와 달라 비교에서 제외했어요.';
-    }
-    for(const msg of p.exportErrors) if(!p.errors.includes(msg))p.errors.push(msg);
-    const old=indexed(dPrev,'kk');
-    const total=d.reduce((a,x)=>[a[0]+(x.cost||0),a[1]+(x.visits!=null ? x.visits : 0),a[2]+(x.visits!=null ? x.clicks||0 : 0)], [0,0,0]);
-    const rows=matches.map(({d,n,issue,code,related})=>{
-      const cpa=ratio(d.cost,d.conv), roas=ratio(d.value,d.cost), cpc=ratio(d.cost,d.clicks), allowed=target && d.conv>0 ? target*d.conv/d.clicks : null;
-      const visit=ratio(d.visits,d.clicks), rest=ratio(total[1]-(d.visits||0),total[2]-(d.visits!=null?d.clicks||0:0));
-      const notes=[]; const stats={d,n,cpa,roas,cpc,allowed:Number.isFinite(allowed)?allowed:null,notes,matchCode:code,matchRelated:related};
-      const hold=(holdCode,reason,block=false)=>({...stats,state:'hold',holdCode,reason,editBlock:block?reason:''});
-      const keep=reason=>({...stats,state:'keep',reason});
-      if(d.cost>0 && total[0]>0 && d.cost/total[0]>=0.2) notes.push('비용 집중: 데일리 전체 비용의 '+pct(d.cost/total[0]));
-      if(visit!=null && rest!=null && d.clicks>=20 && visit<rest*0.75) notes.push('방문/클릭이 낮아요 ('+pct(visit)+', 다른 키워드 '+pct(rest)+'). 유입 추적·랜딩을 점검하세요. 순방문과 클릭의 집계 방식은 달라요.');
-      if(d.conv===0 && d.visits>=20) notes.push('순방문 '+d.visits+'건에서 신청 0건. 검색 의도·랜딩·신청 추적을 점검하세요.');
-      if(cpa!=null && target && cpa>=1.25*target && cpc!=null && Number.isFinite(allowed) && cpc>allowed) notes.push('실제 CPC '+won(cpc)+'가 현재 신청률 기준 허용 CPC '+won(allowed)+'보다 높아요. 허용 CPC는 입찰가가 아니에요.');
-      if(n && p.same && n.clicks!=null && d.clicks!=null && n.clicks!==d.clicks) notes.push('같은 선택 기간이어도 클릭수가 달라요 (데일리 '+d.clicks+', 네이버 '+n.clicks+'). 계산에는 데일리만 사용했어요.');
-      const prev=old.get(d.kk);
-      const past=p.before && prev?.length===1 && sameScope(d,prev[0]) && (!prev[0].id || !n?.id || prev[0].id===n.id) ? prev[0] : null;
-      stats.past=past;
-      stats.dailyAverage=Object.fromEntries(['imp','clicks','conv','cost'].map(k=>[k,{before:perDay(past?.[k],p.priorDays),after:perDay(d[k],p.dailyDays)}]));
-      const exposure=stats.dailyAverage.imp;
-      if(past?.imp>=100 && exposure.after!=null && exposure.after<=exposure.before*.7) notes.push('비교 기간보다 하루 평균 광고 노출이 '+pct(1-exposure.after/exposure.before)+' 줄었어요. 이 자료만으로 시장 수요 감소나 경쟁 심화는 구분할 수 없어요.');
-      if(issue) return hold('match',issue,true);
-      if(!idOK(n.id,'nkw') || (n.gid && !idOK(n.gid,'grp'))) return hold('id','네이버 키워드/광고그룹 ID 형식을 확인해 주세요.',true);
-      if(!bidOK(n.bid)) return hold('bid','현재 입찰가가 네이버 규격에 맞지 않아요.',true);
-      if(!['노출가능','노출중'].includes(key(n.status))) return hold('status','노출 불가 또는 상태 미확인: '+(n.status||'미표기'),true);
-      if(n.type && key(n.type)!=='키워드' && key(n.type)!=='키워드입찰가') return hold('type','개별 입찰가가 아닌 유형은 변경 대상에서 제외했어요.',true);
-      if(p.errors.length) return hold('settings','자동 추천 조건을 확인해 주세요: '+p.errors[0]);
-      if(d.clicks===0 || d.cost===0) return hold('noSample','클릭 또는 비용이 0이라 자동 추천에 쓸 표본이 없어요.');
-      if(d.clicks==null || d.cost==null) return hold('missing','클릭 또는 비용을 확인할 수 없어요.');
-      if(d.conv==null) return hold('missingConversion','신청이 빈칸이거나 올바르지 않아 확인할 수 없어요.');
-      if(d.conv>d.clicks) return hold('missing','신청 수가 클릭 수보다 많아요. 집계 기준을 확인해 주세요.');
-      const mod=modDay(n.modified);
-      if (!mod && settings.stableOK!==true) return hold('modifiedUnknown','수정시각이 없거나 읽을 수 없어요. 변경 이력을 별도로 확인한 경우에만 분석 기준에서 확인 표시를 하세요.');
-      if (!mod) notes.push('파일 수정시각 대신 사용자가 확인한 변경 이력을 사용했어요.');
-      if (mod>=p.start) return hold('modified','성과 시작일 이후 수정 기록 ('+mod+'). 무엇이 바뀌었는지 확인할 수 없어 자동 추천을 보류했어요.');
-      function change(direction, rate, reason) {
-        const delta=Math.floor((n.bid*rate+1e-8)/10)*10;
-        const bid=Math.max(70,Math.min(100000,n.bid+(direction==='up'?delta:-delta)));
-        if(bid===n.bid) return keep(reason+' 허용 변경폭과 10원 단위 안에서 변경할 수 없어요.');
-        return {...stats,state:direction,bid,delta:bid-n.bid,percent:(bid-n.bid)/n.bid,reason};
-      }
-      if (d.conv===0 && d.clicks>=30 && d.cost>=2*target) return change('down',.1,'30클릭 이상·목표 CPA의 2배 이상을 썼지만 신청 0건. 추적·랜딩 확인 후 비용을 줄이는 테스트예요.');
-      if (d.conv>=3 && d.clicks>=30 && cpa>=1.25*target) return change('down',.1,'신청 3건 이상·30클릭 이상에서 CPA가 목표를 25% 이상 넘었어요. 클릭비와 순위의 변화를 확인하는 테스트예요.');
-      if (d.conv<3 || d.clicks<20) return hold('smallSample','표본이 작아요. 전환 최소 3건과 클릭 20건을 모은 뒤 다시 봐요.');
-      // Previous/current rank both come from the daily report, not from a different Naver surface.
-      if (cpa<=.8*target && cpc<=.8*allowed && past?.rank && d.rank && past.imp>=100 && d.imp>=100 && d.rank-past.rank>=1 && (d.value==null || d.value>0)) {
-        if(p.dailyDays!==p.priorDays) notes.push('기간 길이가 달라 요일·휴일 영향이 있을 수 있어요. 평균순위는 데일리 보고서 원값으로 비교했어요.');
-        return change('up',.05,'CPA가 목표보다 20% 이상 낮지만 이전 '+p.priorDays+'일 대비 현재 '+p.dailyDays+'일의 평균순위가 '+(d.rank-past.rank).toFixed(1)+'위 밀렸어요. 순위 회복 여부를 확인하는 소폭 테스트예요.');
-      }
-      if(cpa<=target) return keep('CPA가 목표 안이에요. 같은 기준으로 확인된 순위 하락이 없다면 현재 입찰가를 유지해요.');
-      return keep('목표 CPA를 넘었지만 충분한 표본과 조정 기준을 둘 다 충족하지 않았어요.');
+  function review(results, bids = new Map()) {
+    return results.map(r => {
+      if (r.status !== 'matched') return {...r,newBid:null};
+      const desired = bids.get(r.index) ?? r.target.bid;
+      if (!has(desired)) return {...r,status:'noBid',message:'새 입찰가를 입력해 주세요.',newBid:null};
+      const n = parseBid(desired);
+      if (n == null) return {...r,status:'badBid',message:BID_HELP,newBid:null};
+      if (n === rawBid(r.raw)) return {...r,status:'same',message:'현재 입찰가와 같아 변경하지 않아요.',newBid:n};
+      return {...r,status:'ready',message:'내보내기 가능',newBid:n};
     });
-    return {rows,naverOnly,p, discrep:p.same?rows.filter(({d,n})=>n && d.clicks!=null && n.clicks!=null && d.clicks!==n.clicks).length:0, matched:preview.matched};
   }
-  let cp;
-  function encode949(s) {
-    if(!cp) {
-      cp=new Map(); const dec=new TextDecoder('euc-kr',{fatal:true});
-      for(let a=0;a<128;a++) cp.set(String.fromCharCode(a),[a]);
-      for(let a=129;a<=254;a++) for(let b=65;b<=254;b++) {
-        try { const bytes=[a,b], c=dec.decode(Uint8Array.from(bytes)); if([...c].length===1 && !cp.has(c)) cp.set(c,bytes); } catch {}
+  function validateExport(targets, freshRaw, selected) {
+    if (!selected.length) throw Error('검증을 통과한 내보내기 대상이 없어요.');
+    const fresh = match(targets, freshRaw);
+    const selectedIds = new Set(), out = [];
+    for (const old of selected) {
+      const r = fresh[old.index], before = old.raw, after = r?.raw;
+      const label = `${r?.target?.line ?? '?'}행 ${r?.target?.kw || ''}`;
+      if (!before || r?.status !== 'matched' || !after || ['gid','id','kw'].some(k => before[k] !== after[k]) || rawBid(before) !== rawBid(after) || (before.bidMode || '') !== (after.bidMode || '')) {
+        throw Error(`${label}: RAW 재검증에서 키워드·ID·현재 입찰가가 달라졌거나 1:1 매칭되지 않아요. RAW를 다시 불러와 확인해 주세요.`);
+      }
+      const bid = parseBid(old.newBid);
+      if (bid == null || bid === rawBid(after) || selectedIds.has(after.id)) throw Error(`${label}: 새 입찰가나 중복 여부를 다시 확인해 주세요.`);
+      selectedIds.add(after.id);
+      out.push({gid:after.gid,id:after.id,kw:after.kw,bid});
+    }
+    return out;
+  }
+
+  let legacyChars;
+  function encode949(str) {
+    if (!legacyChars) {
+      const decoder = new TextDecoder('euc-kr');
+      legacyChars = new Map();
+      const bytes = new Uint8Array(2);
+      for (let a = 0x81; a <= 0xfe; a++) for (let b = 0x41; b <= 0xfe; b++) {
+        bytes[0] = a; bytes[1] = b;
+        const v = decoder.decode(bytes);
+        if (v.length === 1 && v.charCodeAt(0) >= 128 && v !== '\ufffd' && !legacyChars.has(v)) legacyChars.set(v, a << 8 | b);
       }
     }
-    const out=[]; for(const c of s) { const b=cp.get(c); if(!b) throw Error('네이버 CSV 인코딩에서 지원하지 않는 문자가 있어요.'); out.push(...b); } return Uint8Array.from(out);
+    const out = [];
+    for (const c of str) {
+      const n = c.codePointAt(0);
+      if (n < 128) out.push(n);
+      else {
+        const code = legacyChars.get(c);
+        if (code == null) throw Error(`‘${c}’ 문자는 네이버 원본 CSV 인코딩(CP949)으로 저장할 수 없어요. RAW와 키워드를 확인해 주세요.`);
+        out.push(code >> 8, code & 255);
+      }
+    }
+    return new Uint8Array(out);
   }
+  const quote = s => /[",\r\n]/.test(String(s)) ? '"' + String(s).replaceAll('"', '""') + '"' : String(s);
   function csvFiles(template, rows) {
-    if(!rows.length) throw Error('적용한 변경사항이 없어요.');
-    const lines=new TextDecoder('euc-kr',{fatal:true}).decode(template).split('\r\n');
-    if(lines.length!==7 || lines[6]!=='' || lines[5]!=='광고그룹ID (선택),키워드ID (필수),키워드 (선택),"키워드입찰가 (필수,숫자만)"') throw Error('네이버 CSV 원본 양식이 올바르지 않아요.');
-    const seen=new Set(), out=[];
+    const bytes = new Uint8Array(template);
+    const expectedHeader = '광고그룹ID (선택),키워드ID (필수),키워드 (선택),"키워드입찰가 (필수,숫자만)"';
+    const templateError = () => Error('네이버 입찰가 변경 원본 양식을 확인할 수 없어요.');
+    if (bytes.length !== 538) throw templateError();
+    let lines;
+    try { lines = new TextDecoder('euc-kr', {fatal:true}).decode(bytes).split('\r\n'); } catch { throw templateError(); }
+    if (lines.length !== 7 || lines[5] !== expectedHeader || lines[6] !== '') throw templateError();
+    if (!rows.length) throw Error('내보낼 행이 없어요.');
+    const used = new Set();
     for (const r of rows) {
-      if(!idOK(r.id,'nkw') || (r.gid && !idOK(r.gid,'grp')) || seen.has(r.id) || !bidOK(r.bid) || !bidOK(r.before) || r.bid===r.before) throw Error('키워드 ID 또는 입찰가가 잘못됐거나 중복됐어요.');
-      seen.add(r.id);
-      let kw=text(r.kw).replace(/\s+/g,'');
-      if (/^[=+\-@]|[\p{Cc}]/u.test(kw)) kw='';
-      try { encode949(kw); } catch { kw=''; } // optional column; never alter a required ID
-      out.push([r.gid||'',r.id,/[",]/.test(kw)?'"'+kw.replace(/"/g,'""')+'"':kw,r.bid].join(','));
+      if (!gidOk(r.gid) || !idOk(r.id) || !outputKw(r.kw) || parseBid(r.bid) == null || used.has(r.id)) throw Error('광고그룹ID·키워드ID·키워드·변경 입찰가를 다시 확인해 주세요.');
+      used.add(r.id);
     }
-    const files=[];
-    for(let i=0;i<out.length;i+=10000) {
-      const chunk=encode949(out.slice(i,i+10000).join('\r\n')+'\r\n');
-      const file=new Uint8Array(template.length+chunk.length); file.set(template); file.set(chunk,template.length); files.push(file);
+    const files = [];
+    for (let start = 0; start < rows.length; start += MAX_CSV_ROWS) {
+      const body = rows.slice(start, start + MAX_CSV_ROWS).map(r => [r.gid,r.id,r.kw,parseBid(r.bid)].map(quote).join(',')).join('\r\n') + '\r\n';
+      const tail = encode949(body);
+      if (new TextDecoder('euc-kr', {fatal:true}).decode(tail) !== body) throw Error('CSV의 한글과 ID를 원본 그대로 저장하지 못했어요.');
+      const out = new Uint8Array(bytes.length + tail.length);
+      out.set(bytes); out.set(tail, bytes.length); files.push(out);
     }
     return files;
   }
-  function manualBid(value){
-    const s=text(value);
-    return /^\d{1,6}$/.test(s) && bidOK(Number(s)) ? Number(s) : null;
-  }
-  function canEdit(row){return Boolean(row?.d&&row.n&&!row.editBlock);}
-  function finalBid(row,value){
-    if(!canEdit(row))return null;
-    const n=manualBid(value);
-    return n===row.n.bid?null:n;
-  }
-  const api={header,parseSheet,period,evaluate,matchPreview,matchReasons,csvFiles,bidOK,dayKst,manualBid,canEdit,finalBid};
-  if(typeof module==='object' && module.exports) module.exports=api;
-  else window.BidRules=api;
+  const api = { MIN_BID, MAX_BID, BID_STEP, MAX_CSV_ROWS, parseBid, parseTargets, parseTargetText, parseRaw, isRawHeader, match, review, validateExport, csvFiles };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  else window.BidMatch = api;
 })();

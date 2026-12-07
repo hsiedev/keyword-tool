@@ -1,0 +1,59 @@
+/* 입찰 조정: 자료 → 정확 매칭 → 검토 → CSV */
+#bidView .bm-shell{width:100%;max-width:1580px;margin:0 auto;padding:20px 26px 42px;min-width:0}
+#bidView #bidReviewPane{max-width:none;padding:0;margin:0;min-width:0}
+#bidView .bm-nav,#bidView .bm-line,#bidView .bm-actions,#bidView .bm-parts{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+#bidView .bm-nav{margin-bottom:20px}
+#bidView .bm-hero{margin:0 0 18px}
+#bidView .bm-hero h2{font-size:clamp(20px,3vw,26px);line-height:1.3;margin:0 0 6px}
+#bidView .bm-hero p{margin:0;color:var(--muted-fg);overflow-wrap:anywhere}
+#bidView .bm-inputs{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.35fr);gap:12px}
+#bidView .bm-card{min-width:0;background:var(--card);border:1px solid var(--border);border-radius:var(--radius);padding:16px 18px;margin-bottom:12px}
+#bidView .bm-card h3{margin:0 0 7px;font-size:16px;line-height:1.4;display:flex;align-items:center;gap:9px}
+#bidView .bm-card p{margin:7px 0}
+#bidView .bm-card h3 .bm-step{display:inline-grid;place-items:center;flex:0 0 24px;height:24px;border-radius:50%;background:var(--accentSoft);color:var(--ok-fg);font-size:12px;font-weight:750}
+#bidView .bm-sub{color:var(--muted-fg);font-size:12px;overflow-wrap:anywhere}
+#bidView .bm-card .bm-spaced{margin-top:11px}
+#bidView .bm-source-tabs .btn[aria-pressed="true"]{border-color:var(--accent);color:var(--ok-fg);background:var(--accentSoft);font-weight:700}
+#bidView .bm-file,#bidView .bm-field{display:grid;gap:4px;font-size:12px;font-weight:650;min-width:0}
+#bidView .bm-file input[type=file]{display:block;width:100%;max-width:480px;min-width:0;padding:5px;border:1px solid var(--input);border-radius:var(--radius-sm);font-weight:400;font-size:13px}
+#bidView .bm-file input[type=file]::file-selector-button{font:inherit;color:var(--foreground);background:var(--muted);border:0;border-radius:5px;padding:5px 9px;margin-right:8px;cursor:pointer}
+#bidView .bm-scopes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:9px}
+#bidView .bm-card .inp{width:100%;min-width:0;min-height:34px;line-height:1.3;font-size:13px}
+#bidView .bm-field select{max-width:100%;text-overflow:ellipsis}
+#bidView .bm-status{color:var(--muted-fg);font-size:12px;white-space:pre-line;overflow-wrap:anywhere}
+#bidView .bm-status:empty,#bidView .bm-parts:empty{display:none}
+#bidView .bm-status[data-tone="ok"]{color:var(--ok-fg)}
+#bidView .bm-status[data-tone="warn"]{color:var(--warn-fg)}
+#bidView .bm-status[data-tone="error"]{color:var(--bad-fg)}
+#bidView .bm-tools{align-items:end;justify-content:space-between;margin:12px 0 8px}
+#bidView .bm-tools>div{display:flex;align-items:end;gap:7px;flex-wrap:wrap;min-width:0}
+#bidView .bm-search{width:min(250px,100%)}
+#bidView .bm-bulk{background:var(--muted);border-radius:var(--radius-sm);padding:7px 9px}
+#bidView .bm-bulk .bm-field{width:132px}
+#bidView .bm-summary{font-weight:650;line-height:1.6;overflow-wrap:anywhere}
+#bidView .bm-table-wrap{max-width:100%;max-height:55vh;overflow:auto;border:1px solid var(--border);border-radius:var(--radius-sm);scrollbar-gutter:stable}
+#bidView .bm-table{width:100%;min-width:860px;border-collapse:separate;border-spacing:0;text-align:left;font-size:13px;table-layout:fixed}
+#bidView .bm-table th,#bidView .bm-table td{padding:8px 10px;border-bottom:1px solid var(--border);vertical-align:top;overflow-wrap:anywhere}
+#bidView .bm-table th{position:sticky;top:0;z-index:1;font-weight:700;background:var(--muted);color:var(--foreground);white-space:nowrap}
+#bidView .bm-table tbody tr:last-child td{border-bottom:0}
+#bidView .bm-table tbody tr:hover td,#bidView .bm-table tbody tr:focus-within td{background:var(--muted)}
+#bidView .bm-line-no{width:46px;text-align:right;color:var(--muted-fg)}
+#bidView .bm-table .bm-key{width:18%}
+#bidView .bm-table .bm-raw{width:25%}
+#bidView .bm-table .bm-price{width:113px}
+#bidView .bm-table .bm-new{width:113px}
+#bidView .bm-table .bm-id,#bidView .bm-table .bm-row-note{display:block;color:var(--muted-fg);font-size:11px;overflow-wrap:anywhere;line-height:1.45;margin-top:3px}
+#bidView .bm-table .bm-id code{font-size:inherit;user-select:all}
+#bidView .bm-table .bm-row-bid[aria-invalid="true"]{border-color:var(--bad-fg)}
+#bidView .bm-table details{margin-top:3px;color:var(--muted-fg);font-size:11px}
+#bidView .bm-table summary{cursor:pointer}
+#bidView .bm-table ul{margin:4px 0;padding-inline-start:15px}
+#bidView .bm-state{display:inline-block;border-radius:999px;background:var(--muted);color:var(--muted-fg);padding:1px 6px;font-size:11px;font-weight:700;white-space:nowrap}
+#bidView .bm-state[data-state="ready"]{background:var(--ok-bg);color:var(--ok-fg)}
+#bidView .bm-state[data-state="noBid"]{background:var(--warn-bg);color:var(--warn-fg)}
+#bidView .bm-state:is([data-state="badBid"],[data-state="missing"],[data-state="ambiguous"],[data-state="duplicate"],[data-state="invalid"],[data-state="conflict"]){background:var(--bad-bg);color:var(--bad-fg)}
+#bidView .bm-pages{justify-content:flex-end;margin-top:8px;color:var(--muted-fg);font-size:12px}
+#bidView .bm-pages select{margin-left:4px}
+#bidView .bm-parts{margin-top:8px}
+@media(max-width:1080px){#bidView .bm-shell{padding-inline:16px} #bidView .bm-inputs{grid-template-columns:1fr}}
+@media(max-width:560px){#bidView .bm-shell{padding:12px 10px 26px} #bidView .bm-nav{margin-bottom:12px} #bidView .bm-card{padding:12px} #bidView .bm-scopes{grid-template-columns:minmax(0,1fr)} #bidView .bm-table-wrap{max-height:65vh} #bidView .bm-pages{justify-content:flex-start}}
