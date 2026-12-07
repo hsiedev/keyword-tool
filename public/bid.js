@@ -11,19 +11,18 @@
   const view = document.createElement('div');
   view.id = 'bidView'; view.className = 'hidden';
   view.innerHTML = `<div class="bm-shell">
-    <nav class="bm-nav" aria-label="입찰 화면 선택">
-      <button class="btn pri" type="button" id="bidReviewTab" aria-pressed="true">입찰 조정</button>
-      <button class="btn" type="button" id="bidTrackTab" aria-pressed="false">입찰가 트래킹</button>
-    </nav>
-    <div id="bidTrackPane" class="hidden"></div>
     <main id="bidReviewPane">
       <header class="bm-hero"><h2>키워드 입찰가 조정</h2><p>등록된 키워드를 정확히 찾아, 내가 입력한 가격만 네이버 수정용 CSV로 만들어요. 네이버에 자동으로 변경하거나 업로드하지 않아요.</p></header>
       <div class="bm-inputs">
         <section class="bm-card" aria-labelledby="bmTargetTitle">
           <h3 id="bmTargetTitle"><span class="bm-step">1</span>대상 키워드 올리기</h3>
-          <p class="bm-sub" id="bmTargetHelp">TXT는 한 줄에 키워드 하나. 엑셀은 ‘키워드’ 열을 사용해요. ‘변경입찰가’, ‘광고그룹ID’, ‘키워드ID’ 열은 선택이에요.</p>
+          <p class="bm-sub" id="bmTargetHelp">TXT와 붙여넣기는 한 줄에 키워드 하나씩 읽어요. 엑셀은 ‘키워드’ 열을 사용해요. ‘변경입찰가’, ‘광고그룹ID’, ‘키워드ID’ 열은 선택이에요.</p>
           <label class="bm-file bm-spaced">대상 TXT / 엑셀<input id="bmTargetFile" type="file" accept=".txt,.xlsx" aria-describedby="bmTargetHelp"></label>
           <label class="bm-field bm-spaced hidden" id="bmTargetSheetBox">대상 엑셀 시트<select class="inp" id="bmTargetSheet"></select></label>
+          <div class="bm-paste bm-spaced">
+            <label class="bm-field">키워드 붙여넣기<textarea class="inp" id="bmTargetText" rows="3" spellcheck="false" placeholder="한 줄에 키워드 하나" aria-describedby="bmTargetHelp"></textarea></label>
+            <div class="bm-line"><button class="btn sm" id="bmReadTargetText" type="button" disabled>붙여넣은 키워드 불러오기</button><span class="bm-status" id="bmTargetTextStatus" role="status"></span></div>
+          </div>
           <div class="bm-line bm-spaced"><button class="btn sm hidden" id="bmRemoveTarget" type="button">대상 빼기</button><span class="bm-status" id="bmTargetStatus" role="status"></span></div>
         </section>
         <section class="bm-card" aria-labelledby="bmRawTitle">
@@ -56,7 +55,7 @@
       </div>
       <section class="bm-card" aria-labelledby="bmMatchTitle">
         <h3 id="bmMatchTitle"><span class="bm-step">3</span>정확 매칭하고 새 입찰가 검토</h3>
-        <p class="bm-sub">키워드는 띄어쓰기·영문 대소문자만 정리해 정확히 비교해요. ID를 넣었다면 ID도 일치해야 해요. 대상 파일이나 RAW를 바꾸면 기존 검토와 입력한 가격은 초기화돼요.</p>
+        <p class="bm-sub">키워드는 띄어쓰기·영문 대소문자만 정리해 정확히 비교해요. ID를 넣었다면 ID도 일치해야 해요. 대상 목록이나 RAW를 바꾸면 기존 검토와 입력한 가격은 초기화돼요.</p>
         <div class="bm-actions"><button class="btn pri" id="bmMatch" type="button">정확 매칭 실행</button><span class="bm-status" id="bmMatchStatus" role="status"></span></div>
         <div id="bmResults" class="hidden">
           <p class="bm-summary" id="bmSummary"></p>
@@ -102,30 +101,17 @@
   const between = t => `${n(Math.floor((Date.now() - t) / 1000))}초 경과`;
   const immutable = rows => Object.freeze(rows.map(r => Object.freeze({...r})));
   const allGroups = '*';
-  let source = 'api', targets = [], targetLabel = '', raw = null;
+  let source = 'api', targets = [], targetLabel = '', pastedTargetText = null, raw = null;
   let targetBook = null, rawBook = null, targetEpoch = 0, fileEpoch = 0;
   let apiTask = null, account = '', campaigns = [], campaignId = '', groups = [], groupKey = '', groupFailed = false;
   let matches = null, reviewed = [], matchEpoch = 0, matching = false, pageIndex = 0;
   const edits = new Map();
-  let exportTask = null, preparedTimer = 0, tracker = null;
-  function trackMode(on) {
-    show('bidReviewPane', !on); show('bidTrackPane', on);
-    for (const [id,active] of [['bidReviewTab', !on],['bidTrackTab', on]]) {
-      $(id).setAttribute('aria-pressed', String(active)); $(id).classList.toggle('pri', active);
-    }
-    if (on) {
-      tracker ??= window.BidTracking?.mount($('bidTrackPane'));
-      if (tracker) tracker.refresh();
-      else $('bidTrackPane').textContent = '기존 트래킹 화면을 불러오지 못했어요.';
-    }
-  }
-  $('bidReviewTab').onclick = () => trackMode(false);
-  $('bidTrackTab').onclick = () => trackMode(true);
+  let exportTask = null, preparedTimer = 0;
   window.__BID = {
     show(on) { show('bidView', Boolean(on)); if (!on) return; for (const id of ['main','banners','tabs']) $(id)?.classList.add('hidden'); history.replaceState(null, '', location.pathname + location.search + '#bid'); },
     hide() { show('bidView', false); }
   };
-  if (!BM || !window.XlsxLite) { say('bmMatchStatus', '입찰 조정 모듈을 불러오지 못했어요. 화면을 새로고침해 주세요.', 'error'); view.querySelectorAll('#bidReviewPane input, #bidReviewPane button').forEach(el => { el.disabled = true; }); return; }
+  if (!BM || !window.XlsxLite) { say('bmMatchStatus', '입찰 조정 모듈을 불러오지 못했어요. 화면을 새로고침해 주세요.', 'error'); view.querySelectorAll('#bidReviewPane input, #bidReviewPane textarea, #bidReviewPane button').forEach(el => { el.disabled = true; }); return; }
 
   function cancelExport() {
     exportTask?.controller.abort(); exportTask = null;
@@ -138,10 +124,15 @@
     $('bmRows').replaceChildren(); say('bmBulkStatus'); say('bmMatchStatus'); cancelExport();
     show('bmResults', false); show('bmExport', false); updateControls();
   }
-  function clearTarget() { targets = []; targetLabel = ''; resetReview(); }
+  function clearTarget() { targets = []; targetLabel = ''; pastedTargetText = null; resetReview(); }
   function clearRaw() { raw = null; resetReview(); }
   function keepRaw(rows, meta) { raw = {rows:immutable(rows), ...meta, at:Date.now()}; updateControls(); }
+  function updatePasteButton() {
+    const input = $('bmTargetText').value;
+    $('bmReadTargetText').disabled = input === pastedTargetText || !input.trim();
+  }
   function updateControls() {
+    updatePasteButton();
     $('bmMatch').disabled = matching || Boolean(matches) || !targets.length || !raw?.rows.length;
     $('bmGetCampaigns').disabled = Boolean(apiTask);
     $('bmCampaign').disabled = !campaigns.length;
@@ -190,9 +181,22 @@
     const rows = BM.parseRaw(sheet.rows), name = sheetName(book, sheet);
     keepRaw(rows, {source:'file', name}); say('bmRawStatus', `${name} · ${n(rows.length)}행 · 파일 기준`, 'ok');
   }
+  $('bmTargetText').oninput = () => { say('bmTargetTextStatus'); updatePasteButton(); };
+  $('bmReadTargetText').onclick = () => {
+    const input = $('bmTargetText').value;
+    if (input === pastedTargetText || !input.trim()) return;
+    let rows;
+    try {
+      if (input.length > maxFile || new Blob([input]).size > maxFile) throw Error('키워드 목록을 30MB 이하로 나눠서 넣어 주세요.');
+      rows = BM.parseTargetText(input);
+    } catch(e) { say('bmTargetTextStatus', message(e), 'error'); return; }
+    targetEpoch++; targetBook = null; clearTarget(); pastedTargetText = input;
+    show('bmTargetSheetBox', false); show('bmRemoveTarget', true); say('bmTargetTextStatus');
+    useTarget(rows, '붙여넣은 키워드');
+  };
   $('bmTargetFile').onchange = async e => {
     const f = e.target.files[0]; e.target.value = ''; if (!f) return;
-    const token = ++targetEpoch; targetBook = null; clearTarget(); show('bmTargetSheetBox', false); show('bmRemoveTarget', true);
+    const token = ++targetEpoch; targetBook = null; clearTarget(); show('bmTargetSheetBox', false); show('bmRemoveTarget', true); say('bmTargetTextStatus');
     say('bmTargetStatus', `${f.name} 읽는 중…`);
     try {
       fileSize(f);
@@ -214,7 +218,7 @@
     if (!sheet) return say('bmTargetStatus', `${targetBook.name} · 사용할 시트를 선택해 주세요.`);
     try { useTarget(BM.parseTargets(sheet.rows), sheetName(targetBook,sheet)); } catch(e) { say('bmTargetStatus', message(e), 'error'); }
   };
-  $('bmRemoveTarget').onclick = () => { targetEpoch++; targetBook = null; clearTarget(); show('bmTargetSheetBox', false); show('bmRemoveTarget', false); say('bmTargetStatus'); };
+  $('bmRemoveTarget').onclick = () => { targetEpoch++; targetBook = null; clearTarget(); show('bmTargetSheetBox', false); show('bmRemoveTarget', false); say('bmTargetTextStatus'); say('bmTargetStatus'); };
   $('bmRawFile').onchange = async e => {
     const f = e.target.files[0]; e.target.value = ''; if (!f || source !== 'file') return;
     const token = ++fileEpoch; rawBook = null; clearRaw(); show('bmRawSheetBox', false); show('bmRemoveRaw', true); say('bmRawStatus', `${f.name} 읽는 중…`);
