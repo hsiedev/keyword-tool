@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
+import R from '../public/pl-creative-rules.js';
 
 const code = name => fs.readFileSync(new URL(`../public/${name}`,import.meta.url),'utf8');
 const window = {};
@@ -41,10 +42,10 @@ test('새 추적만 소재 ID로 시작하고 기존 추적의 저장 기준을 
 });
 
 test('기준을 바꾸면 그 기준의 입력만 표시하고 저장 기준도 일치한다',()=>{
-  const w={PlCreativeRules:{key:String}};
+  const w={PlCreativeRules:R};
   vm.runInNewContext(code('pl-creative-ui.js'),{window:w,Option:class{constructor(label,value){this.label=label;this.value=value;}}});
   const nodes=new Map();
-  const node=s=>{if(!nodes.has(s))nodes.set(s,{value:'',dataset:{},replaceChildren(){}});return nodes.get(s);};
+  const node=s=>{if(!nodes.has(s))nodes.set(s,{value:'',dataset:{},replaceChildren(){},setAttribute(){},removeAttribute(){}});return nodes.get(s);};
   const block=new Set();
   const mount=initialMode=>w.PlCreativeUI.mount({classList:{add(){}},isConnected:true,querySelector:node,querySelectorAll:()=>[]},{initialMode,getItems:()=>[{kw:'검증키워드'}],urlFields:{classList:{toggle:(c,on)=>on?block.add(c):block.delete(c)}}});
   const ui=mount();

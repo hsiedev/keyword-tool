@@ -306,7 +306,7 @@
       <div class="plt-acts">
         <label class="inl" title="목표 순위 도달·이탈, 미노출일 때 화면 알림과 윈도 알림"><input type="checkbox" id="pltNotify" ${t.notify ? 'checked' : ''}> 알림</label>
         <button class="btn" id="pltNow" ${t.on && !t.waiting && !searchPaused() && per ? '' : 'disabled'} title="보기와 상관없이 이 추적의 켜진 모든 기기 행을 지금 확인">지금 확인</button>
-        <button type="button" class="btn" id="pltAdd" title="${t.matchMode==='creative'?'설정에서 새 키워드와 소재 RAW를 검증':'추적 설정과 기록은 그대로 두고 새 키워드만 추가'}">${t.matchMode==='creative'?'키워드·소재 검증':'+ 키워드 추가'}</button>
+        <button type="button" class="btn" id="pltAdd" title="${t.matchMode==='creative'?'설정에서 키워드 RAW와 소재 ID를 검증':'추적 설정과 기록은 그대로 두고 새 키워드만 추가'}">${t.matchMode==='creative'?'키워드·소재 검증':'+ 키워드 추가'}</button>
         <button class="btn" id="pltEdit">설정</button>
         <button class="btn" id="pltXlsx" title="키워드 목록·입찰 조정 현황·확인 기록을 엑셀·TXT로">내려받기</button>
         <button class="btn" id="pltDel">삭제</button>
@@ -1043,7 +1043,7 @@
   function openForm(t) {
     const f = t ? {
       id: t.id, baseKeys: t.items.map(i => i.key), baseCreative: t.creativeRevision, matchMode: t.matchMode || 'url',
-      creativeExisting: {matchMode:t.matchMode,creativeGroup:t.creativeGroup,creativeGroups:t.creativeGroups,items:t.items},
+      creativeExisting: {matchMode:t.matchMode,creativeGroup:t.creativeGroup,creativeGroups:t.creativeGroups,creativeManual:t.creativeManual,items:t.items},
       name: t.name, urls: t.urls.join('\n'), deviceUrls: { pc: (t.deviceUrls?.pc || []).join('\n'), mo: (t.deviceUrls?.mo || []).join('\n') }, devices: [...t.devices], interval: t.interval, byKey: new Map(t.items.map(it => [it.key, it])),
       kws: t.items.map((i) => fmtLine({ kw: i.kw, pc: i.target?.pc ?? '', mo: i.target?.mo ?? '', bid: i.bid0 ?? null })).join('\n'),
       sched: { ...t.sched }, notify: t.notify, on: t.on, bid0: Object.fromEntries(t.items.filter((i) => i.bid0 != null).map((i) => [i.key, i.bid0])),

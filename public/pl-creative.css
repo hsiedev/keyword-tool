@@ -4,6 +4,9 @@
 .plc-head{display:flex;align-items:center;gap:8px 16px;flex-wrap:wrap}.plc-head .plc-field{flex:0 1 170px}
 .plc-field{display:flex;flex-direction:column;gap:5px;min-width:0;font-weight:600}.plc-field .inp{font-weight:400;min-width:0;width:100%}
 .plc-self{align-self:flex-start}.plc-note,.plc-muted,.plc-field small{color:var(--muted-fg);font-size:12px;font-weight:400;overflow-wrap:anywhere}
+.plc-manual{margin:10px 0;padding:11px 12px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--muted)}
+.plc-manual p{margin:5px 0}.plc-manual details{margin-top:8px}.plc-manual summary{cursor:pointer;font-size:12px;font-weight:600}
+.plc-manual-field small{font-variant-numeric:tabular-nums}.plc-manual-field small[data-tone="warn"]{color:var(--warn-fg)}.plc-manual-field textarea[aria-invalid="true"]{border-color:var(--warn-fg)}
 .plc-note{flex:1 1 250px}.plc-scope{display:flex;align-items:end;gap:6px 14px;flex-wrap:wrap;margin-top:9px}.plc-scope .plc-field{flex:0 1 170px}.plc-scope p{flex:1 1 240px;margin:0 0 3px}
 .plc-source-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 14px;margin-top:9px}
 .plc-field textarea{resize:vertical}.plc-group-row{display:flex;align-items:end;gap:8px 12px;flex-wrap:wrap;margin-top:9px}.plc-groups .plc-field{flex:1 1 200px;max-width:280px}.plc-group-help{margin:5px 0}
