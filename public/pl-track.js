@@ -1042,7 +1042,9 @@
   // ---------------------------------------------------------------- 새 추적 · 설정
   function openForm(t) {
     const f = t ? {
-      id: t.id, baseKeys: t.items.map(i => i.key), baseCreative: t.creativeRevision, matchMode: t.matchMode || 'url', creativeExisting: {matchMode:t.matchMode,creativeGroup:t.creativeGroup,items:t.items}, name: t.name, urls: t.urls.join('\n'), deviceUrls: { pc: (t.deviceUrls?.pc || []).join('\n'), mo: (t.deviceUrls?.mo || []).join('\n') }, devices: [...t.devices], interval: t.interval, byKey: new Map(t.items.map(it => [it.key, it])),
+      id: t.id, baseKeys: t.items.map(i => i.key), baseCreative: t.creativeRevision, matchMode: t.matchMode || 'url',
+      creativeExisting: {matchMode:t.matchMode,creativeGroup:t.creativeGroup,creativeGroups:t.creativeGroups,items:t.items},
+      name: t.name, urls: t.urls.join('\n'), deviceUrls: { pc: (t.deviceUrls?.pc || []).join('\n'), mo: (t.deviceUrls?.mo || []).join('\n') }, devices: [...t.devices], interval: t.interval, byKey: new Map(t.items.map(it => [it.key, it])),
       kws: t.items.map((i) => fmtLine({ kw: i.kw, pc: i.target?.pc ?? '', mo: i.target?.mo ?? '', bid: i.bid0 ?? null })).join('\n'),
       sched: { ...t.sched }, notify: t.notify, on: t.on, bid0: Object.fromEntries(t.items.filter((i) => i.bid0 != null).map((i) => [i.key, i.bid0])),
     } : { bid0: {}, id: '', matchMode:'creative', name: '', urls: '', deviceUrls: { pc: '', mo: '' }, devices: ['pc', 'mo'], interval: 5, kws: '', sched: { mode: 'always', from: '09:00', to: '24:00', minutes: 60 }, notify: true, on: false };
@@ -1176,7 +1178,7 @@
       <h3>${f.id ? '추적 설정' : '새 추적'}<span class="muted" style="font-size:12px">${f.id && f.on ? '저장하면 바로 다시 확인해요' : ''}</span></h3>
       <label class="plt-f plt-form-name">이름 <input class="inp" id="pfName" maxlength="60" placeholder="비우면 날짜와 시간으로 지정 (예: 1202 11:49)" value="${e2(f.name)}"></label>
       <div id="pfCreative"></div>
-      <div class="plt-f plt-url-fields" id="pfUrlFields" role="group" aria-labelledby="pfUrlTitle" aria-describedby="pfUrlHint">
+      <div class="plt-f plt-url-fields${f.matchMode==='creative'&&window.PlCreativeUI?' hidden':''}" id="pfUrlFields" role="group" aria-labelledby="pfUrlTitle" aria-describedby="pfUrlHint">
         <b id="pfUrlTitle">내 파워링크 URL</b>
         <span class="muted" id="pfUrlHint">같은 주소는 공통 URL에 넣으세요. 기기 전용 URL을 넣으면 그 기기에는 전용 주소만 써요. 여러 주소는 한 줄에 하나씩 넣으세요.</span>
         ${[
@@ -1188,7 +1190,7 @@
       </div>
       <div class="grid g2 plt-fgrid">
         <div>
-          <div class="plt-f">키워드 파일 <span class="muted" style="font-size:12px">광고관리 키워드 다운로드나 입찰 조정 현황 같은 엑셀을 넣으면 줄마다 키워드와 <b>최초 입찰가</b>를 맞춰 읽어요 ('노출가능'만) · DRM으로 못 열면 표를 복사해 아래 키워드 칸에 붙여넣기 (머리글 없어도 돼요)</span>
+          <div class="plt-f">키워드 파일 <span class="muted" style="font-size:12px">이 칸에서 선택한 파일은 RAW가 아니라 <b>추적 키워드</b>에 추가해요. 광고관리 키워드 다운로드나 입찰 조정 현황 같은 엑셀에서 키워드와 <b>최초 입찰가</b>를 읽어요 ('노출가능'만). DRM으로 못 열면 아래 키워드 칸에 표를 붙여넣으세요 (머리글 없어도 돼요).</span>
             <div style="margin-top:4px"><label class="btn sm" style="cursor:pointer">파일 선택<input type="file" id="pfFile" accept=".xlsx,.xlsm,.csv,.txt" hidden multiple></label> <span class="muted" id="pfBidN" style="font-size:12px"></span></div></div>
           <label class="plt-f">키워드 <span class="muted" style="font-size:12px">한 줄에 하나 · 목표 "키워드, 3" (PC·모바일 같게) 또는 "키워드, 3, 2" (PC, 모바일 · 없으면 -) · 최초 입찰가 "키워드, 1200원"</span><textarea class="inp" id="pfKws" rows="7" aria-describedby="pfEst" placeholder="비씨카드발급, 3, 1200원&#10;비씨바로카드신청, 3, 2&#10;BC카드캐시백이벤트, -, 2, 800원&#10;비씨카드온라인발급">${e2(f.kws)}</textarea></label>
         </div>
@@ -1209,11 +1211,12 @@
       <div class="pl-bar" style="margin-top:12px;justify-content:flex-end"><button class="btn" id="pfCancel">취소</button><button class="btn" id="pfSave">저장</button><button class="btn pri" id="pfStart">${f.id && f.on ? '저장 (추적 계속)' : '저장하고 시작'}</button></div>
     </div>`;
   }
+  const formDevices = r => $$('[data-pfdev]:checked', r).map(c => c.dataset.pfdev);
   function readForm() {
     const f = S.edit, r = S.root;
     f.name = $('#pfName', r).value; f.urls = $('#pfUrls', r).value; f.kws = $('#pfKws', r).value;
     f.deviceUrls = { pc: $('#pfUrlsPc', r).value, mo: $('#pfUrlsMo', r).value };
-    f.devices = $$('[data-pfdev]', r).filter((c) => c.checked).map((c) => c.dataset.pfdev);
+    f.devices = formDevices(r);
     f.interval = +$('#pfInt', r).value;
     const mode = $('input[name=pfMode]:checked', r)?.value || 'always';
     const dv = $('#pfDur', r).value;
@@ -1237,10 +1240,11 @@
     const r = S.root, form = $('#pltForm', r), session = S.edit, kwInput = $('#pfKws', r);
     const current = () => S.edit === session && form.isConnected;
     let pending = false;
-    const creative = window.PlCreativeUI?.mount($('#pfCreative',r),{getItems:()=>parseKws(kwInput.value),initialMode:session.matchMode,existing:session.creativeExisting,urlFields:$('#pfUrlFields',r),canEdit:()=>current()&&!pending});
+    const creative = window.PlCreativeUI?.mount($('#pfCreative',r),{getItems:()=>parseKws(kwInput.value),getDevices:()=>formDevices(r),initialMode:session.matchMode,existing:session.creativeExisting,urlFields:$('#pfUrlFields',r),canEdit:()=>current()&&!pending});
     const signature = () => { const f = readForm(); return JSON.stringify([f.name, f.urls, f.deviceUrls, f.kws, f.devices, f.interval, f.sched, f.notify,creative?.draftKey()]); };
     const original = session.original ??= signature();
     kwInput.addEventListener('input',()=>creative?.keywordsChanged());
+    $$('[data-pfdev]',r).forEach(c=>c.addEventListener('change',()=>creative?.devicesChanged()));
     $$('input,select,textarea', r).forEach((el) => el.addEventListener('input', estimate));
     $$('input[type=radio],input[type=checkbox],select', r).forEach((el) => el.addEventListener('change', estimate));
     $('#pfDur', r).addEventListener('change', () => { $('#pfCustomW', r).classList.toggle('hidden', $('#pfDur', r).value !== 'custom'); const fr = $('input[name=pfMode][value=for]', r); fr.checked = true; estimate(); });

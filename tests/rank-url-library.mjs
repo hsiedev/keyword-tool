@@ -42,15 +42,15 @@ test('새 추적만 소재 ID로 시작하고 기존 추적의 저장 기준을 
 
 test('기준을 바꾸면 그 기준의 입력만 표시하고 저장 기준도 일치한다',()=>{
   const w={PlCreativeRules:{key:String}};
-  vm.runInNewContext(code('pl-creative-ui.js'),{window:w});
+  vm.runInNewContext(code('pl-creative-ui.js'),{window:w,Option:class{constructor(label,value){this.label=label;this.value=value;}}});
   const nodes=new Map();
-  const node=s=>{if(!nodes.has(s))nodes.set(s,{value:'',dataset:{}});return nodes.get(s);};
+  const node=s=>{if(!nodes.has(s))nodes.set(s,{value:'',dataset:{},replaceChildren(){}});return nodes.get(s);};
   const block=new Set();
-  const mount=initialMode=>w.PlCreativeUI.mount({classList:{add(){}},isConnected:true,querySelector:node},{initialMode,getItems:()=>[{kw:'검증키워드'}],urlFields:{classList:{toggle:(c,on)=>on?block.add(c):block.delete(c)}}});
+  const mount=initialMode=>w.PlCreativeUI.mount({classList:{add(){}},isConnected:true,querySelector:node,querySelectorAll:()=>[]},{initialMode,getItems:()=>[{kw:'검증키워드'}],urlFields:{classList:{toggle:(c,on)=>on?block.add(c):block.delete(c)}}});
   const ui=mount();
   const select=node('#pfCreativeMode'), raw=node('[data-panel]');
   assert.equal(ui.mode(),'creative'); assert.equal(raw.hidden,false); assert.equal(block.has('hidden'),true);
-  assert.throws(()=>ui.saveFields(),/매칭 검증/);
+  assert.throws(()=>ui.saveFields(),/검증된 소재 ID가 없는 키워드/);
   select.value='url'; select.onchange();
   assert.equal(raw.hidden,true); assert.equal(block.has('hidden'),false); assert.equal(ui.saveFields().matchMode,'url');
   select.value='creative'; select.onchange();

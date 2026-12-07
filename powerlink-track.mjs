@@ -18,6 +18,7 @@ import { bidReport, bidKeywordRows, uniqueBidKeywords, buildBidText, buildBidXls
 
 const MAXN = { pc: 10, mo: 5 };
 const DEVN = { pc: 'PC', mo: '모바일' };
+const DEVICES = Object.keys(DEVN);
 const KEEP_DAYS = 30;
 const FOCUS_MS = 20 * 60000, FOCUS_GAP = 60000;
 const RECENT_MS = 3 * 3600000;
@@ -61,15 +62,32 @@ function urlList(raw, label) {
 const urlsFor = (t, dev) => t.deviceUrls?.[dev]?.length ? t.deviceUrls[dev] : t.urls;
 const sameUrls = (a, b) => a.length === b.length && a.every((url, i) => url === b[i]);
 const isCreative = t => t?.matchMode === 'creative';
-const verifiedIds = i => Array.isArray(i?.creative?.ids) && i.creative.ids.length && i.creative.ids.every(Creative.validAdId) ? i.creative.ids : [];
-const matchOf = i => [i?.creative?.gid || '',i?.creative?.kid || '',verifiedIds(i)];
+const hasScopedCreative = i => !!i && Object.hasOwn(i, 'creativeByDevice');
+// 기기별 저장값이 있는 행은 다른 기기나 예전 공통 ID를 대신 쓰지 않는다.
+function creativeFor(i, dev) {
+  if (!hasScopedCreative(i)) return i?.creative;
+  const mappings = i.creativeByDevice;
+  return mappings && Object.hasOwn(mappings, dev) ? mappings[dev] : undefined;
+}
+const verifiedIds = m => Array.isArray(m?.ids) && m.ids.length && m.ids.every(Creative.validAdId) ? m.ids : [];
+const validCreativeMeta = m => Creative.validGid(m?.gid) && (m.kid == null || m.kid === '' || Creative.validKid(m.kid));
+const validCreativeMapping = m => validCreativeMeta(m) && verifiedIds(m).length > 0;
+const copyCreativeMapping = m => ({ gid: m.gid, kid: m.kid || '', ids: [...m.ids] });
+function matchOf(i, dev) {
+  const m = creativeFor(i, dev);
+  return [m?.gid || '', m?.kid || '', hasScopedCreative(i) && !validCreativeMeta(m) ? [] : verifiedIds(m)];
+}
 const revisions = new WeakMap();
 function creativeRevision(t) {
   if (!isCreative(t)) return 'url';
-  const prior = revisions.get(t.items), group=t.creativeGroup||'';
-  if (prior?.group===group) return prior.hash;
-  const hash = createHash('sha256').update(JSON.stringify([group,t.items.map(i=>[i.key,...matchOf(i)]).sort((a,b)=>a[0].localeCompare(b[0]))])).digest('hex');
-  revisions.set(t.items,{group,hash}); return hash;
+  const prior = revisions.get(t.items), group = t.creativeGroup || '', groups = t.creativeGroups, devices = t.devices;
+  if (prior?.group === group && prior.groups === groups && prior.devices === devices) return prior.hash;
+  const scoped = groups != null || t.items.some(hasScopedCreative);
+  const rows = t.items.map(i => scoped ? [i.key, hasScopedCreative(i), ...DEVICES.map(dev => matchOf(i, dev))] : [i.key, ...matchOf(i)]).sort((a, b) => a[0].localeCompare(b[0]));
+  // 예전 공통 매칭은 같은 해시를 유지하고, 기기별 매칭은 범위·기기·연결을 모두 비교한다.
+  const data = scoped ? ['device-v1', group, DEVICES.map(dev => groups?.[dev] || ''), devices, rows] : [group, rows];
+  const hash = createHash('sha256').update(JSON.stringify(data)).digest('hex');
+  revisions.set(t.items, { group, groups, devices, hash }); return hash;
 }
 
 // 예전 on은 그대로 기본값으로 두고, 따로 바꾼 기기만 기록한다.
@@ -88,8 +106,8 @@ function itemIndex(t) {
 // 추적 설정 검사 (화면에서 받은 값 → 저장할 값)
 export function cleanTracker(b, old) {
   const urls = urlList(b.urls, '공통 URL');
-  const deviceUrls = Object.fromEntries(['pc', 'mo'].map(dev => [dev, Object.hasOwn(b.deviceUrls || {}, dev) ? urlList(b.deviceUrls[dev], DEVN[dev] + ' 전용 URL') : old?.deviceUrls?.[dev] || []]));
-  const devices = ['pc', 'mo'].filter((d) => (Array.isArray(b.devices) ? b.devices : ['pc', 'mo']).includes(d));
+  const deviceUrls = Object.fromEntries(DEVICES.map(dev => [dev, Object.hasOwn(b.deviceUrls || {}, dev) ? urlList(b.deviceUrls[dev], DEVN[dev] + ' 전용 URL') : old?.deviceUrls?.[dev] || []]));
+  const devices = DEVICES.filter((d) => (Array.isArray(b.devices) ? b.devices : DEVICES).includes(d));
   if (!devices.length) throw new Error('PC나 모바일 중 하나는 골라주세요');
   const matchMode = b.matchMode ?? (isCreative(old) ? 'creative' : 'url');
   if (!['url','creative'].includes(matchMode)) throw new Error('순위 추적 기준을 다시 선택해 주세요.');
@@ -110,22 +128,51 @@ export function cleanTracker(b, old) {
       target: { pc: obj && 'targetPc' in obj ? tg(obj.targetPc) : o.target?.pc ?? null, mo: obj && 'targetMo' in obj ? tg(obj.targetMo) : o.target?.mo ?? null } });
   }
   if (!items.length) throw new Error('추적할 키워드를 넣어주세요');
-  let creativeGroup = '';
+  let creativeGroup = '', creativeGroups;
+  const assertCreativeSignature = v => {
+    if (typeof b.creativeSignature !== 'string' || b.creativeSignature !== v.signature) throw new Error('화면에서 검증한 소재 ID와 달라요. 현재 키워드와 RAW로 다시 검증해 주세요.');
+  };
   if (matchMode === 'creative') {
-    if (b.creativeRaw != null) {
+    if (b.creativeRawScopes != null) {
+      const groups = b.creativeGroups === undefined ? {} : b.creativeGroups;
+      const v = Creative.resolveDevices(items, b.creativeRawScopes, devices, groups);
+      const failed = v.rows.find(r => r.status !== 'ready');
+      if (failed) throw new Error(`${DEVN[failed.dev]} · ${failed.kw}: ${failed.reason}`);
+      assertCreativeSignature(v);
+      creativeGroups = Object.fromEntries(devices.filter(dev => Object.hasOwn(groups, dev)).map(dev => [dev, groups[dev]]));
+      for (const [n, i] of items.entries()) {
+        i.creativeByDevice = {};
+        for (const dev of devices) {
+          const r = v.byDevice[dev]?.rows[n];
+          if (r?.key !== i.key || r.status !== 'ready' || !validCreativeMapping(r)) throw new Error(`${DEVN[dev]} · ${i.kw}: 검증한 소재 ID가 없어요. 해당 기기의 RAW를 다시 확인해 주세요.`);
+          i.creativeByDevice[dev] = copyCreativeMapping(r);
+        }
+      }
+    } else if (b.creativeRaw != null) {
       creativeGroup = typeof b.creativeGroup === 'string' ? b.creativeGroup : '';
-      const v = Creative.resolve(items,b.creativeRaw,creativeGroup);
+      const v = Creative.resolve(items, b.creativeRaw, creativeGroup);
       const failed = v.rows.find(r => r.status !== 'ready');
       if (failed) throw new Error(`${failed.kw}: ${failed.reason}`);
-      if (typeof b.creativeSignature !== 'string' || b.creativeSignature !== v.signature) throw new Error('화면에서 검증한 소재 ID와 달라요. 현재 키워드와 RAW로 다시 검증해 주세요.');
-      for (const [n,r] of v.rows.entries()) items[n].creative = {gid:r.gid,kid:r.kid,ids:r.ids};
+      assertCreativeSignature(v);
+      for (const [n, r] of v.rows.entries()) items[n].creative = copyCreativeMapping(r);
     } else {
       if (!isCreative(old)) throw new Error('소재 ID 추적은 키워드와 소재 RAW를 넣고 먼저 검증해 주세요.');
       creativeGroup = old.creativeGroup || '';
+      if (old.creativeGroups != null) creativeGroups = { ...old.creativeGroups };
       for (const i of items) {
-        const o = before.get(i.key), ids = verifiedIds(o);
-        if (!ids.length || !Creative.validGid(o?.creative?.gid) || (o.creative.kid && !Creative.validKid(o.creative.kid))) throw new Error(`${i.kw}: 검증한 소재 ID가 없어요. 키워드와 소재 RAW를 함께 검증해 주세요.`);
-        i.creative = {gid:o.creative.gid,kid:o.creative.kid || '',ids:[...ids]};
+        const o = before.get(i.key);
+        if (hasScopedCreative(o)) {
+          // 새 RAW 없이 기기를 잠깐 빼는 편집은 저장된 연결을 보존한다.
+          i.creativeByDevice = { ...o.creativeByDevice };
+          for (const dev of devices) {
+            const m = creativeFor(o, dev);
+            if (!validCreativeMapping(m)) throw new Error(`${DEVN[dev]} · ${i.kw}: 검증한 소재 ID가 없어요. 해당 기기의 RAW를 함께 검증해 주세요.`);
+            i.creativeByDevice[dev] = copyCreativeMapping(m);
+          }
+        } else {
+          if (!validCreativeMapping(o?.creative)) throw new Error(`${i.kw}: 검증한 소재 ID가 없어요. 키워드와 소재 RAW를 함께 검증해 주세요.`);
+          i.creative = copyCreativeMapping(o.creative);
+        }
       }
     }
   }
@@ -135,7 +182,7 @@ export function cleanTracker(b, old) {
     minutes: Math.min(1440, Math.max(10, Math.round(Number(s.minutes) || 60))) };
   if (mode === 'hours' && hm(sched.from) === hm(sched.to)) throw new Error('추적 시작 시각과 끝 시각이 같아요');
   const name = WorkTitle.clean(b.name) || old?.name || WorkTitle.dateTitle();
-  return { name, urls, deviceUrls, devices, interval, items, sched, notify: b.notify !== false, matchMode, creativeGroup };
+  return { name, urls, deviceUrls, devices, interval, items, sched, notify: b.notify !== false, matchMode, creativeGroup, ...(creativeGroups ? { creativeGroups } : {}) };
 }
 
 // 추가만: 현재 목록을 기준으로 중복·상한 검사. 기존 키워드 객체와 순서를 유지.
@@ -323,14 +370,14 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
     const it = itemIndex(t).get(key);
     if (!eligible(t) || !it || !t.devices.includes(dev) || !deviceOn(it, dev)) return;
     if (paused()) return false;
-    const creative = isCreative(t), ids = creative ? verifiedIds(it) : [];
+    const creative = isCreative(t), match = creative ? matchOf(it, dev) : null, ids = match?.[2] || [];
     const urls = urlsFor(t, dev), k = rowKey(key, dev), token = { row: k, dev };
     checking.set(t, token);
-    const stillSame = creative ? JSON.stringify(matchOf(it)) : '';
+    const stillSame = creative ? JSON.stringify(match) : '';
     const currentItem = () => {
       if (checking.get(t) !== token || !eligible(t) || !t.devices.includes(dev) || isCreative(t) !== creative || (!creative && !sameUrls(urls, urlsFor(t, dev)))) return null;
       const now = itemIndex(t).get(key);
-      return now && deviceOn(now, dev) && (!creative || JSON.stringify(matchOf(now)) === stillSame) ? now : null;
+      return now && deviceOn(now, dev) && (!creative || JSON.stringify(matchOf(now, dev)) === stillSame) ? now : null;
     };
     let res, current;
     try {
@@ -385,8 +432,9 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
     if (L.at) { L.prev = L.r; L.prevAt = L.at; }
     L.r = res.rank; L.at = now; L.total = res.total; L.n = (L.n || 0) + 1;
     if (res.display) L.display = res.display;
-    if (creative) L.creativeId = res.adId || '';
-    const provenance = creative ? {...observation,matchMode:'creative',...(res.adId?{adId:res.adId}:{})} : observation;
+    const creativeId = creative && res.coverage === 'found' ? res.adId : '';
+    if (creative) L.creativeId = creativeId;
+    const provenance = creative ? { ...observation, matchMode: 'creative', ...(creativeId ? { adId: creativeId } : {}) } : observation;
     const ch = judge(L, res.rank, current.target?.[dev]);
     if (ch) eventOf(t, current, dev, ch, res.rank);
     try { fs.mkdirSync(dirOf(t.id), { recursive: true }); fs.appendFileSync(path.join(dirOf(t.id), `p-${dayOf(now)}.jsonl`), JSON.stringify([now, it.key, dev, res.rank, res.total, provenance ?? null]) + '\n'); }
@@ -565,21 +613,24 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
     return [...[...last.values()].filter((b) => !keep.has(b)), ...tail].sort((a, b) => a.at - b.at);
   }
   function view(t, withSpark = true, now = Date.now()) {
-    const m = recent.get(t.id);
+    const m = recent.get(t.id), creative = isCreative(t);
     const rows = [];
     for (const it of t.items) for (const dev of t.devices) {
-      const k = rowKey(it.key, dev), L = t.last?.[k] || {}, on = deviceOn(it, dev);
+      const k = rowKey(it.key, dev), last = t.last?.[k] || {}, on = deviceOn(it, dev);
+      const ids = creative ? matchOf(it, dev)[2] : [], creativeId = ids.includes(last.creativeId) ? last.creativeId : '';
+      // 저장 파일에 연결이 없거나 맞지 않으면 과거 노출을 현재 결과로 보여주지 않는다.
+      const L = creative && hasScopedCreative(it) && (!ids.length || (last.r != null && !creativeId)) ? {} : last;
       rows.push({ key: it.key, kw: it.kw, dev, on, bid0: it.bid0 ?? null, target: it.target?.[dev] ?? null,
         pos: t.pos?.data?.[it.key]?.[dev] || null, posErr: t.pos?.data?.[it.key]?.[dev + 'Err'] || '', r: L.r ?? null, at: L.at || null, prev: L.prev, prevAt: L.prevAt || null,
-        total: L.total ?? null, n: L.n || 0, state: L.state || null, ...(isCreative(t)?{creativeId:L.creativeId||'',creativeCount:verifiedIds(it).length}:{}),
+        total: L.total ?? null, n: L.n || 0, state: L.state || null, ...(creative ? { creativeId, creativeCount: ids.length } : {}),
         partial: L.partialAt>L.at || (!!L.partialAt&&!L.at) ? {at:L.partialAt,checked:L.partialCount,listed:L.listed,reason:L.partialReason} : null,
         failure: L.failedAt ? { at: L.failedAt, reason: L.failure || '' } : null,
-        ambiguous: L.ambiguousAt ? { at: L.ambiguousAt, reason: L.ambiguousReason || '' } : null,
+        ambiguous: last.ambiguousAt ? { at: last.ambiguousAt, reason: last.ambiguousReason || '' } : null,
         legacyMiss: !!(on && dev==='mo' && L.at && L.r==null && !L.coverage), blank: !!(L.blankAt && L.blankAt > (L.at || 0)), focus: !!(t.on && on && !t.deviceFocus?.[k]?.once && t.deviceFocus?.[k]?.until > now),
         sp: withSpark ? (m?.get(k) || []) : undefined });
     }
     return { id: t.id, name: t.name, urls: t.urls, deviceUrls: t.deviceUrls || { pc: [], mo: [] }, devices: t.devices, interval: t.interval, sched: t.sched, notify: t.notify !== false,
-      items: t.items, matchMode: isCreative(t)?'creative':'url', creativeGroup: t.creativeGroup || '', creativeRevision: creativeRevision(t), on: !!t.on, waiting: !!t.waiting, inRound: !!t.inRound, cur: t.cur || '', note: t.note || '', nextAt: t.nextAt || 0, endAt: t.endAt || null,
+      items: t.items, matchMode: creative ? 'creative' : 'url', creativeGroup: t.creativeGroup || '', ...(t.creativeGroups ? { creativeGroups: t.creativeGroups } : {}), creativeRevision: creativeRevision(t), on: !!t.on, waiting: !!t.waiting, inRound: !!t.inRound, cur: t.cur || '', note: t.note || '', nextAt: t.nextAt || 0, endAt: t.endAt || null,
       startedAt: t.startedAt || null, stoppedAt: t.stoppedAt || null, endReason: t.endReason || '', roundMs: t.roundMs || null, rounds: t.rounds || 0, checks: t.checks || 0,
       posAt: t.pos?.at || null, posErr: t.pos?.err || '', posBusy: fetching.has(t.id),
       bids: bidsForView(t), createdAt: t.createdAt, updatedAt: t.updatedAt, saveErr: t.saveErr || '', rows };
@@ -746,14 +797,17 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
           }
           // URL 또는 소재 연결이 바뀐 행의 최신 비교값만 새로 잡고 과거 기록은 유지.
           const switched = isCreative(old) !== isCreative(v);
-          const changed = ['pc', 'mo'].filter(dev=>switched || v.devices.includes(dev)!==old.devices.includes(dev) || (!isCreative(v)&&!sameUrls(urlsFor(v,dev),urlsFor(old,dev))));
+          const changed = DEVICES.filter(dev => switched || v.devices.includes(dev) !== old.devices.includes(dev) || (!isCreative(v) && !sameUrls(urlsFor(v, dev), urlsFor(old, dev))));
           const oldItems = itemIndex(old);
           const affected = new Set();
-          if (isCreative(v)) for (const it of v.items) if (JSON.stringify(matchOf(oldItems.get(it.key)))!==JSON.stringify(matchOf(it))) for (const dev of v.devices) affected.add(rowKey(it.key,dev));
-          const changedRow = key=>affected.has(key)||changed.includes(key.split('|').at(-1));
+          if (isCreative(v)) for (const it of v.items) for (const dev of v.devices) {
+            if (JSON.stringify(matchOf(oldItems.get(it.key), dev)) !== JSON.stringify(matchOf(it, dev))) affected.add(rowKey(it.key, dev));
+          }
+          const changedRow = key => affected.has(key) || changed.includes(key.split('|').at(-1));
           const inFlight = checking.get(old);
           if (inFlight && changedRow(inFlight.row)) checking.delete(old);
           Object.assign(old, v);
+          if (!Object.hasOwn(v, 'creativeGroups')) delete old.creativeGroups;
           const enabled = new Set(old.items.flatMap(it => enabledRows(old, it).map(dev => rowKey(it.key, dev))));
           for (const key of Object.keys(old.deviceFocus || {})) if (!enabled.has(key) || (isCreative(v)&&changedRow(key))) delete old.deviceFocus[key];
           for (const key of Object.keys(old.last || {})) if (changedRow(key)) delete old.last[key];
