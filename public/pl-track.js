@@ -1045,7 +1045,7 @@
       id: t.id, baseKeys: t.items.map(i => i.key), name: t.name, urls: t.urls.join('\n'), deviceUrls: { pc: (t.deviceUrls?.pc || []).join('\n'), mo: (t.deviceUrls?.mo || []).join('\n') }, devices: [...t.devices], interval: t.interval, byKey: new Map(t.items.map(it => [it.key, it])),
       kws: t.items.map((i) => fmtLine({ kw: i.kw, pc: i.target?.pc ?? '', mo: i.target?.mo ?? '', bid: i.bid0 ?? null })).join('\n'),
       sched: { ...t.sched }, notify: t.notify, on: t.on, bid0: Object.fromEntries(t.items.filter((i) => i.bid0 != null).map((i) => [i.key, i.bid0])),
-    } : { bid0: {}, id: '', name: '', urls: localStorage.getItem('plUrls') || '', deviceUrls: { pc: '', mo: '' }, devices: ['pc', 'mo'], interval: 5, kws: '', sched: { mode: 'always', from: '09:00', to: '24:00', minutes: 60 }, notify: true, on: false };
+    } : { bid0: {}, id: '', name: '', urls: '', deviceUrls: { pc: '', mo: '' }, devices: ['pc', 'mo'], interval: 5, kws: '', sched: { mode: 'always', from: '09:00', to: '24:00', minutes: 60 }, notify: true, on: false };
     S.edit = f; draw();
   }
   // 키워드 칸 한 줄 = "키워드, PC목표, 모바일목표, 1200원" (목표 하나면 PC·모바일 같게, 없으면 -). '원'이 붙거나 70 이상인 수는 최초 입찰가
@@ -1171,13 +1171,9 @@
     const f = S.edit, s = f.sched;
     const hours = (v) => Array.from({ length: 25 }, (_, h) => `<option value="${pad(h)}:00" ${v === pad(h) + ':00' ? 'selected' : ''}>${h}시</option>`).join('');
     const durCustom = !DURS.some(([m]) => m === s.minutes);
-    const jobs = (window.__PL_JOBS?.() || []).filter((m) => !m.parentId).slice(0, 40);
     return `<div class="card" id="pltForm">
       <h3>${f.id ? '추적 설정' : '새 추적'}<span class="muted" style="font-size:12px">${f.id && f.on ? '저장하면 바로 다시 확인해요' : ''}</span></h3>
-      <div class="grid g2 plt-form-context">
-        <label class="plt-f">이름 <input class="inp" id="pfName" maxlength="60" placeholder="비우면 날짜와 시간으로 지정 (예: 1202 11:49)" value="${e2(f.name)}"></label>
-        ${jobs.length ? `<label class="plt-f">분석에서 가져오기 <select class="inp" id="pfJob"><option value="">파워링크 분석 내역에서 URL·기기·키워드 불러오기</option>${jobs.map((m) => `<option value="${e2(m.id)}">${e2(m.name)} (${m.total}개)</option>`).join('')}</select></label>` : ''}
-      </div>
+      <label class="plt-f plt-form-name">이름 <input class="inp" id="pfName" maxlength="60" placeholder="비우면 날짜와 시간으로 지정 (예: 1202 11:49)" value="${e2(f.name)}"></label>
       <div class="plt-f plt-url-fields" id="pfUrlFields" role="group" aria-labelledby="pfUrlTitle" aria-describedby="pfUrlHint">
         <b id="pfUrlTitle">내 파워링크 URL</b>
         <span class="muted" id="pfUrlHint">같은 주소는 공통 URL에 넣으세요. 기기 전용 URL을 넣으면 그 기기에는 전용 주소만 써요. 여러 주소는 한 줄에 하나씩 넣으세요.</span>
@@ -1185,7 +1181,8 @@
           ['pfUrls', '공통 URL', f.urls, '두 기기에서 같은 URL을 쓰면 여기에 입력'],
           ['pfUrlsPc', 'PC 전용 URL', f.deviceUrls.pc, 'https://www.example.com/event'],
           ['pfUrlsMo', '모바일 전용 URL', f.deviceUrls.mo, 'https://m.example.com/event'],
-        ].map(([id, label, value, example]) => `<div class="plt-url-row"><label for="${id}">${label}</label><div class="plt-url-input"><textarea class="inp" id="${id}" data-urlbook="multi" data-urlbook-lines rows="2" wrap="off" placeholder="${example}">${e2(value)}</textarea></div></div>`).join('')}
+        ].map(([id, label, value, example]) => `<div class="plt-url-row"><label for="${id}">${label}</label><div class="plt-url-input"><textarea class="inp" id="${id}" rows="2" wrap="off" placeholder="${example}">${e2(value)}</textarea></div></div>`).join('')}
+        <div id="pfUrlLibrary" class="plt-url-library"></div>
       </div>
       <div class="grid g2 plt-fgrid">
         <div>
@@ -1246,29 +1243,7 @@
     $('#pfFrom', r).addEventListener('change', () => { $('input[name=pfMode][value=hours]', r).checked = true; estimate(); });
     $('#pfTo', r).addEventListener('change', () => { $('input[name=pfMode][value=hours]', r).checked = true; estimate(); });
     $('#pfNotify', r).addEventListener('change', (e) => { if (e.target.checked) askPermission(); });
-    const job = $('#pfJob', r);
-    let jobRevision = 0;
-    if (job) job.onchange = async () => {
-      const revision = ++jobRevision, id = job.value, before = signature();
-      const valid = () => current() && !pending && revision === jobRevision && signature() === before && job.value === id;
-      if (!id || pending) return;
-      if (kwInput.value.trim()) {
-        const ok = await uiConfirm('분석에서 가져오면 이 폼의 키워드·공통 URL·기기 선택이 바뀌어요. 가져올까요? 기기별 URL과 저장한 기존 기록은 바뀌지 않아요.', { ok: '가져오기', danger: false, focusCancel: true });
-        if (!ok) { if (valid()) job.value = ''; return; }
-        if (!valid()) return;
-      }
-      try {
-        const j = await api('/api/pl/job?id=' + encodeURIComponent(id)), jb = j.job;
-        if (!valid()) { if (current() && revision === jobRevision && !pending) { job.value = ''; toast('가져오는 사이에 입력이 바뀌었어요. 기존 입력을 그대로 두었어요.', 'warn'); } return; }
-        $('#pfUrls', r).value = (jb.urls || []).join('\n');
-        // 분석기의 URL은 공통값. 기존에 따로 지정한 URL은 덮어쓰지 않음.
-        $$('[data-pfdev]', r).forEach(c => c.checked = (jb.devices || []).includes(c.dataset.pfdev));
-        const rows = (jb.rows || []).filter(x => x.on !== false && x.kw);
-        kwInput.value = rows.map(x => fmtLine({ kw: x.kw, pc: '', mo: '', bid: won0(x.bid) })).join('\n');
-        toast(`키워드 ${rows.length.toLocaleString('ko-KR')}개를 불러왔어요`, 'ok');
-      } catch (e) { if (valid()) { job.value = ''; toast(e.message, 'warn'); } }
-      if (current()) estimate();
-    };
+    window.UrlBook?.mountTracker($('#pfUrlLibrary', r), [$('#pfUrls', r), $('#pfUrlsPc', r), $('#pfUrlsMo', r)], () => current() && !pending);
     const fileIn = $('#pfFile', r);
     if (fileIn) fileIn.onchange = async () => {
       if (!window.__PL_ROWS) return toast('새로고침한 뒤 다시 해 주세요', 'warn');

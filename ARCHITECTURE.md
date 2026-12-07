@@ -191,7 +191,11 @@ start.bat → server.mjs (127.0.0.1:8787)
 
 ### 저장한 URL (urlbook.js · /api/url-book)
 
-`public/urlbook.js`가 MutationObserver로 URL 칸(`#plUrls`, `#pfUrls` = multi · 브리프 `input[data-ab-field=official|landing]` = full · `input[data-b=url]`, `input[data-f=dispUrl]` = host · `[data-urlbook]`)을 찾아 바로 뒤에 `.ub-bar`(버튼 하나)를 붙인다. 화면 코드는 고치지 않고, 값을 넣은 뒤 `input`/`change` 이벤트를 보내 각 화면의 원래 저장 처리를 탄다. 넣는 값: multi = 줄마다 하나(더하기는 중복 빼고 뒤에), full = 첫 URL에 https:// 보장, host = 도메인만. 고르기 창(`.ub-pop`, fixed)은 칸이 다시 그려지면 같은 선택자로 새 칸에 다시 붙는다. 서버 `urlBookOp`: save(같은 이름이면 URL 교체, 같은 URL 묶음이 다른 이름으로 있으면 `dup`) · rename · del · use(`usedAt`, 목록은 최근 쓴 순). 최근 쓴 URL은 `/api/pl/jobs`(meta에 `urls`)와 `/api/pl/track?lite=1&urls=1`(`urlSets`)에서 저장 안 한 묶음만 6개.
+`public/urlbook.js`가 일반 화면의 URL 칸(`#plUrls` = multi · 브리프 = full · 카피·목업 = host · `[data-urlbook]`) 아래에 고르기 버튼을 붙인다. 값을 넣은 뒤 `input`/`change`로 화면의 기존 처리를 부른다. 일반 화면의 최근 목록은 `/api/pl/jobs`와 `/api/pl/track?lite=1&urls=1`에서 저장하지 않은 묶음 6개를 읽는다.
+
+순위 추적 폼은 `mountTracker`로 최근 개별 URL 최대 8개와 이름을 붙인 공용 목록을 보여준다. 같은 두 조회 경로의 주소만 읽으며, 분석 작업의 키워드·기기·입찰가를 가져오지 않는다. 새 폼의 URL은 자동으로 채우지 않는다. 주소를 선택하면 공통·PC·모바일 중 지정한 칸에만 중복 없이 추가하고, URL 경로 및 쿼리의 대소문자와 쉼표를 유지한다.
+
+서버 `urlBookOp`의 `register`는 이름과 HTTP(S) 주소를 검사하고 동일 이름이 있으면 새 등록을 거부한다. 이전 `save`·`rename`·`del`·`use` 규칙은 그대로이며, 두 화면은 같은 `data/url-book.json`을 쓴다. 즐겨찾기 등록으로 추적 설정을 저장하거나 순위 확인을 시작하지 않는다.
 
 ### Shift+클릭 범위 체크 (shiftcheck.js)
 

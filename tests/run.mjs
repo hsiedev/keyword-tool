@@ -266,6 +266,23 @@ await test('보안: 폴더 밖 파일 읽기 차단 (../config.json)', async () 
 await test('서버: 25MB 넘는 요청은 413', async () => eq((await post('/api/settings', '{"a":"' + 'x'.repeat(26 * 1024 * 1024) + '"}')).status, 413));
 await test('서버: JSON이 아닌 요청은 400', async () => eq((await post('/api/settings', '{bad')).status, 400));
 await test('서버: start.bat 루프 없이 다시 시작 요청하면 안내만', async () => { const j = await (await post('/api/restart', {})).json(); eq(j.ok, false); });
+await test('자주 쓰는 URL 등록: 같은 이름은 덮어쓰지 않고 주소 원문을 보존', async () => {
+  const upper='https://example.invalid/Event?k=AB,1', lower='https://example.invalid/event?k=ab,1';
+  const add = (name,urls) => post('/api/url-book',{op:'register',name,urls});
+  const first = await (await add('내 PC 광고',[upper])).json();
+  ok(first.added); eq(first.items[0].urls,[upper]);
+  eq((await add('  내  PC 광고  ',[lower])).status,409);
+  const distinct = await (await add('다른 URL',[lower])).json();
+  ok(distinct.added); eq(distinct.items.map(x=>x.urls),[[upper],[lower]]);
+  const duplicate = await (await add('같은 주소',[upper])).json();
+  eq(duplicate.dup,'내 PC 광고');
+  eq((await add('',[upper])).status,400);
+  eq((await add('지원하지 않는 주소',['ftp://example.invalid/path'])).status,400);
+  const concurrent=await Promise.all([add('동시 등록',['https://test-one.invalid/']),add('동시 등록',['https://test-two.invalid/'])]);
+  eq(concurrent.map(r=>r.status).sort(),[200,409]);
+  const book=await (await get('/api/url-book')).json();
+  eq(book.items.length,3); eq(book.items.find(x=>x.id===first.added).urls,[upper]);
+});
 await test('자동완성: 네이버 관련·자동완성·구글을 합치고 띄어쓰기만 다른 것·원래 키워드는 하나로', async () => {
   const j = await (await get('/api/suggest?keyword=' + encodeURIComponent('운전자보험'))).json();
   eq(j.related.map((x) => x.keyword), ['운전자보험 필요성']);

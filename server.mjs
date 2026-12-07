@@ -81,12 +81,23 @@ function urlBookOp(b) {
   const find = (id) => items.find((x) => x.id === String(id || '')) || fail(404, '없는 항목이에요 (다른 창에서 지웠을 수 있어요)');
   const op = String(b?.op || '');
   let extra = {};
-  if (op === 'save') {
+  if (op === 'save' || op === 'register') {
     const urls = cleanUrls(b.urls);
     if (!urls.length) fail(400, '저장할 URL이 없어요');
-    const name = cleanName(b.name) || urls[0].replace(/^https?:\/\//i, '').split(/[/?#]/)[0].slice(0, 40);
+    const register = op === 'register', requested = cleanName(b.name);
+    if (register && !requested) fail(400, '등록할 이름을 넣어 주세요');
+    if (register && urls.some(x => {
+      try {
+        const u = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(x) ? x : 'https://' + x);
+        return !/^https?:$/.test(u.protocol) || !u.hostname || !!(u.username || u.password) || /[\\\x00-\x1f\x7f]/.test(x);
+      } catch { return true; }
+    })) fail(400, '잘못된 URL이 있어요. http 또는 https 주소를 한 줄에 하나씩 넣어 주세요.');
+    const name = requested || urls[0].replace(/^https?:\/\//i, '').split(/[/?#]/)[0].slice(0, 40);
     const same = items.find((x) => x.name.toLowerCase() === name.toLowerCase());
-    const dup = items.find((x) => keyOf(x.urls) === keyOf(urls));
+    if (register && same) fail(409, '같은 이름이 이미 있어요. 다른 이름으로 등록해 주세요.');
+    // 새 등록에서는 대소문자나 쉼표가 다른 주소를 같은 값으로 보지 않아요.
+    const compare = register ? v => [...v].sort().join('\n') : keyOf;
+    const dup = items.find((x) => compare(x.urls) === compare(urls));
     if (same) { same.urls = urls; same.usedAt = Date.now(); extra = { updated: same.id }; }
     else if (dup) return { items, dup: dup.name, id: dup.id };
     else {

@@ -1,11 +1,11 @@
 // 저장한 URL: URL 칸 아래 [저장한 URL ▾] → 저장해 둔 URL을 골라 넣거나, 지금 칸의 URL을 이름 붙여 저장
-// - 붙는 곳: 파워링크 분석기 · 순위 추적 (여러 줄) / AI 키워드 생성기 브리프의 공식·랜딩 URL (https 주소) / AI 카피 생성기 홈페이지 · 광고 목업 표시 URL (도메인만)
+// - 파워링크 분석기 등은 입력 칸 아래 버튼, 순위 추적은 최근 URL·자주 쓰는 URL을 한 곳에 보여줘요.
 // - 저장은 서버 data/url-book.json 하나 → 모든 화면이 같은 목록을 씀 (GitHub에는 안 올림)
 // - '최근 쓴 URL' = 파워링크 분석 · 순위 추적에 넣었던 URL (저장 안 한 것만)
 // - 새 칸은 [data-urlbook="multi|full|host"]만 붙이면 됨
 (function () {
   const FIELDS = [
-    ['#plUrls', 'multi'], ['#pfUrls', 'multi'],
+    ['#plUrls', 'multi'],
     ['input[data-ab-field="official"]', 'full'], ['input[data-ab-field="landing"]', 'full'],
     ['input[data-b="url"]', 'host'], ['input[data-f="dispUrl"]', 'host'],
     ['[data-urlbook]', ''],
@@ -198,5 +198,120 @@
   addEventListener('resize', () => pop && place());
   addEventListener('scroll', () => { if (pop) requestAnimationFrame(place); }, true);
 
-  window.UrlBook = { list: async () => (items = (await api()).items || []), scan };
+  // 순위 추적 폼: 분석 작업 전체가 아니라 주소만 넣고, 공용 URL 저장소를 사용해요.
+  const urlLines = text => String(text || '').split(/\r\n|\n|\r/).map(v => v.trim()).filter(Boolean);
+  const cleanAddress = v => {
+    if (typeof v !== 'string') return '';
+    const x = v.trim();
+    if (!x || x.length > 4096 || /[\s\\\x00-\x1f\x7f]/.test(x) || /^(javascript|data|vbscript|file):/i.test(x)) return '';
+    try {
+      const u = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(x) ? x : 'https://' + x);
+      return /^https?:$/.test(u.protocol) && u.hostname && !u.username && !u.password ? x : '';
+    } catch { return ''; }
+  };
+  const timeOf = at => Number(at) || Date.parse(at) || 0;
+  function collectRecentUrls(jobs, trackers, last = '') {
+    const groups = [...jobs.map(j => [j?.urls, timeOf(j?.updatedAt || j?.createdAt)]), ...trackers.map(t => [t?.urls, timeOf(t?.at)])].sort((a,b) => b[1] - a[1]);
+    groups.push([urlLines(last), 0]);
+    const found = new Set();
+    for (const [urls] of groups) for (const url of Array.isArray(urls) ? urls : []) {
+      const value = cleanAddress(url); if (!value) continue;
+      found.add(value); if (found.size === 8) return [...found];
+    }
+    return [...found];
+  }
+  function appendUrls(current, urls) {
+    const checked = urls.map(cleanAddress);
+    if (!checked.length || checked.some(x => !x)) throw Error('목록에 사용할 수 없는 URL이 있어요. 입력 칸은 그대로 뒀어요.');
+    const existing = urlLines(current), seen = new Set(existing);
+    const fresh = [...new Set(checked)].filter(x => !seen.has(x));
+    if (existing.length + fresh.length > 20) throw Error('한 칸에 URL은 20개까지 넣을 수 있어요. 기존 입력은 그대로 뒀어요.');
+    const prior = String(current || '').trimEnd();
+    return { value: fresh.length ? [prior,...fresh].filter(Boolean).join('\n') : current, added: fresh.length };
+  }
+  async function readHistory(path, field) {
+    const r = await fetch(path, {cache:'no-store'});
+    if (!r.ok) throw Error('URL 내역을 읽지 못했어요.');
+    const j = await r.json();
+    if (!Array.isArray(j?.[field])) throw Error('URL 내역을 확인하지 못했어요.');
+    return j[field];
+  }
+  function mountTracker(panel, fields, canEdit) {
+    const names = ['공통 URL','PC 전용 URL','모바일 전용 URL'];
+    panel.innerHTML = `<div class="plt-url-library-top"><label for="pfUrlTarget">넣을 URL 칸</label><select class="inp" id="pfUrlTarget">${names.map((x,i) => `<option value="${i}">${x}</option>`).join('')}</select><span class="muted">주소만 추가해요. 기존 입력은 덮어쓰지 않아요.</span></div>
+      <div class="plt-url-library-grid">
+        <section aria-labelledby="pfRecentUrlTitle"><h4 id="pfRecentUrlTitle">최근 URL</h4><div class="plt-url-library-list" id="pfRecentUrls"><p class="muted">최근 URL을 읽는 중…</p></div></section>
+        <section aria-labelledby="pfFavoriteUrlTitle"><div class="plt-url-library-head"><h4 id="pfFavoriteUrlTitle">자주 쓰는 URL</h4><button type="button" class="btn sm" data-tu="register">입력한 URL 등록</button></div><div class="plt-url-library-list" id="pfFavoriteUrls"><p class="muted">저장 목록을 읽는 중…</p></div></section>
+      </div><p class="muted plt-url-library-status" id="pfUrlLibraryStatus" role="status"></p>`;
+    const $ = s => panel.querySelector(s), status = $('#pfUrlLibraryStatus'), destination = $('#pfUrlTarget');
+    const notice = (message, warn = false) => { status.textContent = message; status.classList.toggle('plt-url-library-warn',warn); };
+    const alive = () => panel.isConnected;
+    let favorites = [], recentUrls = [], revision = 0, busy = false;
+    const displayFavorites = (list) => {
+      favorites = order(list.filter(x => x && typeof x.id === 'string' && typeof x.name === 'string' && Array.isArray(x.urls) && x.urls.length));
+      $('#pfFavoriteUrls').innerHTML = favorites.length ? favorites.map((x,i) => `<div class="plt-url-library-row"><button class="plt-url-use" type="button" data-tu="favorite" data-index="${i}" title="${esc(x.urls.join('\n'))}" aria-label="${esc(x.name)} URL 넣기"><b>${esc(x.name)}</b><span>${esc(x.urls.join(' · '))}</span></button><button class="btn sm" type="button" data-tu="name" data-index="${i}" aria-label="${esc(x.name)} 이름 바꾸기">이름</button><button class="btn sm" type="button" data-tu="delete" data-index="${i}" aria-label="${esc(x.name)} 삭제">삭제</button></div>`).join('') : '<p class="muted">입력한 주소에 이름을 붙여 등록해 보세요.</p>';
+    };
+    const loadFavorites = async () => {
+      const current = ++revision;
+      try { const j = await api(); if (alive() && current === revision) displayFavorites(items = j.items || []); }
+      catch(e) { if (alive() && current === revision) $('#pfFavoriteUrls').textContent = e.message; }
+    };
+    const loadRecent = async () => {
+      const pairs = await Promise.allSettled([readHistory('/api/pl/jobs','jobs'),readHistory('/api/pl/track?lite=1&urls=1','urlSets')]);
+      if (!alive()) return;
+      let last = ''; try { last = localStorage.getItem('plUrls') || ''; } catch {}
+      recentUrls = collectRecentUrls(pairs[0].value || [],pairs[1].value || [],last);
+      const error = pairs.some(p => p.status === 'rejected');
+      $('#pfRecentUrls').innerHTML = (recentUrls.length ? recentUrls.map((x,i) => `<div class="plt-url-library-row"><button type="button" class="plt-url-use" data-tu="recent" data-index="${i}">${esc(x)}</button><button type="button" class="btn sm" data-tu="pin" data-index="${i}" aria-label="${esc(x)} 등록">등록</button></div>`).join('') : '') + (!recentUrls.length || error ? `<p class="muted">${error ? '일부 또는 전체 주소 내역을 읽지 못했어요.' : '최근 사용한 URL이 없어요.'}</p>` : '');
+    };
+    function use(urls) {
+      const i = Number(destination.value), el = fields[i];
+      if (!el || el.disabled || el.readOnly) return false;
+      const {value,added} = appendUrls(el.value,urls);
+      if (!added) { notice(`${names[i]}에 이미 들어 있어요.`); return true; }
+      el.value = value;
+      el.dispatchEvent(new Event('input',{bubbles:true}));
+      notice(`${names[i]}에 ${added}개를 추가했어요.`);
+      return true;
+    }
+    async function write(body) {
+      const j = await api(body);
+      if (alive()) { revision++; displayFavorites(items = j.items || []); }
+      return j;
+    }
+    async function register(urls) {
+      if (!urls.length) { notice('선택한 URL 칸에 등록할 주소를 넣어 주세요.',true); return; }
+      if (urls.length > 20 || urls.some(x => !cleanAddress(x))) { notice('올바른 URL을 한 줄에 하나씩, 20개까지 넣어 주세요.',true); return; }
+      const name = await window.uiPrompt(`주소 ${urls.length}개를 어떤 이름으로 등록할까요?`,{max:40,ok:'등록',placeholder:'자주 쓰는 URL 이름'});
+      if (!name?.trim() || !canEdit()) return;
+      const j = await write({op:'register',name,urls});
+      notice(j.dup ? `이미 ‘${j.dup}’ 이름으로 등록된 URL이에요.` : `‘${name.trim()}’에 등록했어요. 추적 저장과는 별개예요.`,!!j.dup);
+    }
+    panel.addEventListener('click', async e => {
+      const btn = e.target.closest('[data-tu]'); if (!btn || !canEdit() || busy) return;
+      const {tu,index} = btn.dataset, i = Number(index), it = favorites[i];
+      if (tu === 'recent' || tu === 'favorite') {
+        try {
+          if (tu === 'recent' && recentUrls[i]) use([recentUrls[i]]);
+          if (tu === 'favorite' && it && use(it.urls)) api({op:'use',id:it.id}).catch(() => {});
+        } catch(e) { notice(e.message,true); }
+        return;
+      }
+      busy = true;
+      try {
+        if (tu === 'register') await register(urlLines(fields[Number(destination.value)]?.value));
+        else if (tu === 'pin' && recentUrls[i]) await register([recentUrls[i]]);
+        else if (tu === 'name' && it) {
+          const name = await window.uiPrompt('어떤 이름으로 바꿀까요?',{value:it.name,max:40,ok:'바꾸기'});
+          if (name?.trim() && name.trim() !== it.name && canEdit()) { await write({op:'rename',id:it.id,name}); notice('이름을 바꿨어요.'); }
+        } else if (tu === 'delete' && it && (await window.uiConfirm(`‘${it.name}’을(를) 저장 목록에서 지울까요?\n입력 칸과 기존 추적은 그대로예요.`,{ok:'지우기',focusCancel:true})) && canEdit()) {
+          await write({op:'del',id:it.id}); notice('저장 목록에서 지웠어요.');
+        }
+      } catch(e) { if (alive()) notice(e.message,true); }
+      finally { busy = false; }
+    });
+    loadFavorites(); loadRecent();
+  }
+
+  window.UrlBook = { list: async () => (items = (await api()).items || []), scan, mountTracker, collectRecentUrls, appendUrls };
 })();
