@@ -62,7 +62,14 @@ function trackerUrl(raw) {
     return { host: u.hostname.replace(/^www\./, ''), port: u.port, path: u.pathname.replace(/\/+$/, ''), query: u.searchParams.toString(), anchor: u.hash };
   } catch { return null; }
 }
-export function trackedMatch(ads, urls) {
+export function trackedMatch(ads, urls, opts) {
+  if (Array.isArray(opts?.creativeIds) && opts.creativeIds.length) {
+    const ids = new Set(opts.creativeIds);
+    const matches = ads.filter(ad => typeof ad.adId === 'string' && ids.has(ad.adId));
+    if (matches.length === 1) return { me: { ...matches[0], score: 3 }, unsure: '' };
+    if (matches.length > 1) return { me: null, unsure: '소재 ID가 일치하는 광고가 여러 개라 순위를 확정하지 못했어요.' };
+    return { me: null, unsure: '' };
+  }
   const targets = urls.map(trackerUrl).filter(Boolean);
   const exact = ads.filter(ad => {
     const d = trackerUrl(ad.display);
@@ -87,9 +94,10 @@ export function parseAds(html) {
     let j; try { j = JSON.parse(unent(raw)); } catch { continue; }
     const id = String(j.ad_id || j.gdid || '');
     if (id && !id.startsWith('nad-a001-01')) continue;
+    const adId = /^nad-a001-01-\d+$/.test(String(j.ad_id || '')) ? String(j.ad_id) : null;
     const rank = Number(j.cr_rank_legacy);
     if (!rank || out.has(rank)) continue;
-    out.set(rank, { rank, display: String(j.display_url || '').replace(/^https?:\/\//, '') });
+    out.set(rank, { rank, display: String(j.display_url || '').replace(/^https?:\/\//, ''), ...(adId ? { adId } : {}) });
   }
   return [...out.values()].sort((a, b) => a.rank - b.rank);
 }
@@ -123,7 +131,7 @@ function safeMobilePage(first, path, page) {
   next.searchParams.set('page',String(page));
   return next.href;
 }
-export async function trackMobileRank(url, targets, load, stop = () => false) {
+export async function trackMobileRank(url, targets, load, stop = () => false, opts) {
   const first = new URL(url);
   let page = mobilePage(await load(first.href,false));
   const expected=page.total, route=page.next, step=page.pageSize;
@@ -136,12 +144,13 @@ export async function trackMobileRank(url, targets, load, stop = () => false) {
     const consecutive=page.ads.every((a,j)=>a.rank===start+j);
     if(i>1&&(!page.list||!page.ads.length||!consecutive||page.total!==expected||start-1+page.ads.length>expected))return incomplete('다음 광고 목록이 이전 목록과 이어지지 않아요.');
     for(const ad of page.ads) if(!ads.has(ad.rank)) ads.set(ad.rank,ad);
-    const { me, unsure } = trackedMatch([...ads.values()], targets);
+    const { me, unsure } = trackedMatch([...ads.values()], targets, opts);
+    if (opts?.creativeIds?.length && [...ads.values()].some(a => !a.adId)) return incomplete('광고 목록에서 소재 ID를 모두 확인하지 못했어요.');
     if (me) return result(me, 'found');
     if (unsure) return result(null, 'ambiguous', unsure); // 약한 후보 때문에 추가 요청을 늘리지 않음
     if(!page.list||!page.ads.length||!consecutive||[...ads.values()].some(a=>!a.display))return incomplete('광고 순위나 표시 URL을 모두 읽지 못했어요.');
     if(expected==null||page.total!==expected||ads.size>expected)return incomplete('네이버 목록의 전체 개수를 확인하지 못했어요.');
-    if(ads.size===expected)return result(null,'complete');
+    if(ads.size===expected)return opts?.creativeIds?.length ? incomplete('소재 ID가 확인된 광고가 없어 노출 여부를 확정하지 못했어요.') : result(null,'complete');
     if(!step||step>100||page.ads.length!==step)return incomplete('다음 광고 목록이 이전 목록과 이어지지 않아요.');
     if(i===MAX_TRACK_PAGES)return incomplete('한 번에 확인하는 페이지 한도에 도달했어요.');
     const next=safeMobilePage(first,route,i+1);
@@ -237,10 +246,11 @@ function pageAds(where) {
     let j; try { j = JSON.parse(el.getAttribute('data-nlog-params')); } catch { continue; }
     const id = String(j.ad_id || j.gdid || '');
     if (id && !id.startsWith('nad-a001-01')) continue;
+    const adId = /^nad-a001-01-\d+$/.test(String(j.ad_id || '')) ? String(j.ad_id) : null;
     const rank = Number(j.cr_rank_legacy);
     if (!rank || seen.has(rank)) continue;
     const li = el.closest('li') || el;
-    seen.set(rank, { rank, display: String(j.display_url || '').replace(/^https?:\/\//, ''), li });
+    seen.set(rank, { rank, display: String(j.display_url || '').replace(/^https?:\/\//, ''), ...(adId ? { adId } : {}), li });
   }
   const ads = [...seen.values()].sort((a, b) => a.rank - b.rank);
   const R = (el) => { const r = el.getBoundingClientRect(); return { x: r.left + scrollX, y: r.top + scrollY, w: r.width, h: r.height }; };
