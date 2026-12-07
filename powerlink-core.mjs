@@ -1,5 +1,6 @@
 import plColumns from './public/pl-columns.js';
 import WorkTitle from './public/work-title.js';
+import Creative from './public/pl-creative-rules.js';
 import { comparePowerlink, keyOf, periodOf, reports } from './powerlink-compare.mjs';
 // 파워링크 분석기 (AI 없이 이 PC에서 크롤링)
 // - 순위: 로그아웃 상태의 네이버 '광고 더보기' 페이지 HTML을 받아 광고 순서를 읽음 (PC 최대 25위, 모바일 최대 15위). 가볍고 빠름
@@ -62,7 +63,17 @@ function trackerUrl(raw) {
     return { host: u.hostname.replace(/^www\./, ''), port: u.port, path: u.pathname.replace(/\/+$/, ''), query: u.searchParams.toString(), anchor: u.hash };
   } catch { return null; }
 }
-export function trackedMatch(ads, urls) {
+const byCreative = opts => Object.hasOwn(opts || {}, 'creativeIds');
+export function trackedMatch(ads, urls, opts) {
+  if (byCreative(opts)) {
+    if (!Array.isArray(opts.creativeIds) || !opts.creativeIds.length || !opts.creativeIds.every(Creative.validAdId)) return { me: null, unsure: '검증된 소재 ID가 없어요. 소재 RAW를 다시 확인해 주세요.' };
+    if (ads.some(a => a.conflict)) return { me: null, unsure: '같은 순위의 소재 ID 정보가 서로 달라 확정하지 못했어요.' };
+    const ids = new Set(opts.creativeIds);
+    const matches = ads.filter(ad => ids.has(ad.adId));
+    if (matches.length === 1) return { me: { ...matches[0], score: 3 }, unsure: '' };
+    if (matches.length > 1) return { me: null, unsure: '소재 ID가 일치하는 광고가 여러 개라 순위를 확정하지 못했어요.' };
+    return { me: null, unsure: '' };
+  }
   const targets = urls.map(trackerUrl).filter(Boolean);
   const exact = ads.filter(ad => {
     const d = trackerUrl(ad.display);
@@ -88,8 +99,16 @@ export function parseAds(html) {
     const id = String(j.ad_id || j.gdid || '');
     if (id && !id.startsWith('nad-a001-01')) continue;
     const rank = Number(j.cr_rank_legacy);
-    if (!rank || out.has(rank)) continue;
-    out.set(rank, { rank, display: String(j.display_url || '').replace(/^https?:\/\//, '') });
+    if (!Number.isSafeInteger(rank) || rank < 1) continue;
+    // gdid는 종류 필터의 보조값으로만 사용. 확정 소재 ID는 공개 ad_id에서만 읽어요.
+    const adId = Creative.validAdId(j.ad_id) ? j.ad_id : '';
+    const display = String(j.display_url || '').replace(/^https?:\/\//, '');
+    const old = out.get(rank);
+    if (!old) out.set(rank, { rank, display, ...(adId ? {adId} : {}) });
+    else if (!old.conflict) {
+      if ((old.adId && adId && old.adId !== adId) || (!old.adId && adId && old.display && display && old.display !== display)) old.conflict = true;
+      else if (!old.adId && adId) old.adId = adId;
+    }
   }
   return [...out.values()].sort((a, b) => a.rank - b.rank);
 }
@@ -123,12 +142,12 @@ function safeMobilePage(first, path, page) {
   next.searchParams.set('page',String(page));
   return next.href;
 }
-export async function trackMobileRank(url, targets, load, stop = () => false) {
-  const first = new URL(url);
+export async function trackMobileRank(url, targets, load, stop = () => false, opts) {
+  const first = new URL(url), creative = byCreative(opts);
   let page = mobilePage(await load(first.href,false));
   const expected=page.total, route=page.next, step=page.pageSize;
   const ads=new Map();
-  const result=(me,coverage,reason='')=>({rank:me?.rank??null,total:ads.size,listed:expected,display:me?.display||'',score:me?.score||0,coverage,reason});
+  const result=(me,coverage,reason='')=>({rank:me?.rank??null,total:ads.size,listed:expected,display:me?.display||'',score:me?.score||0,...(me?.adId?{adId:me.adId}:{}),coverage,reason});
   const incomplete=reason=>result(null,'partial',reason);
   for(let i=1;i<=MAX_TRACK_PAGES;i++){
     if(stop())throw new Error('STOP');
@@ -136,10 +155,10 @@ export async function trackMobileRank(url, targets, load, stop = () => false) {
     const consecutive=page.ads.every((a,j)=>a.rank===start+j);
     if(i>1&&(!page.list||!page.ads.length||!consecutive||page.total!==expected||start-1+page.ads.length>expected))return incomplete('다음 광고 목록이 이전 목록과 이어지지 않아요.');
     for(const ad of page.ads) if(!ads.has(ad.rank)) ads.set(ad.rank,ad);
-    const { me, unsure } = trackedMatch([...ads.values()], targets);
+    const { me, unsure } = trackedMatch([...ads.values()], targets, opts);
     if (me) return result(me, 'found');
-    if (unsure) return result(null, 'ambiguous', unsure); // 약한 후보 때문에 추가 요청을 늘리지 않음
-    if(!page.list||!page.ads.length||!consecutive||[...ads.values()].some(a=>!a.display))return incomplete('광고 순위나 표시 URL을 모두 읽지 못했어요.');
+    if (unsure) return result(null, 'ambiguous', unsure); // 검증 실패를 미노출로 보지 않음
+    if(!page.list||!page.ads.length||!consecutive||[...ads.values()].some(a=>creative?!a.adId:!a.display))return incomplete(creative?'광고 순위나 소재 ID를 모두 읽지 못했어요.':'광고 순위나 표시 URL을 모두 읽지 못했어요.');
     if(expected==null||page.total!==expected||ads.size>expected)return incomplete('네이버 목록의 전체 개수를 확인하지 못했어요.');
     if(ads.size===expected)return result(null,'complete');
     if(!step||step>100||page.ads.length!==step)return incomplete('다음 광고 목록이 이전 목록과 이어지지 않아요.');
@@ -877,13 +896,14 @@ export function createPowerlink({ dataDir, adRequest, hasAd, getRules }) {
   }
 
   // 순위 추적용: 키워드 하나를 한 번만 검색해 내 광고 순위 (캡처 없음)
-  async function rankOnce(kw, urls, dev = 'pc', stop = () => false) {
-    const D = DEV[dev] || DEV.pc, url=D.more(encodeURIComponent(kw));
-    if(dev==='mo') return trackMobileRank(url,urls,(u,next)=>getHtml(u,D.ua,stop,next),stop);
-    const ads = parseAds(await getHtml(url, D.ua, stop)), { me, unsure } = trackedMatch(ads, urls);
+  async function rankOnce(kw, urls, dev = 'pc', stop = () => false, opts) {
+    const D = DEV[dev] || DEV.pc, url=D.more(encodeURIComponent(kw)), creative=byCreative(opts);
+    if(dev==='mo') return trackMobileRank(url,urls,(u,next)=>getHtml(u,D.ua,stop,next),stop,opts);
+    const ads = parseAds(await getHtml(url, D.ua, stop)), { me, unsure } = trackedMatch(ads, urls, opts);
     if (unsure) return { rank: null, total: ads.length, coverage: 'ambiguous', reason: unsure };
-    const partial=!me&&(ads.length>=25||ads.some((a,i)=>a.rank!==i+1||!a.display));
-    return { rank:me?.rank??null,total:ads.length,display:me?.display||'',score:me?.score||0,coverage:me?'found':partial?'partial':'complete',reason:partial?'PC 더보기의 확인 범위 안에서 찾지 못했어요.':'' };
+    const missing=creative&&ads.some(a=>!a.adId);
+    const partial=!me&&(ads.length>=25||missing||ads.some((a,i)=>a.rank!==i+1||(!creative&&!a.display)));
+    return { rank:me?.rank??null,total:ads.length,display:me?.display||'',score:me?.score||0,...(creative&&me?.adId?{adId:me.adId}:{}),coverage:me?'found':partial?'partial':'complete',reason:partial?(missing?'광고 목록에서 일부 소재 ID를 읽지 못했어요.':'PC 더보기의 확인 범위 안에서 찾지 못했어요.'):'' };
   }
 
   return { handle, probe, rankOnce, limiter: guard.snapshot, isRunning: () => !!RUN, stopAll: () => { if (RUN) RUN.stop = true; } };

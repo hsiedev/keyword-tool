@@ -301,12 +301,12 @@
     const active = t.rows.filter(r => r.on), kwN = new Set(active.map(r => r.key)).size, per = active.length;
     const load = roundEstimate(per, t.interval, t.sched);
     return `<div id="pltHead" class="plt-head">
-      <div class="plt-title"><span class="plt-dot big ${t.on ? (t.waiting ? 'wait' : 'on') : ''}"></span><b>${e2(t.name)}</b>${statusHTML(t)}</div>
+      <div class="plt-title"><span class="plt-dot big ${t.on ? (t.waiting ? 'wait' : 'on') : ''}"></span><b>${e2(t.name)}</b>${t.matchMode==='creative'?'<span class="plt-tag">소재 ID 기준</span>':''}${statusHTML(t)}</div>
       <div class="plt-meta muted">${t.interval}분마다 · ${t.devices.map((d) => DEVN[d]).join('·')} · 키워드 ${kwN}개 · 한 바퀴 ${per}번 검색(약 ${dur(load.ms)}) · ${schedText(t)}${t.roundMs ? ` · 지난 바퀴 ${dur(t.roundMs)}` : ''}${warningHTML(load.warnings)}</div>
       <div class="plt-acts">
         <label class="inl" title="목표 순위 도달·이탈, 미노출일 때 화면 알림과 윈도 알림"><input type="checkbox" id="pltNotify" ${t.notify ? 'checked' : ''}> 알림</label>
         <button class="btn" id="pltNow" ${t.on && !t.waiting && !searchPaused() && per ? '' : 'disabled'} title="보기와 상관없이 이 추적의 켜진 모든 기기 행을 지금 확인">지금 확인</button>
-        <button type="button" class="btn" id="pltAdd" title="추적 설정과 기록은 그대로 두고 새 키워드만 추가">+ 키워드 추가</button>
+        <button type="button" class="btn" id="pltAdd" title="${t.matchMode==='creative'?'설정에서 새 키워드와 소재 RAW를 검증':'추적 설정과 기록은 그대로 두고 새 키워드만 추가'}">${t.matchMode==='creative'?'키워드·소재 검증':'+ 키워드 추가'}</button>
         <button class="btn" id="pltEdit">설정</button>
         <button class="btn" id="pltXlsx" title="키워드 목록·입찰 조정 현황·확인 기록을 엑셀·TXT로">내려받기</button>
         <button class="btn" id="pltDel">삭제</button>
@@ -420,7 +420,7 @@
       : r.ambiguous ? withLast('매칭 미확인', r.ambiguous.reason)
       : r.blank ? withLast('확인 불가', '광고가 하나도 안 읽혀 순위로 기록하지 않았어요.')
       : r.partial || r.legacyMiss ? withLast('확인 범위에서 못 찾음', how)
-      : r.at ? `<span class="plt-rk ${r.r == null || r.r > MAXN[r.dev] ? 'dim' : hit ? 'ok' : ''}">${rankText(r.r, r.dev)}</span>`
+      : r.at ? `<span class="plt-rk ${r.r == null || r.r > MAXN[r.dev] ? 'dim' : hit ? 'ok' : ''}"${r.creativeId?` title="확인한 소재 ID: ${e2(r.creativeId)}"`:''}>${rankText(r.r, r.dev)}</span>`
       : '<span class="muted">아직</span>';
     const at = r.failure?.at || r.ambiguous?.at || r.partial?.at || r.at;
     return `<tr data-row="${e2(k)}" data-key="${e2(r.key)}" class="${k === S.row ? 'sel' : ''} ${r.on ? '' : 'plt-off'}">
@@ -635,7 +635,7 @@
     };
     const now = $('#pltNow', S.root);
     if (now) now.onclick = async () => { try { const j = await api('/api/pl/track/now', { id: t.id }); toast(j.inRound ? '지금 확인 중이에요' : '지금 확인할게요', 'ok'); } catch (e) { toast(e.message, 'warn'); } setTimeout(() => refresh(true), 1500); };
-    const add = $('#pltAdd', S.root); if (add) add.onclick = () => addKeywordsDialog(t);
+    const add = $('#pltAdd', S.root); if (add) add.onclick = () => t.matchMode==='creative'?openForm(t):addKeywordsDialog(t);
     const ed = $('#pltEdit', S.root); if (ed) ed.onclick = () => openForm(t);
     const xl = $('#pltXlsx', S.root); if (xl) xl.onclick = () => xlsxDialog(t);
     const del = $('#pltDel', S.root);
@@ -1042,10 +1042,10 @@
   // ---------------------------------------------------------------- 새 추적 · 설정
   function openForm(t) {
     const f = t ? {
-      id: t.id, baseKeys: t.items.map(i => i.key), name: t.name, urls: t.urls.join('\n'), deviceUrls: { pc: (t.deviceUrls?.pc || []).join('\n'), mo: (t.deviceUrls?.mo || []).join('\n') }, devices: [...t.devices], interval: t.interval, byKey: new Map(t.items.map(it => [it.key, it])),
+      id: t.id, baseKeys: t.items.map(i => i.key), baseCreative: t.creativeRevision, matchMode: t.matchMode || 'url', creativeExisting: {matchMode:t.matchMode,creativeGroup:t.creativeGroup,items:t.items}, name: t.name, urls: t.urls.join('\n'), deviceUrls: { pc: (t.deviceUrls?.pc || []).join('\n'), mo: (t.deviceUrls?.mo || []).join('\n') }, devices: [...t.devices], interval: t.interval, byKey: new Map(t.items.map(it => [it.key, it])),
       kws: t.items.map((i) => fmtLine({ kw: i.kw, pc: i.target?.pc ?? '', mo: i.target?.mo ?? '', bid: i.bid0 ?? null })).join('\n'),
       sched: { ...t.sched }, notify: t.notify, on: t.on, bid0: Object.fromEntries(t.items.filter((i) => i.bid0 != null).map((i) => [i.key, i.bid0])),
-    } : { bid0: {}, id: '', name: '', urls: '', deviceUrls: { pc: '', mo: '' }, devices: ['pc', 'mo'], interval: 5, kws: '', sched: { mode: 'always', from: '09:00', to: '24:00', minutes: 60 }, notify: true, on: false };
+    } : { bid0: {}, id: '', matchMode:'url', name: '', urls: '', deviceUrls: { pc: '', mo: '' }, devices: ['pc', 'mo'], interval: 5, kws: '', sched: { mode: 'always', from: '09:00', to: '24:00', minutes: 60 }, notify: true, on: false };
     S.edit = f; draw();
   }
   // 키워드 칸 한 줄 = "키워드, PC목표, 모바일목표, 1200원" (목표 하나면 PC·모바일 같게, 없으면 -). '원'이 붙거나 70 이상인 수는 최초 입찰가
@@ -1151,11 +1151,12 @@
     box.value = lines.join('\n');
     const how = res.head === false ? ' (머리글이 없어 줄마다 마지막 금액)' : res.bidCol ? ` (${res.bidCol})` : withBid ? '' : ' (입찰가 열 없음)';
     toast(`${from}: 키워드 ${add}개 추가${upd ? ` · ${upd}개는 입찰가만 바꿈` : ''} · 입찰가 ${withBid}개${how}`, 'ok', 8000);
-    estimate();
+    box.dispatchEvent(new Event('input',{bubbles:true}));
   }
-  async function takeFile(f, box) {
+  async function takeFile(f, box, creative = false) {
     if (!window.__PL_ROWS?.sheets) return takeRows({ rows: await window.__PL_ROWS.file(f), head: true, bidCol: '' }, f.name, box);
-    const sheets = await window.__PL_ROWS.sheets(f);
+    const strictExcel = creative && /\.(xlsx|xlsm)$/i.test(f.name);
+    const sheets = strictExcel ? await window.XlsxLite.readFile(f,{raw:true,rejectFormulas:true}) : await window.__PL_ROWS.sheets(f);
     if (!box.isConnected || box.disabled) return;
     const read = sheets.map((s) => ({ name: s.name, ...readTable(s.rows) })).filter((x) => x.rows.length);
     if (!read.length) throw new Error('키워드를 찾지 못했어요');
@@ -1174,6 +1175,7 @@
     return `<div class="card" id="pltForm">
       <h3>${f.id ? '추적 설정' : '새 추적'}<span class="muted" style="font-size:12px">${f.id && f.on ? '저장하면 바로 다시 확인해요' : ''}</span></h3>
       <label class="plt-f plt-form-name">이름 <input class="inp" id="pfName" maxlength="60" placeholder="비우면 날짜와 시간으로 지정 (예: 1202 11:49)" value="${e2(f.name)}"></label>
+      <div id="pfCreative"></div>
       <div class="plt-f plt-url-fields" id="pfUrlFields" role="group" aria-labelledby="pfUrlTitle" aria-describedby="pfUrlHint">
         <b id="pfUrlTitle">내 파워링크 URL</b>
         <span class="muted" id="pfUrlHint">같은 주소는 공통 URL에 넣으세요. 기기 전용 URL을 넣으면 그 기기에는 전용 주소만 써요. 여러 주소는 한 줄에 하나씩 넣으세요.</span>
@@ -1234,9 +1236,11 @@
   function bindForm() {
     const r = S.root, form = $('#pltForm', r), session = S.edit, kwInput = $('#pfKws', r);
     const current = () => S.edit === session && form.isConnected;
-    const signature = () => { const f = readForm(); return JSON.stringify([f.name, f.urls, f.deviceUrls, f.kws, f.devices, f.interval, f.sched, f.notify]); };
-    const original = session.original ??= signature();
     let pending = false;
+    const creative = window.PlCreativeUI?.mount($('#pfCreative',r),{getItems:()=>parseKws(kwInput.value),initialMode:session.matchMode,existing:session.creativeExisting,canEdit:()=>current()&&!pending});
+    const signature = () => { const f = readForm(); return JSON.stringify([f.name, f.urls, f.deviceUrls, f.kws, f.devices, f.interval, f.sched, f.notify,creative?.draftKey()]); };
+    const original = session.original ??= signature();
+    kwInput.addEventListener('input',()=>creative?.keywordsChanged());
     $$('input,select,textarea', r).forEach((el) => el.addEventListener('input', estimate));
     $$('input[type=radio],input[type=checkbox],select', r).forEach((el) => el.addEventListener('change', estimate));
     $('#pfDur', r).addEventListener('change', () => { $('#pfCustomW', r).classList.toggle('hidden', $('#pfDur', r).value !== 'custom'); const fr = $('input[name=pfMode][value=for]', r); fr.checked = true; estimate(); });
@@ -1247,7 +1251,7 @@
     const fileIn = $('#pfFile', r);
     if (fileIn) fileIn.onchange = async () => {
       if (!window.__PL_ROWS) return toast('새로고침한 뒤 다시 해 주세요', 'warn');
-      for (const f of fileIn.files) { try { await takeFile(f, kwInput); } catch (e) { if (current()) toast(f.name + ': ' + e.message, 'warn'); } }
+      for (const f of fileIn.files) { try { await takeFile(f, kwInput, creative?.mode()==='creative'); } catch (e) { if (current()) toast(f.name + ': ' + e.message, 'warn'); } }
       fileIn.value = '';
     };
     $('#pfKws', r).addEventListener('paste', (e) => {
@@ -1267,11 +1271,14 @@
       const f = readForm(), problem = keywordError(f.kws);
       if (problem) { estimate(); kwInput.focus(); return toast(problem, 'warn'); }
       const items = parseKws(f.kws);
-      const body = { id: f.id || undefined, baseKeys: f.baseKeys, name: f.name, urls: f.urls, deviceUrls: { ...f.deviceUrls }, devices: [...f.devices], interval: f.interval, items, sched: { ...f.sched }, notify: f.notify, start };
+      let fields;
+      try { fields = creative?.saveFields() || {}; } catch (e) { toast(e.message, 'warn'); $('#pfCreative',r)?.scrollIntoView({block:'nearest'}); return; }
+      const body = { id: f.id || undefined, baseKeys: f.baseKeys, baseCreative: f.baseCreative, name: f.name, urls: f.urls, deviceUrls: { ...f.deviceUrls }, devices: [...f.devices], interval: f.interval, items, sched: { ...f.sched }, notify: f.notify, start, ...fields }; 
       pending = true;
       const controls = $$('button,textarea,input,select', form), prior = controls.map(x => x.disabled);
       controls.forEach(x => x.disabled = true);
       try {
+        if (f.id && fields.matchMode && fields.matchMode!==f.matchMode && !(await uiConfirm('순위 추적 기준을 바꿀까요? 이전 순위·입찰 기록은 보존하고, 다음 확인부터 새 기준으로 순위를 기록해요.',{ok:'기준 변경',danger:false,focusCancel:true}))) return;
         if (body.notify) await askPermission();
         if (!current()) return;
         const j = await api('/api/pl/track/save', body);

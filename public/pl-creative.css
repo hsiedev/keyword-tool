@@ -1,0 +1,15 @@
+/* 순위 추적 · 소재 ID 매칭 및 RAW 검증 */
+.plc-ui{min-width:0;margin:14px 0;padding:14px;border:1px solid var(--border);border-radius:var(--radius);background:var(--card);color:var(--foreground);font-size:13px}
+.plc-ui *{box-sizing:border-box}.plc-ui [hidden]{display:none}
+.plc-head{display:flex;align-items:center;gap:8px 16px;flex-wrap:wrap}.plc-head .plc-field{flex:0 1 170px}
+.plc-field{display:flex;flex-direction:column;gap:5px;min-width:0;font-weight:600}.plc-field .inp{font-weight:400;min-width:0;width:100%}
+.plc-self{align-self:flex-start}.plc-note,.plc-muted,.plc-field small{color:var(--muted-fg);font-size:12px;font-weight:400;overflow-wrap:anywhere}
+.plc-note{flex:1 1 250px}.plc-source-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 14px;margin-top:9px}
+.plc-field textarea{resize:vertical}.plc-group-row{display:flex;align-items:end;gap:8px 12px;flex-wrap:wrap;margin-top:9px}.plc-group-row .plc-field{flex:0 1 290px}
+.plc-status{font-size:12px;overflow-wrap:anywhere;margin:8px 0}.plc-status[data-tone="warn"]{color:var(--warn-fg)}.plc-status[data-tone="ok"]{color:var(--ok-fg)}
+.plc-sources{display:flex;flex-wrap:wrap;gap:5px 8px;margin:8px 0}.plc-chip{align-items:center;display:inline-flex;gap:7px;flex-wrap:wrap;max-width:100%;overflow-wrap:anywhere;padding:3px 6px 3px 9px;background:var(--muted);border:1px solid var(--border);border-radius:var(--radius-sm);font-size:12px}
+.plc-table-wrap{max-height:290px;overflow:auto;overscroll-behavior:contain;margin:8px 0;border:1px solid var(--border);border-radius:var(--radius-sm)}
+.plc-table{width:100%;min-width:610px;border-spacing:0;font-size:12px}.plc-table th,.plc-table td{padding:6px 8px;text-align:left;vertical-align:top;border-bottom:1px solid var(--border)}
+.plc-table th{position:sticky;top:0;background:var(--muted);z-index:1}.plc-badge{display:inline-block;border-radius:12px;padding:1px 6px;white-space:nowrap}
+.plc-ready{color:var(--ok-fg);background:var(--ok-bg)}.plc-warn{color:var(--warn-fg);background:var(--warn-bg)}
+@media(max-width:620px){.plc-source-grid{grid-template-columns:minmax(0,1fr)}.plc-ui{padding:10px}.plc-group-row .plc-field{flex-basis:100%}}

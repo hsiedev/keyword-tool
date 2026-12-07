@@ -8,8 +8,9 @@
 // - 키워드 × 기기별 추적 및 집중 확인. 일괄 적용도 선택한 행만 (/api/pl/track/bulk)
 // - 순위별 평균 입찰가: 검색광고 API estimate/average-position-bid (PC 1~10위, 모바일 1~5위, 최근 4주), 6시간마다 새로
 import fs from 'node:fs';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import WorkTitle from './public/work-title.js';
+import Creative from './public/pl-creative-rules.js';
 import path from 'node:path';
 import { buildXlsx } from './powerlink-core.mjs';
 import { searchHeld } from './powerlink-search-guard.mjs';
@@ -59,6 +60,17 @@ function urlList(raw, label) {
 }
 const urlsFor = (t, dev) => t.deviceUrls?.[dev]?.length ? t.deviceUrls[dev] : t.urls;
 const sameUrls = (a, b) => a.length === b.length && a.every((url, i) => url === b[i]);
+const isCreative = t => t?.matchMode === 'creative';
+const verifiedIds = i => Array.isArray(i?.creative?.ids) && i.creative.ids.length && i.creative.ids.every(Creative.validAdId) ? i.creative.ids : [];
+const matchOf = i => [i?.creative?.gid || '',i?.creative?.kid || '',verifiedIds(i)];
+const revisions = new WeakMap();
+function creativeRevision(t) {
+  if (!isCreative(t)) return 'url';
+  const prior = revisions.get(t.items), group=t.creativeGroup||'';
+  if (prior?.group===group) return prior.hash;
+  const hash = createHash('sha256').update(JSON.stringify([group,t.items.map(i=>[i.key,...matchOf(i)]).sort((a,b)=>a[0].localeCompare(b[0]))])).digest('hex');
+  revisions.set(t.items,{group,hash}); return hash;
+}
 
 // 예전 on은 그대로 기본값으로 두고, 따로 바꾼 기기만 기록한다.
 const rowKey = (key, dev) => key + '|' + dev;
@@ -79,7 +91,9 @@ export function cleanTracker(b, old) {
   const deviceUrls = Object.fromEntries(['pc', 'mo'].map(dev => [dev, Object.hasOwn(b.deviceUrls || {}, dev) ? urlList(b.deviceUrls[dev], DEVN[dev] + ' 전용 URL') : old?.deviceUrls?.[dev] || []]));
   const devices = ['pc', 'mo'].filter((d) => (Array.isArray(b.devices) ? b.devices : ['pc', 'mo']).includes(d));
   if (!devices.length) throw new Error('PC나 모바일 중 하나는 골라주세요');
-  for (const dev of devices) if (!urlsFor({ urls, deviceUrls }, dev).length) throw new Error(`${dev === 'pc' ? 'PC' : '모바일'} 전용 URL이나 공통 URL을 넣어 주세요`);
+  const matchMode = b.matchMode ?? (isCreative(old) ? 'creative' : 'url');
+  if (!['url','creative'].includes(matchMode)) throw new Error('순위 추적 기준을 다시 선택해 주세요.');
+  if (matchMode === 'url') for (const dev of devices) if (!urlsFor({ urls, deviceUrls }, dev).length) throw new Error(`${dev === 'pc' ? 'PC' : '모바일'} 전용 URL이나 공통 URL을 넣어 주세요`);
   const interval = INTERVALS.includes(+b.interval) ? +b.interval : 5;
   const tg = (v) => { if (v == null || v === '') return null; const n = Math.round(Number(v)); return n >= 1 && n <= 25 ? n : null; };
   const before = new Map((old?.items || []).map((i) => [i.key, i]));
@@ -96,13 +110,32 @@ export function cleanTracker(b, old) {
       target: { pc: obj && 'targetPc' in obj ? tg(obj.targetPc) : o.target?.pc ?? null, mo: obj && 'targetMo' in obj ? tg(obj.targetMo) : o.target?.mo ?? null } });
   }
   if (!items.length) throw new Error('추적할 키워드를 넣어주세요');
+  let creativeGroup = '';
+  if (matchMode === 'creative') {
+    if (b.creativeRaw != null) {
+      creativeGroup = typeof b.creativeGroup === 'string' ? b.creativeGroup : '';
+      const v = Creative.resolve(items,b.creativeRaw,creativeGroup);
+      const failed = v.rows.find(r => r.status !== 'ready');
+      if (failed) throw new Error(`${failed.kw}: ${failed.reason}`);
+      if (typeof b.creativeSignature !== 'string' || b.creativeSignature !== v.signature) throw new Error('화면에서 검증한 소재 ID와 달라요. 현재 키워드와 RAW로 다시 검증해 주세요.');
+      for (const [n,r] of v.rows.entries()) items[n].creative = {gid:r.gid,kid:r.kid,ids:r.ids};
+    } else {
+      if (!isCreative(old)) throw new Error('소재 ID 추적은 키워드와 소재 RAW를 넣고 먼저 검증해 주세요.');
+      creativeGroup = old.creativeGroup || '';
+      for (const i of items) {
+        const o = before.get(i.key), ids = verifiedIds(o);
+        if (!ids.length || !Creative.validGid(o?.creative?.gid) || (o.creative.kid && !Creative.validKid(o.creative.kid))) throw new Error(`${i.kw}: 검증한 소재 ID가 없어요. 키워드와 소재 RAW를 함께 검증해 주세요.`);
+        i.creative = {gid:o.creative.gid,kid:o.creative.kid || '',ids:[...ids]};
+      }
+    }
+  }
   const s = b.sched || {};
   const mode = ['always', 'hours', 'for'].includes(s.mode) ? s.mode : 'always';
   const sched = { mode, from: hm(s.from) != null ? String(s.from).trim() : '09:00', to: hm(s.to) != null ? String(s.to).trim() : '24:00',
     minutes: Math.min(1440, Math.max(10, Math.round(Number(s.minutes) || 60))) };
   if (mode === 'hours' && hm(sched.from) === hm(sched.to)) throw new Error('추적 시작 시각과 끝 시각이 같아요');
   const name = WorkTitle.clean(b.name) || old?.name || WorkTitle.dateTitle();
-  return { name, urls, deviceUrls, devices, interval, items, sched, notify: b.notify !== false };
+  return { name, urls, deviceUrls, devices, interval, items, sched, notify: b.notify !== false, matchMode, creativeGroup };
 }
 
 // 추가만: 현재 목록을 기준으로 중복·상한 검사. 기존 키워드 객체와 순서를 유지.
@@ -290,16 +323,22 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
     const it = itemIndex(t).get(key);
     if (!eligible(t) || !it || !t.devices.includes(dev) || !deviceOn(it, dev)) return;
     if (paused()) return false;
+    const creative = isCreative(t), ids = creative ? verifiedIds(it) : [];
     const urls = urlsFor(t, dev), k = rowKey(key, dev), token = { row: k, dev };
     checking.set(t, token);
+    const stillSame = creative ? JSON.stringify(matchOf(it)) : '';
     const currentItem = () => {
-      if (checking.get(t) !== token || !eligible(t) || !t.devices.includes(dev) || !sameUrls(urls, urlsFor(t, dev))) return null;
+      if (checking.get(t) !== token || !eligible(t) || !t.devices.includes(dev) || isCreative(t) !== creative || (!creative && !sameUrls(urls, urlsFor(t, dev)))) return null;
       const now = itemIndex(t).get(key);
-      return now && deviceOn(now, dev) ? now : null;
+      return now && deviceOn(now, dev) && (!creative || JSON.stringify(matchOf(now)) === stillSame) ? now : null;
     };
     let res, current;
     try {
-      res = await rankOnce(it.kw, urls, dev, () => !currentItem());
+      res = creative && !ids.length ? { rank:null,coverage:'ambiguous',reason:'검증된 소재 ID가 없어요. 추적 설정에서 RAW를 다시 확인해 주세요.' }
+        : await rankOnce(it.kw, urls, dev, () => !currentItem(), creative ? {creativeIds:ids} : undefined);
+      if (creative && (res.rank != null || res.coverage === 'found') && (!Number.isSafeInteger(res.rank) || res.rank<1 || res.coverage!=='found' || !ids.includes(res.adId))) {
+        res = { rank:null,coverage:'ambiguous',reason:'공개 목록에서 검증된 소재 ID와 순위를 함께 확인하지 못했어요.' };
+      }
       current = currentItem();
     } catch (e) {
       if (searchHeld(e)) return false; // 조회 실패·미노출로 기록하지 않고 이 행에서 대기
@@ -346,9 +385,11 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
     if (L.at) { L.prev = L.r; L.prevAt = L.at; }
     L.r = res.rank; L.at = now; L.total = res.total; L.n = (L.n || 0) + 1;
     if (res.display) L.display = res.display;
+    if (creative) L.creativeId = res.adId || '';
+    const provenance = creative ? {...observation,matchMode:'creative',...(res.adId?{adId:res.adId}:{})} : observation;
     const ch = judge(L, res.rank, current.target?.[dev]);
     if (ch) eventOf(t, current, dev, ch, res.rank);
-    try { fs.mkdirSync(dirOf(t.id), { recursive: true }); fs.appendFileSync(path.join(dirOf(t.id), `p-${dayOf(now)}.jsonl`), JSON.stringify([now, it.key, dev, res.rank, res.total, observation ?? null]) + '\n'); }
+    try { fs.mkdirSync(dirOf(t.id), { recursive: true }); fs.appendFileSync(path.join(dirOf(t.id), `p-${dayOf(now)}.jsonl`), JSON.stringify([now, it.key, dev, res.rank, res.total, provenance ?? null]) + '\n'); }
     catch (e) { t.note = '기록 저장 실패: ' + e.message; }
     const m = recent.get(t.id) || new Map(); recent.set(t.id, m);
     const arr = m.get(k) || []; arr.push([now, res.rank]);
@@ -530,7 +571,7 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
       const k = rowKey(it.key, dev), L = t.last?.[k] || {}, on = deviceOn(it, dev);
       rows.push({ key: it.key, kw: it.kw, dev, on, bid0: it.bid0 ?? null, target: it.target?.[dev] ?? null,
         pos: t.pos?.data?.[it.key]?.[dev] || null, posErr: t.pos?.data?.[it.key]?.[dev + 'Err'] || '', r: L.r ?? null, at: L.at || null, prev: L.prev, prevAt: L.prevAt || null,
-        total: L.total ?? null, n: L.n || 0, state: L.state || null,
+        total: L.total ?? null, n: L.n || 0, state: L.state || null, ...(isCreative(t)?{creativeId:L.creativeId||'',creativeCount:verifiedIds(it).length}:{}),
         partial: L.partialAt>L.at || (!!L.partialAt&&!L.at) ? {at:L.partialAt,checked:L.partialCount,listed:L.listed,reason:L.partialReason} : null,
         failure: L.failedAt ? { at: L.failedAt, reason: L.failure || '' } : null,
         ambiguous: L.ambiguousAt ? { at: L.ambiguousAt, reason: L.ambiguousReason || '' } : null,
@@ -538,7 +579,7 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
         sp: withSpark ? (m?.get(k) || []) : undefined });
     }
     return { id: t.id, name: t.name, urls: t.urls, deviceUrls: t.deviceUrls || { pc: [], mo: [] }, devices: t.devices, interval: t.interval, sched: t.sched, notify: t.notify !== false,
-      items: t.items, on: !!t.on, waiting: !!t.waiting, inRound: !!t.inRound, cur: t.cur || '', note: t.note || '', nextAt: t.nextAt || 0, endAt: t.endAt || null,
+      items: t.items, matchMode: isCreative(t)?'creative':'url', creativeGroup: t.creativeGroup || '', creativeRevision: creativeRevision(t), on: !!t.on, waiting: !!t.waiting, inRound: !!t.inRound, cur: t.cur || '', note: t.note || '', nextAt: t.nextAt || 0, endAt: t.endAt || null,
       startedAt: t.startedAt || null, stoppedAt: t.stoppedAt || null, endReason: t.endReason || '', roundMs: t.roundMs || null, rounds: t.rounds || 0, checks: t.checks || 0,
       posAt: t.pos?.at || null, posErr: t.pos?.err || '', posBusy: fetching.has(t.id),
       bids: bidsForView(t), createdAt: t.createdAt, updatedAt: t.updatedAt, saveErr: t.saveErr || '', rows };
@@ -574,12 +615,13 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
     const [a, z] = rangeOf(range);
     const kwOf = new Map(t.items.map((i) => [i.key, i.kw]));
     const pts = readPoints(t.id, a, z, device ? p => p[2] === device : undefined);
+    const withCreative = isCreative(t) || pts.some(p=>p[5]?.matchMode==='creative');
     const fmt = (ms) => { const d = new Date(ms); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`; };
-    const rows = [['확인 시각', '키워드', '기기', '순위', '순위(숫자)', '광고 수', ...(withRounds ? ['확인 회차', '바퀴 시작'] : [])]];
+    const rows = [['확인 시각', '키워드', '기기', '순위', '순위(숫자)', '광고 수', ...(withRounds ? ['확인 회차', '바퀴 시작'] : []), ...(withCreative ? ['매칭 기준','확인한 소재 ID'] : [])]];
     for (const p of pts) {
       const o = p[5], numbered = o?.kind === 'round' && Number.isSafeInteger(o.number) && o.number > 0 && Number.isFinite(o.start);
       const detail = numbered ? [o.number + '회차', fmt(o.start)] : [o?.kind === 'focus' ? '집중 확인' : o?.kind === 'once' ? '추가 확인' : '미기록', ''];
-      rows.push([fmt(p[0]), kwOf.get(p[1]) || p[1], DEVN[p[2]] || p[2], rankText(p[3], p[2]), p[3] ?? '', p[4] ?? '', ...(withRounds ? detail : [])]);
+      rows.push([fmt(p[0]), kwOf.get(p[1]) || p[1], DEVN[p[2]] || p[2], rankText(p[3], p[2]), p[3] ?? '', p[4] ?? '', ...(withRounds ? detail : []), ...(withCreative ? (o?.matchMode==='creative' ? ['소재 ID',o.adId||''] : ['URL','']) : [])]);
     }
     const bids = [['기록 시각', '키워드', '기기', '입찰가(원)', '메모']];
     for (const b of t.bids || []) {
@@ -589,7 +631,7 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
     const devs = device ? [device] : ['pc', 'mo'];
     const kws = [['키워드', '최초 입찰가(원)', ...devs.map(d => DEVN[d] + ' 목표')]];
     for (const i of t.items) kws.push([i.kw, i.bid0 ?? '', ...devs.map(d => i.target?.[d] ?? '')]);
-    return [{ name: '순위 기록', rows, widths: [20, 28, 8, 12, 10, 8, ...(withRounds ? [12, 22] : [])] }, { name: '입찰가 기록', rows: bids, widths: [20, 28, 10, 12, 30] }, { name: '키워드', rows: kws, widths: [28, 14, ...devs.map(() => 10)] }];
+    return [{ name: '순위 기록', rows, widths: [20, 28, 8, 12, 10, 8, ...(withRounds ? [12, 22] : []), ...(withCreative ? [14,32] : [])] }, { name: '입찰가 기록', rows: bids, widths: [20, 28, 10, 12, 30] }, { name: '키워드', rows: kws, widths: [28, 14, ...devs.map(() => 10)] }];
   }
   function exportOptions(params) {
     const device = params.get('dev') || '';
@@ -694,6 +736,7 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
       }
       if (p === '/api/pl/track/save') {
         const old = b.id ? get(b.id) : null;
+        if (old && Object.hasOwn(b,'baseCreative') && b.baseCreative !== creativeRevision(old)) throw Object.assign(new Error('설정을 연 뒤 소재 매칭 기준이 바뀌었어요. 설정을 다시 열어 주세요.'),{status:409});
         if (b.start && !old?.on) requireSearch();
         const v = cleanTracker(b, old);
         if (old) {
@@ -701,13 +744,19 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
             const before = new Set(b.baseKeys), after = new Set(v.items.map(i => i.key));
             if (old.items.some(i => !before.has(i.key) && !after.has(i.key))) throw new Error('설정을 연 뒤 키워드가 추가됐어요. 새 키워드를 지우지 않도록 설정을 다시 열어 주세요.');
           }
-          // 바뀐 기기의 최신 순위만 새로 확인. 다른 기기의 상태와 전체 과거 기록은 유지.
-          const changed = ['pc', 'mo'].filter((dev) => v.devices.includes(dev) !== old.devices.includes(dev) || !sameUrls(urlsFor(v, dev), urlsFor(old, dev)));
-          if (changed.includes(checking.get(old)?.dev)) checking.delete(old);
+          // URL 또는 소재 연결이 바뀐 행의 최신 비교값만 새로 잡고 과거 기록은 유지.
+          const switched = isCreative(old) !== isCreative(v);
+          const changed = ['pc', 'mo'].filter(dev=>switched || v.devices.includes(dev)!==old.devices.includes(dev) || (!isCreative(v)&&!sameUrls(urlsFor(v,dev),urlsFor(old,dev))));
+          const oldItems = itemIndex(old);
+          const affected = new Set();
+          if (isCreative(v)) for (const it of v.items) if (JSON.stringify(matchOf(oldItems.get(it.key)))!==JSON.stringify(matchOf(it))) for (const dev of v.devices) affected.add(rowKey(it.key,dev));
+          const changedRow = key=>affected.has(key)||changed.includes(key.split('|').at(-1));
+          const inFlight = checking.get(old);
+          if (inFlight && changedRow(inFlight.row)) checking.delete(old);
           Object.assign(old, v);
           const enabled = new Set(old.items.flatMap(it => enabledRows(old, it).map(dev => rowKey(it.key, dev))));
-          for (const key of Object.keys(old.deviceFocus || {})) if (!enabled.has(key)) delete old.deviceFocus[key];
-          for (const key of Object.keys(old.last || {})) if (changed.includes(key.split('|').at(-1))) delete old.last[key];
+          for (const key of Object.keys(old.deviceFocus || {})) if (!enabled.has(key) || (isCreative(v)&&changedRow(key))) delete old.deviceFocus[key];
+          for (const key of Object.keys(old.last || {})) if (changedRow(key)) delete old.last[key];
           if (old.on) { old.nextAt = 0; if (old.sched.mode === 'for') old.endAt = (old.startedAt || Date.now()) + old.sched.minutes * 60000; else old.endAt = null; }
           if (b.start && !old.on) start(old); else save(old, true);
           fetchPos(old).catch(() => {}); // 새로 넣은 키워드의 평균 입찰가
@@ -723,7 +772,9 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
         return send(res, 200, { id: t.id });
       }
       if (p === '/api/pl/track/add-keywords') {
-        const t = get(b.id), { items, skipped } = addedKeywords(t, b.keywords);
+        const t = get(b.id);
+        if (isCreative(t)) throw Object.assign(new Error('소재 ID 추적은 설정에서 키워드를 넣고 RAW를 다시 검증해 주세요.'),{status:409});
+        const { items, skipped } = addedKeywords(t, b.keywords);
         if (items.length) {
           const before = t.items;
           t.items = [...before, ...items];
