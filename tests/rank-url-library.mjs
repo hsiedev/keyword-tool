@@ -32,3 +32,28 @@ test('추적 폼은 URL 모음만 연결하고 분석 작업 단위 가져오기
   assert.match(script,/mountTracker\(\$\('#pfUrlLibrary'/);
   assert.doesNotMatch(script,/pfJob|파워링크 분석 내역에서 URL·기기·키워드/);
 });
+
+test('새 추적만 소재 ID로 시작하고 기존 추적의 저장 기준을 그대로 연다',()=>{
+  const script=code('pl-track.js');
+  assert.match(script,/matchMode: t\.matchMode \|\| 'url'/);
+  assert.match(script,/id: '', matchMode:'creative'/);
+  assert.match(script,/initialMode:session\.matchMode,existing:session\.creativeExisting,urlFields:\$\('#pfUrlFields'/);
+});
+
+test('기준을 바꾸면 그 기준의 입력만 표시하고 저장 기준도 일치한다',()=>{
+  const w={PlCreativeRules:{key:String}};
+  vm.runInNewContext(code('pl-creative-ui.js'),{window:w});
+  const nodes=new Map();
+  const node=s=>{if(!nodes.has(s))nodes.set(s,{value:'',dataset:{}});return nodes.get(s);};
+  const block=new Set();
+  const mount=initialMode=>w.PlCreativeUI.mount({classList:{add(){}},isConnected:true,querySelector:node},{initialMode,getItems:()=>[{kw:'검증키워드'}],urlFields:{classList:{toggle:(c,on)=>on?block.add(c):block.delete(c)}}});
+  const ui=mount();
+  const select=node('#pfCreativeMode'), raw=node('[data-panel]');
+  assert.equal(ui.mode(),'creative'); assert.equal(raw.hidden,false); assert.equal(block.has('hidden'),true);
+  assert.throws(()=>ui.saveFields(),/매칭 검증/);
+  select.value='url'; select.onchange();
+  assert.equal(raw.hidden,true); assert.equal(block.has('hidden'),false); assert.equal(ui.saveFields().matchMode,'url');
+  select.value='creative'; select.onchange();
+  assert.equal(raw.hidden,false); assert.equal(block.has('hidden'),true);
+  assert.equal(mount('url').mode(),'url'); assert.equal(block.has('hidden'),false);
+});

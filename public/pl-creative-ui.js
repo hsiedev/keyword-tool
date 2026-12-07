@@ -12,13 +12,13 @@
     try{return new TextDecoder('utf-8',{fatal:true}).decode(b);}catch{}
     try{return new TextDecoder('euc-kr',{fatal:true}).decode(b);}catch{throw Error('텍스트 글자를 읽을 수 없어요. UTF-8로 저장해 주세요.');}
   }
-  function mount(container,{getItems,initialMode='url',existing=null,canEdit=()=>true}={}) {
+  function mount(container,{getItems,initialMode='creative',existing=null,urlFields=null,canEdit=()=>true}={}) {
     const R=window.PlCreativeRules, $=s=>container.querySelector(s), alive=()=>container.isConnected;
     const editable=()=>alive()&&canEdit();
     let sources=[], verified=null, busy=false, rev=0, page=0, nextPaste=1;
     const oldKeys=new Set(existing?.matchMode==='creative'?(existing.items||[]).filter(i=>i.creative?.ids?.length).map(i=>R.key(i.kw)):[]);
     container.classList.add('plc-ui');
-    container.innerHTML=`<div class="plc-head"><label class="plc-field"><span>추적 기준</span><select id="pfCreativeMode" class="inp"><option value="url">기존 URL</option><option value="creative">소재 ID</option></select></label><p class="plc-note" data-note></p></div>
+    container.innerHTML=`<div class="plc-head"><label class="plc-field"><span>추적 기준</span><select id="pfCreativeMode" class="inp"><option value="creative">소재 ID</option><option value="url">기존 URL</option></select></label><p class="plc-note" data-note></p></div>
       <div data-panel hidden><p class="plc-muted">키워드 목록을 붙여넣거나 아래의 키워드 파일을 넣은 뒤, 네이버의 <b>등록 키워드 마스터</b>와 해당 <b>파워링크 소재 마스터</b>를 넣으세요. 키워드·광고그룹 ID·소재 ID가 한 표에 있는 경우 한 개만 넣어도 돼요.</p>
       <div class="plc-source-grid"><label class="plc-field"><span>네이버 RAW 파일</span><input class="inp" type="file" data-files multiple accept=".xlsx,.xlsm,.csv,.tsv,.txt"><small>공식 TSV는 원본 그대로, 엑셀은 머리글을 포함해 주세요.</small></label>
       <div class="plc-field"><label for="pfCreativePaste">네이버 RAW 붙여넣기</label><textarea class="inp" id="pfCreativePaste" rows="3" placeholder="키워드 표나 소재 표를 붙여넣으세요"></textarea><button type="button" class="btn sm plc-self" data-add>붙여넣은 표 추가</button></div></div>
@@ -32,7 +32,12 @@
     const say=(msg,tone='')=>{status.textContent=msg;status.dataset.tone=tone;};
     const readDraft=()=>JSON.stringify([mode(),rev,group.value,Boolean(input.value.trim())]);
     function initial(){return oldKeys.size?`${num(oldKeys.size)}개 키워드의 이전 검증 결과가 있어요. 소재 변경이나 새 키워드는 새 RAW로 검증하세요.`:'RAW를 넣고 소재 ID 매칭 검증을 실행하세요.';}
-    function modeChange(){panel.hidden=mode()!=='creative';$('[data-note]').textContent=panel.hidden?'이전처럼 광고의 표시 URL과 비교해요.':'검색 결과의 소재 ID만 비교해요. 입력한 URL은 순위 판정에 사용하지 않아요.';}
+    function modeChange(){
+      const byUrl=mode()==='url';
+      panel.hidden=byUrl;
+      urlFields?.classList.toggle('hidden',!byUrl);
+      $('[data-note]').textContent=byUrl?'이전처럼 광고의 표시 URL과 비교해요.':'검색 결과의 소재 ID만 비교해요. 입력한 URL은 순위 판정에 사용하지 않아요.';
+    }
     function mark(msg='RAW 또는 그룹이 바뀌었어요. 다시 검증해 주세요.') {verified=null;resultPane.hidden=true;rev++;say(msg);}
     function renderSources(){
       $('[data-sources]').innerHTML=sources.length?sources.map((s,i)=>`<span class="plc-chip">${esc(s.label)} <button type="button" class="btn sm" data-remove="${i}" aria-label="${esc(s.label)} 빼기">빼기</button></span>`).join(''):'<p class="plc-muted">아직 가져온 RAW가 없어요.</p>';

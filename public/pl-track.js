@@ -1045,7 +1045,7 @@
       id: t.id, baseKeys: t.items.map(i => i.key), baseCreative: t.creativeRevision, matchMode: t.matchMode || 'url', creativeExisting: {matchMode:t.matchMode,creativeGroup:t.creativeGroup,items:t.items}, name: t.name, urls: t.urls.join('\n'), deviceUrls: { pc: (t.deviceUrls?.pc || []).join('\n'), mo: (t.deviceUrls?.mo || []).join('\n') }, devices: [...t.devices], interval: t.interval, byKey: new Map(t.items.map(it => [it.key, it])),
       kws: t.items.map((i) => fmtLine({ kw: i.kw, pc: i.target?.pc ?? '', mo: i.target?.mo ?? '', bid: i.bid0 ?? null })).join('\n'),
       sched: { ...t.sched }, notify: t.notify, on: t.on, bid0: Object.fromEntries(t.items.filter((i) => i.bid0 != null).map((i) => [i.key, i.bid0])),
-    } : { bid0: {}, id: '', matchMode:'url', name: '', urls: '', deviceUrls: { pc: '', mo: '' }, devices: ['pc', 'mo'], interval: 5, kws: '', sched: { mode: 'always', from: '09:00', to: '24:00', minutes: 60 }, notify: true, on: false };
+    } : { bid0: {}, id: '', matchMode:'creative', name: '', urls: '', deviceUrls: { pc: '', mo: '' }, devices: ['pc', 'mo'], interval: 5, kws: '', sched: { mode: 'always', from: '09:00', to: '24:00', minutes: 60 }, notify: true, on: false };
     S.edit = f; draw();
   }
   // 키워드 칸 한 줄 = "키워드, PC목표, 모바일목표, 1200원" (목표 하나면 PC·모바일 같게, 없으면 -). '원'이 붙거나 70 이상인 수는 최초 입찰가
@@ -1237,7 +1237,7 @@
     const r = S.root, form = $('#pltForm', r), session = S.edit, kwInput = $('#pfKws', r);
     const current = () => S.edit === session && form.isConnected;
     let pending = false;
-    const creative = window.PlCreativeUI?.mount($('#pfCreative',r),{getItems:()=>parseKws(kwInput.value),initialMode:session.matchMode,existing:session.creativeExisting,canEdit:()=>current()&&!pending});
+    const creative = window.PlCreativeUI?.mount($('#pfCreative',r),{getItems:()=>parseKws(kwInput.value),initialMode:session.matchMode,existing:session.creativeExisting,urlFields:$('#pfUrlFields',r),canEdit:()=>current()&&!pending});
     const signature = () => { const f = readForm(); return JSON.stringify([f.name, f.urls, f.deviceUrls, f.kws, f.devices, f.interval, f.sched, f.notify,creative?.draftKey()]); };
     const original = session.original ??= signature();
     kwInput.addEventListener('input',()=>creative?.keywordsChanged());
