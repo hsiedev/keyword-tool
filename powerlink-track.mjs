@@ -13,7 +13,7 @@ import WorkTitle from './public/work-title.js';
 import path from 'node:path';
 import { buildXlsx } from './powerlink-core.mjs';
 import { searchHeld } from './powerlink-search-guard.mjs';
-import { bidReport, buildBidText, buildBidXlsx, buildTextTables, parseDay, dayStart, ymd } from './track-report.mjs';
+import { bidReport, bidKeywordRows, uniqueBidKeywords, buildBidText, buildBidXlsx, buildTextTables, parseDay, dayStart, nextDay, ymd } from './track-report.mjs';
 
 const MAXN = { pc: 10, mo: 5 };
 const DEVN = { pc: 'PC', mo: '모바일' };
@@ -286,7 +286,7 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
     t.warnAt = Date.now();
     addEvent(t, { type: 'warn', text: `${t.name}: ${text}` });
   }
-  async function check(t, key, dev) {
+  async function check(t, key, dev, observation) {
     const it = itemIndex(t).get(key);
     if (!eligible(t) || !it || !t.devices.includes(dev) || !deviceOn(it, dev)) return;
     if (paused()) return false;
@@ -348,7 +348,7 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
     if (res.display) L.display = res.display;
     const ch = judge(L, res.rank, current.target?.[dev]);
     if (ch) eventOf(t, current, dev, ch, res.rank);
-    try { fs.mkdirSync(dirOf(t.id), { recursive: true }); fs.appendFileSync(path.join(dirOf(t.id), `p-${dayOf(now)}.jsonl`), JSON.stringify([now, it.key, dev, res.rank, res.total]) + '\n'); }
+    try { fs.mkdirSync(dirOf(t.id), { recursive: true }); fs.appendFileSync(path.join(dirOf(t.id), `p-${dayOf(now)}.jsonl`), JSON.stringify([now, it.key, dev, res.rank, res.total, observation ?? null]) + '\n'); }
     catch (e) { t.note = '기록 저장 실패: ' + e.message; }
     const m = recent.get(t.id) || new Map(); recent.set(t.id, m);
     const arr = m.get(k) || []; arr.push([now, res.rank]);
@@ -405,7 +405,7 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
         if ((f.next || 0) > now) continue;
         const cur0 = t.cur;
         t.cur = it.kw;
-        const done = await check(t, it.key, dev);
+        const done = await check(t, it.key, dev, { kind: f.once ? 'once' : 'focus' });
         if (alive(t)) t.cur = cur0 || '';
         if (done === false) return; // 제한을 기다리는 동안 집중 확인을 소비하지 않음
         if (t.deviceFocus[k] !== f) continue;
@@ -431,6 +431,10 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
           if (!rows.length) continue;
           const start = Date.now(); round = { rows, next: 0, elapsed: 0 };
           pendingRounds.set(t, round); t.roundAt = start; t.nextAt = start + t.interval * 60000;
+          // 완료한 바퀴 수와 별도: 시작 번호는 취소·재시작에서도 재사용하지 않음.
+          t.roundSerial = Math.max(t.roundSerial || 0, t.rounds || 0) + 1;
+          save(t, true);
+          if (!t.saveErr) round.observation = { kind: 'round', number: t.roundSerial, start };
         }
         const runAt = Date.now(); t.inRound = true;
         try {
@@ -442,7 +446,7 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
             const it = itemIndex(t).get(key);
             if (it && t.devices.includes(dev) && deviceOn(it, dev)) {
               t.cur = it.kw;
-              if (await check(t, key, dev) === false) break;
+              if (await check(t, key, dev, round.observation) === false) break;
             }
             round.next++;
           }
@@ -566,13 +570,17 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
     if (r === 'today') { const d = new Date(now); d.setHours(0, 0, 0, 0); return [d.getTime(), now]; }
     return [now - (RANGE[r] || RANGE['7d']), now];
   }
-  function rawSheets(t, range, device) {
+  function rawSheets(t, range, device, withRounds = false) {
     const [a, z] = rangeOf(range);
     const kwOf = new Map(t.items.map((i) => [i.key, i.kw]));
     const pts = readPoints(t.id, a, z, device ? p => p[2] === device : undefined);
     const fmt = (ms) => { const d = new Date(ms); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`; };
-    const rows = [['확인 시각', '키워드', '기기', '순위', '순위(숫자)', '광고 수']];
-    for (const p of pts) rows.push([fmt(p[0]), kwOf.get(p[1]) || p[1], DEVN[p[2]] || p[2], rankText(p[3], p[2]), p[3] ?? '', p[4] ?? '']);
+    const rows = [['확인 시각', '키워드', '기기', '순위', '순위(숫자)', '광고 수', ...(withRounds ? ['확인 회차', '바퀴 시작'] : [])]];
+    for (const p of pts) {
+      const o = p[5], numbered = o?.kind === 'round' && Number.isSafeInteger(o.number) && o.number > 0 && Number.isFinite(o.start);
+      const detail = numbered ? [o.number + '회차', fmt(o.start)] : [o?.kind === 'focus' ? '집중 확인' : o?.kind === 'once' ? '추가 확인' : '미기록', ''];
+      rows.push([fmt(p[0]), kwOf.get(p[1]) || p[1], DEVN[p[2]] || p[2], rankText(p[3], p[2]), p[3] ?? '', p[4] ?? '', ...(withRounds ? detail : [])]);
+    }
     const bids = [['기록 시각', '키워드', '기기', '입찰가(원)', '메모']];
     for (const b of t.bids || []) {
       if (b.at < a || b.at > z || (device && b.dev !== device && b.dev !== 'both')) continue;
@@ -581,7 +589,7 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
     const devs = device ? [device] : ['pc', 'mo'];
     const kws = [['키워드', '최초 입찰가(원)', ...devs.map(d => DEVN[d] + ' 목표')]];
     for (const i of t.items) kws.push([i.kw, i.bid0 ?? '', ...devs.map(d => i.target?.[d] ?? '')]);
-    return [{ name: '순위 기록', rows, widths: [20, 28, 8, 12, 10, 8] }, { name: '입찰가 기록', rows: bids, widths: [20, 28, 10, 12, 30] }, { name: '키워드', rows: kws, widths: [28, 14, ...devs.map(() => 10)] }];
+    return [{ name: '순위 기록', rows, widths: [20, 28, 8, 12, 10, 8, ...(withRounds ? [12, 22] : [])] }, { name: '입찰가 기록', rows: bids, widths: [20, 28, 10, 12, 30] }, { name: '키워드', rows: kws, widths: [28, 14, ...devs.map(() => 10)] }];
   }
   function exportOptions(params) {
     const device = params.get('dev') || '';
@@ -643,24 +651,38 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
       if (p === '/api/pl/track/xlsx') {
         const t = get(u.searchParams.get('id')), opt = exportOptions(u.searchParams);
         if (opt.device && !t.devices.includes(opt.device)) throw new Error('이 추적에서 사용 중인 기기를 골라 주세요');
-        const sheets = rawSheets(t, u.searchParams.get('range') || '7d', opt.device);
+        const sheets = rawSheets(t, u.searchParams.get('range') || '7d', opt.device, u.searchParams.get('layout') === 'rounds');
         return downloadReport(res, opt.text ? buildTextTables(sheets) : buildXlsx(sheets), '순위추적_' + t.name + opt.suffix, opt.text);
       }
       if (p === '/api/pl/track/report') {
-        // 입찰 조정 현황(사용자 양식). id=all 이면 추적마다 시트
         const idq = u.searchParams.get('id') || '', now = Date.now(), opt = exportOptions(u.searchParams);
+        const layout = u.searchParams.get('layout') || 'legacy';
+        if (!['keys', 'cycles', 'legacy'].includes(layout)) throw new Error('내려받을 형식을 다시 선택해 주세요');
         const list = idq === 'all' ? [...T.values()].sort((a, b) => b.createdAt - a.createdAt) : [get(idq)];
         const matching = opt.device ? list.filter(t => t.devices.includes(opt.device)) : list;
         if (opt.device && !matching.length) throw new Error('선택한 기기의 추적이 없어요');
-        const f0 = parseDay(u.searchParams.get('from')), t0 = parseDay(u.searchParams.get('to'));
-        const to = t0 == null ? now : Math.min(now, t0 + 86400000 - 1), all = u.searchParams.get('all') !== '0';
-        const sheets = matching.map((t) => {
-          const from = f0 ?? dayStart(Math.min(t.createdAt || now, ...(t.bids || []).map((b) => b.at)));
-          const pts = from <= to ? readPoints(t.id, from - 86400000, now, opt.device ? p => p[2] === opt.device : undefined) : [];
-          return { name: t.name, title: `${t.name}${opt.device ? ' · ' + DEVN[opt.device] : ''} 키워드 입찰 조정 현황`, ...bidReport(t, pts, { from, to, all, device: opt.device }) };
-        });
+        const a = u.searchParams.get('from'), z = u.searchParams.get('to'), f0 = parseDay(a), t0 = parseDay(z);
+        if ((a && f0 == null) || (z && t0 == null)) throw new Error('내려받을 날짜를 다시 선택해 주세요');
+        if (f0 != null && t0 != null && f0 > t0) throw new Error('기간 시작이 끝보다 늦어요');
+        const to = t0 == null ? now : Math.min(now, nextDay(t0) - 1), all = u.searchParams.get('all') !== '0';
+        const fromOf = t => f0 ?? dayStart((t.bids || []).reduce((m, b) => Number.isFinite(b.at) ? Math.min(m, b.at) : m, t.createdAt || now));
+        const wanted = opt.device ? p => p[2] === opt.device : undefined;
         const nm = idq === 'all' ? '전체' : list[0].name;
-        return downloadReport(res, opt.text ? buildBidText(sheets) : buildBidXlsx(sheets, { updated: now }), '입찰조정현황_' + nm + opt.suffix + '_' + ymd(now, ''), opt.text);
+        const dates = layout !== 'legacy' && f0 != null && t0 != null ? (f0 === t0 ? ymd(f0, '') : ymd(f0, '') + '-' + ymd(t0, '')) : ymd(now, '');
+        const suffix = nm + opt.suffix + '_' + dates;
+        if (layout === 'keys') {
+          const words = uniqueBidKeywords(matching.map(t => {
+            const from = fromOf(t), pts = all && from <= to ? readPoints(t.id, from, to, wanted) : [];
+            return bidKeywordRows(t, pts, { from, to, all, device: opt.device });
+          }));
+          const value = opt.text ? (words.length ? words.join('\r\n') + '\r\n' : '') : buildXlsx([{ name: '키워드 목록', rows: [['키워드'], ...words.map(kw => [kw])], widths: [32] }]);
+          return downloadReport(res, value, '입찰조정_키워드_' + suffix, opt.text);
+        }
+        const sheets = matching.map(t => {
+          const from = fromOf(t), pts = from <= to ? readPoints(t.id, from - 86400000, now, wanted) : [];
+          return { name: t.name, title: `${t.name}${opt.device ? ' · ' + DEVN[opt.device] : ''} 키워드 입찰 조정 현황`, ...bidReport(t, pts, { from, to, all, device: opt.device, cycles: layout === 'cycles' }) };
+        });
+        return downloadReport(res, opt.text ? buildBidText(sheets) : buildBidXlsx(sheets, { updated: now }), '입찰조정현황_' + suffix, opt.text);
       }
       if (req.method !== 'POST') return send(res, 405, { error: 'POST로 보내주세요' });
       const b = await readBody(req);
@@ -788,11 +810,11 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
           const fixed = mode === 'fixed' ? won(b.bid.value) : null;
           if (mode === 'fixed' && fixed == null) throw new Error('입찰가를 넣어 주세요');
           for (const { it, dev } of pairs) {
-            if (mode === 'fixed') { add.push({ at: now, key: it.key, dev, bid: fixed, note }); continue; }
+            if (mode === 'fixed') { add.push({ at: now, key: it.key, kw: it.kw, dev, bid: fixed, note }); continue; }
             const n = mode === 'target' ? (targets.has(dev) ? targets.get(dev) : it.target?.[dev]) : Math.round(Number(b.bid.rank));
             const v = n && n <= MAXN[dev] ? t.pos?.data?.[it.key]?.[dev]?.[n - 1] ?? null : null;
             if (v == null) { out.skipped.push(`${it.kw} · ${DEVN[dev]}${!n ? ' (목표 없음)' : n > MAXN[dev] ? ` (${DEVN[dev]} 평균 입찰가는 ${MAXN[dev]}위까지)` : ' (평균 입찰가 없음)'}`); continue; }
-            add.push({ at: now, key: it.key, dev, bid: v, note: note || `${mode === 'target' ? '목표 ' : ''}${n}위 평균 입찰가` });
+            add.push({ at: now, key: it.key, kw: it.kw, dev, bid: v, note: note || `${mode === 'target' ? '목표 ' : ''}${n}위 평균 입찰가` });
           }
         }
         if (add.length > BIDS_MAX) throw new Error('입찰가 기록을 나눠 적용해 주세요. 한 번에 기록할 수 있는 건수는 20,000건이에요.');
@@ -809,6 +831,8 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
         // 보통 바퀴가 아직 멀었으면 재개한 행만 먼저 조회. 다른 행의 예약은 그대로.
         if (resumed.length && !t.waiting && !t.inRound && t.nextAt > now) startFocus(t, resumed, now, true);
         if (add.length) {
+          const adjustmentId = randomUUID();
+          for (const e of add) e.adjustmentId = adjustmentId;
           t.bids = [...(t.bids || []), ...add].slice(-BIDS_MAX);
           t._bidsDirty = true;
           out.bids = add.length;
@@ -840,7 +864,7 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
         if (bid != null && !(bid >= 0 && bid <= 100000)) throw new Error('입찰가는 0~100,000원 사이로 넣어 주세요');
         const dev = b.dev;
         if (dev !== 'both' && !t.devices.includes(dev)) throw new Error('입찰가를 기록할 기기를 골라 주세요.');
-        const e = { at: Date.now(), key: it.key, dev, bid, note: String(b.note || '').trim().slice(0, 100) };
+        const e = { at: Date.now(), key: it.key, kw: it.kw, dev, bid, ...(bid != null ? { adjustmentId: randomUUID() } : {}), note: String(b.note || '').trim().slice(0, 100) };
         t.bids = [...(t.bids || []), e].slice(-BIDS_MAX);
         t._bidsDirty = true;
         const focus = b.focus !== false && startFocus(t, (dev === 'both' ? t.devices : [dev]).map(d => ({ it, dev: d })), e.at);

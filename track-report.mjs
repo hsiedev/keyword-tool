@@ -9,13 +9,13 @@ import { zip } from './powerlink-core.mjs';
 const DAY = 86400000;
 const pad = (n) => String(n).padStart(2, '0');
 export const dayStart = (ms) => { const d = new Date(ms); d.setHours(0, 0, 0, 0); return d.getTime(); };
-const nextDay = (ms) => { const d = new Date(ms); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() + 1); return d.getTime(); };
+export const nextDay = (ms) => { const d = new Date(ms); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() + 1); return d.getTime(); };
 export const ymd = (ms, sep = '-') => { const d = new Date(ms); return [d.getFullYear(), pad(d.getMonth() + 1), pad(d.getDate())].join(sep); };
 export function parseDay(s) {
   const m = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(String(s || '').trim());
   if (!m) return null;
   const d = new Date(+m[1], +m[2] - 1, +m[3]);
-  return Number.isNaN(d.getTime()) || d.getDate() !== +m[3] ? null : d.getTime();
+  return Number.isNaN(d.getTime()) || d.getFullYear() !== +m[1] || d.getMonth() !== +m[2]-1 || d.getDate() !== +m[3] ? null : d.getTime();
 }
 const serial = (ms) => { const d = new Date(ms); return (Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) - Date.UTC(1899, 11, 30)) / DAY; };
 
@@ -32,26 +32,46 @@ function firstIn(pa, a, b) {
   return lo < pa.length && pa[lo][0] < b ? pa[lo][1] : undefined;
 }
 
+const bidValue = b => b.bid == null || b.bid === '' ? NaN : Number(b.bid);
+const reportDevices = (t, device) => (t.devices || []).filter(d => (d === 'pc' || d === 'mo') && (!device || d === device));
+const bidDevices = (b, devs) => b.dev === 'both' ? devs : devs.includes(b.dev) ? [b.dev] : [];
+const reportItems = t => {
+  const items = (t.items || []).map(i => ({ key: i.key, kw: i.kw, bid0: i.bid0 ?? null }));
+  const known = new Set(items.map(i => i.key));
+  for (const b of t.bids || []) if (!known.has(b.key) && Number.isFinite(bidValue(b))) { known.add(b.key); items.push({ key: b.key, kw: b.kw || b.key, bid0: null }); }
+  return items;
+};
+const compactKw = kw => String(kw ?? '').replace(/\s+/g, '');
+// 키워드 목록은 타임라인을 만들지 않음. 선택 범위에 기록 또는 관측이 있는 키워드만 포함.
+export function bidKeywordRows(t, pts, { from, to, all = true, device = '' } = {}) {
+  const devs = reportDevices(t, device), keys = new Set();
+  for (const b of t.bids || []) if (Number.isFinite(b.at) && b.at >= from && b.at <= to && Number.isFinite(bidValue(b)) && bidDevices(b, devs).length) keys.add(b.key);
+  if (all) for (const p of pts || []) if (p[0] >= from && p[0] <= to && p[4] !== 0 && devs.includes(p[2])) keys.add(p[1]);
+  return reportItems(t).filter(i => keys.has(i.key)).map(i => compactKw(i.kw || i.key)).filter(Boolean);
+}
+export function uniqueBidKeywords(lists) {
+  const out = new Map();
+  for (const words of lists) for (const kw of words) { const key = kw.toUpperCase(); if (!out.has(key)) out.set(key, kw); }
+  return [...out.values()];
+}
+
 // t: 추적(tracker.json 형태), pts: [[시각, key, dev, 순위, 광고 수]] (from - 24시간부터)
-export function bidReport(t, pts, { from, to, all = true, device = '' } = {}) {
-  const devs = (t.devices || []).filter(d => (d === 'pc' || d === 'mo') && (!device || d === device));
+export function bidReport(t, pts, { from, to, all = true, device = '', cycles = false } = {}) {
+  const devs = reportDevices(t, device);
   const P = new Map();
   for (const p of pts || []) { const k = p[1] + '|' + p[2]; let a = P.get(k); if (!a) P.set(k, (a = [])); a.push([p[0], p[3] ?? null]); }
   for (const a of P.values()) a.sort((x, y) => x[0] - y[0]);
   const B = new Map();
-  for (const b of t.bids || []) {
-    const bid = b.bid == null || b.bid === '' ? NaN : Number(b.bid);
-    if (!Number.isFinite(bid)) continue; // 메모만 있는 기록은 뺌
-    for (const d of b.dev === 'both' ? devs : [b.dev]) {
-      if (!devs.includes(d)) continue;
+  for (const [order, b] of (t.bids || []).entries()) {
+    const bid = bidValue(b);
+    if (!Number.isFinite(bid) || !Number.isFinite(b.at)) continue; // 메모만 있는 기록은 뺌
+    for (const d of bidDevices(b, devs)) {
       const k = b.key + '|' + d; let a = B.get(k); if (!a) B.set(k, (a = []));
-      a.push({ at: b.at, bid });
+      a.push({ at: b.at, bid, adjustmentId: b.adjustmentId, order });
     }
   }
   for (const a of B.values()) a.sort((x, y) => x.at - y.at);
-  const items = (t.items || []).map((i) => ({ key: i.key, kw: i.kw, bid0: i.bid0 ?? null }));
-  const known = new Set(items.map((i) => i.key));
-  for (const b of t.bids || []) if (!known.has(b.key) && b.bid != null) { known.add(b.key); items.push({ key: b.key, kw: b.kw || b.key, bid0: null }); } // 키워드 목록에서 빠졌어도 기록은 남김
+  const items = reportItems(t);
 
   const rows = [];
   for (let d0 = dayStart(from); d0 <= to; d0 = nextDay(d0)) {
@@ -65,7 +85,7 @@ export function bidReport(t, pts, { from, to, all = true, device = '' } = {}) {
         const nextAt = ba[i + 1]?.at ?? Infinity;
         let r1 = lastIn(pa, c.at + 1, Math.min(nextAt, d1));
         if (r1 === undefined) r1 = firstIn(pa, c.at, nextAt);
-        rows.push({ day: d0, kw: it.kw, dev, bid0: i > 0 ? ba[i - 1].bid : it.bid0, bid1: c.bid, r0: lastIn(pa, c.at - DAY, c.at), r1, changed: true });
+        rows.push({ day: d0, kw: it.kw, dev, bid0: i > 0 ? ba[i - 1].bid : it.bid0, bid1: c.bid, r0: lastIn(pa, c.at - DAY, c.at), r1, changed: true, ...(cycles ? { at: c.at, adjustmentId: c.adjustmentId, order: c.order } : {}) });
       });
       if (any || !all) continue;
       const r = lastIn(pa, lo, hi);
@@ -75,14 +95,37 @@ export function bidReport(t, pts, { from, to, all = true, device = '' } = {}) {
       rows.push({ day: d0, kw: it.kw, dev, bid0: bid, bid1: undefined, r0: r, r1: undefined, changed: false });
     }
   }
-  return { two: devs.length > 1, rows };
+  return { two: devs.length > 1, ...(cycles ? { cycles } : {}), rows: cycles ? markCycles(rows) : rows };
 }
 
+// 날짜 회차와 입찰 조정 회차는 다름. 예전 기록은 밀리초까지 같은 저장 시각만 묶음.
+function markCycles(rows) {
+  const group = r => r.changed ? (r.adjustmentId ? 'id:' + r.adjustmentId : 'time:' + r.at) : '';
+  const decorated = rows.map((row, index) => ({ row, index, group: group(row) }));
+  const first = new Map();
+  for (const d of decorated) if (d.group) first.set(d.group, Math.min(d.row.order, first.get(d.group) ?? Infinity));
+  decorated.sort((a,b) => a.row.day - b.row.day || Number(b.row.changed) - Number(a.row.changed) ||
+    (a.row.changed && b.row.changed ? a.row.at - b.row.at || first.get(a.group) - first.get(b.group) : 0) || a.index - b.index);
+  let dayNo = 0, actionNo = 0, day = null, prevGroup = null;
+  return decorated.map(({row:r,group:g}) => {
+    const dayStartRow = r.day !== day;
+    if (dayStartRow) { dayNo++; day = r.day; prevGroup = null; }
+    const actionStartRow = g !== prevGroup;
+    if (actionStartRow && g) actionNo++;
+    prevGroup = g;
+    return { ...r, dayNo, actionNo: g ? actionNo : null, dayStartRow, actionStartRow };
+  });
+}
+
+
 // 엑셀·TXT가 같은 열과 행을 사용해 기기·기간·미노출/미확인 범위가 어긋나지 않음.
-const reportHead = s => ['일자', '키워드', ...(s.two ? ['기기'] : []), '기존 입찰가', '변경 입찰가', '기존 순위', '변경 순위'];
+const cycleHeads = ['날짜 회차', '조정 회차', '기록 시각'];
+const reportHead = s => ['일자', '키워드', ...(s.two ? ['기기'] : []), '기존 입찰가', '변경 입찰가', '기존 순위', '변경 순위', ...(s.cycles ? cycleHeads : [])];
 const rank = r => r === undefined ? '-' : r === null ? '미노출' : r;
 const money = v => v == null || !Number.isFinite(+v) ? '-' : +v;
-const reportRow = (s, r, date) => [date(r.day), r.kw, ...(s.two ? [r.dev === 'pc' ? 'PC' : '모바일'] : []), money(r.bid0), r.changed ? money(r.bid1) : '-', rank(r.r0), r.changed ? rank(r.r1) : '-'];
+export const clockText = ms => { const d = new Date(ms); return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`; };
+const reportRow = (s, r, date) => [date(r.day), r.kw, ...(s.two ? [r.dev === 'pc' ? 'PC' : '모바일'] : []), money(r.bid0), r.changed ? money(r.bid1) : '-', rank(r.r0), r.changed ? rank(r.r1) : '-',
+  ...(s.cycles ? [r.dayNo + '회차', r.actionNo ? r.actionNo + '회차' : '확인만', r.changed ? clockText(r.at) : ''] : [])];
 export function buildTextTables(sheets) {
   const line = values => values.map(x => String(x ?? '').replace(/[\t\r\n]+/g, ' ')).join('\t');
   return '\ufeff' + sheets.map(s => [line(['[' + (s.title || s.name) + ']']), ...s.rows.map(line)].join('\r\n')).join('\r\n\r\n') + '\r\n';
@@ -95,12 +138,16 @@ export function buildBidText(sheets) {
 const escX = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '');
 const colName = (i) => { let s = ''; i++; while (i > 0) { const m = (i - 1) % 26; s = String.fromCharCode(65 + m) + s; i = Math.floor((i - 1) / 26); } return s; };
 // 스타일 번호: 0 기본 · 1 제목 · 2 최신화(오른쪽) · 3 머리글 · 4 날짜 · 5 글자 · 6 금액 · 7 숫자
+// 날짜별 엷은 파랑/민트, 날짜 첫 줄은 가장 진하게, 같은 날 새 조정 묶음의 첫 줄은 중간색.
+const fills = ['F2F6FF','DFEBFC','BDD4F5','F0F9F6','D8EFE7','B7E1D4'];
+const colored = fills.map((_, i) => [164, 0, 3, 0].map(n => `<xf numFmtId="${n}" fontId="0" fillId="${i + 3}" borderId="1" xfId="0" applyFill="1"${n ? ' applyNumberFormat="1"' : ''} applyAlignment="1" applyBorder="1"><alignment horizontal="center" vertical="center"/></xf>`).join('')).join('');
+const rowStyle = (r, st) => 8 + ((r.dayNo % 2 ? 0 : 3) + (r.dayStartRow ? 2 : r.actionStartRow ? 1 : 0)) * 4 + st - 4;
 const STYLES = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">`
   + `<numFmts count="1"><numFmt numFmtId="164" formatCode="yyyy-mm-dd"/></numFmts>`
   + `<fonts count="3"><font><sz val="10"/><color rgb="FF000000"/><name val="Arial"/></font><font><b/><sz val="15"/><color rgb="FF000000"/><name val="Arial"/></font><font><b/><sz val="10"/><color rgb="FFFFFFFF"/><name val="Arial"/></font></fonts>`
-  + `<fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF000000"/><bgColor rgb="FF000000"/></patternFill></fill></fills>`
+  + `<fills count="${3+fills.length}"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF000000"/><bgColor rgb="FF000000"/></patternFill></fill>${fills.map(c => `<fill><patternFill patternType="solid"><fgColor rgb="FF${c}"/><bgColor indexed="64"/></patternFill></fill>`).join('')}</fills>`
   + `<borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border>${['left', 'right', 'top', 'bottom'].map((s) => `<${s} style="thin"><color rgb="FFCCCCCC"/></${s}>`).join('')}<diagonal/></border></borders>`
-  + `<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="8">`
+  + `<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="${8+fills.length*4}">`
   + `<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>`
   + `<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/>`
   + `<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment horizontal="right"/></xf>`
@@ -109,7 +156,7 @@ const STYLES = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleShe
   + `<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>`
   + `<xf numFmtId="3" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>`
   + `<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>`
-  + `</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
+  + colored + `</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
 
 // 시트 이름: 엑셀이 막는 글자 빼고 31자, 겹치면 (2)
 export function sheetNames(names) {
@@ -137,21 +184,21 @@ export function buildBidXlsx(sheets, { updated = Date.now() } = {}) {
       if (v == null || v === '') return `<c r="${ref}" s="${st}"/>`;
       return `<c r="${ref}" s="${st}" t="inlineStr"><is><t xml:space="preserve">${escX(v)}</t></is></c>`;
     };
-    const styles = [4, 5, ...(s.two ? [5] : []), 6, 6, 7, 7];
+    const styles = [4, 5, ...(s.two ? [5] : []), 6, 6, 7, 7, ...(s.cycles ? [5, 5, 5] : [])];
     const out = [];
     out.push(`<row r="2" ht="24" customHeight="1">${cell(0, 2, s.title || `${s.name} 키워드 입찰 조정 현황`, 1)}</row>`);
     out.push(`<row r="3">${cell(head.length - 1, 3, `최신화: ${ymd(updated)}`, 2)}</row>`);
     out.push(`<row r="4">${head.map((h, ci) => cell(ci, 4, h, 3)).join('')}</row>`);
     let ri = 5;
     for (const r of s.rows) {
-      out.push(`<row r="${ri}">${reportRow(s, r, serial).map((v, ci) => cell(ci, ri, v, styles[ci])).join('')}</row>`);
+      out.push(`<row r="${ri}">${reportRow(s, r, serial).map((v, ci) => cell(ci, ri, v, s.cycles ? rowStyle(r, styles[ci]) : styles[ci])).join('')}</row>`);
       ri++;
     }
     if (!s.rows.length) { out.push(`<row r="5">${cell(0, 5, '이 기간에 입찰가 기록이나 확인 기록이 없어요', 0)}</row>`); }
     const endRow = Math.max(4, ri - 1), fr = `$B$4:$${last}$${s.rows.length ? endRow : 4}`;
-    const widths = [4.88, 12.38, 22.38, ...(s.two ? [9] : []), 13, 12.38, 11.25, 11.25];
+    const widths = [4.88, 12.38, 22.38, ...(s.two ? [9] : []), 13, 12.38, 11.25, 11.25, ...(s.cycles ? [12, 12, 14] : [])];
     const cols = widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join('');
-    files.push({ name: `xl/worksheets/sheet${si + 1}.xml`, data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="${M}" xmlns:r="${R}"><dimension ref="B2:${last}${Math.max(5, endRow)}"/><sheetViews><sheetView showGridLines="0"${si === 0 ? ' tabSelected="1"' : ''} workbookViewId="0"/></sheetViews><sheetFormatPr defaultColWidth="12.63" defaultRowHeight="15.75"/><cols>${cols}</cols><sheetData>${out.join('')}</sheetData><autoFilter ref="${fr.replace(/\$/g, '')}"/><pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" footer="0.3"/></worksheet>` });
+    files.push({ name: `xl/worksheets/sheet${si + 1}.xml`, data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="${M}" xmlns:r="${R}"><dimension ref="B2:${last}${Math.max(5, endRow)}"/><sheetViews><sheetView showGridLines="0"${si === 0 ? ' tabSelected="1"' : ''} workbookViewId="0">${s.cycles ? '<pane ySplit="4" topLeftCell="A5" activePane="bottomLeft" state="frozen"/>' : ''}</sheetView></sheetViews><sheetFormatPr defaultColWidth="12.63" defaultRowHeight="15.75"/><cols>${cols}</cols><sheetData>${out.join('')}</sheetData><autoFilter ref="${fr.replace(/\$/g, '')}"/><pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" footer="0.3"/></worksheet>` });
     defs.push(`<definedName name="_xlnm._FilterDatabase" localSheetId="${si}" hidden="1">'${escX(names[si]).replace(/'/g, "''")}'!${fr}</definedName>`);
   });
   files.unshift(

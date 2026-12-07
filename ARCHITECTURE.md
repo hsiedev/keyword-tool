@@ -76,7 +76,7 @@ start.bat → server.mjs (127.0.0.1:8787)
 | `data/powerlink/`, `data/google/`, `data/emb-cache.json` | 파워링크 작업·캡처 / Google 수입 데이터 / 의미 유사도 벡터 캐시. |
 | `data/server.log` | 서버 기록: 켜진 시각, 예상 못 한 오류(`uncaughtException` · `unhandledRejection` · 요청 처리 오류). 2MB 넘으면 `.1`로 넘김. GitHub 업로드 대상 아님. |
 | `data/url-book.json` | 저장한 URL 목록 `{items:[{id, name, urls[], at, usedAt}]}`. 모든 화면 공통, GitHub 업로드 대상 아님. |
-| `data/powerlink/track/<id>/` | 순위 추적 설정·최근 상태(`tracker.json`)와 확인 기록(`p-YYYYMMDD.jsonl`, 한 줄 = [시각, 키워드키, 기기, 순위|null, 광고 수]). 30일 지난 기록은 서버가 지운다. |
+| `data/powerlink/track/<id>/` | 순위 추적 설정·최근 상태(`tracker.json`)와 확인 기록(`p-YYYYMMDD.jsonl`, 한 줄 = [시각, 키워드키, 기기, 순위|null, 광고 수, 확인 회차/종류(새 기록만)]). 30일 지난 기록은 서버가 지운다. |
 | 브라우저 localStorage | 테마·모드·최근 검색·AI 키워드 세션 등. 브라우저 프로필이 다르면 동일하지 않다. |
 | `github-sync.mjs`, `data/github*.json` | 파일 변경을 감시해 선택적 자동 백업. 소스·문서는 기본 대상, 기존 키워드·대량 내역은 선택 대상. 토큰·사용자 설정·기타 업무 데이터는 제외. 원격의 독립 변경과 원격에만 있는 파일을 보존한다. |
 
@@ -134,6 +134,8 @@ start.bat → server.mjs (127.0.0.1:8787)
 ### 순위 추적 입찰 조정 현황 엑셀 (track-report.mjs)
 
 `GET /api/pl/track/report?id=<id|all>&from=YYYY-MM-DD&to=YYYY-MM-DD&all=1|0`. `bidReport(t, pts, {from, to, all})`가 하루 단위로 줄을 만든다: 입찰가 기록(`bids`, `dev: both`는 추적 기기마다)을 키워드·기기별 시각순으로 놓고, 기존 입찰가 = 바로 앞 기록 또는 `bid0`, 기존 순위 = 기록 직전 24시간 안 마지막 확인, 변경 순위 = 기록 뒤 그날(다음 기록 전까지) 마지막 확인, 그날 없으면 다음 첫 확인. `all`이면 그날 확인 기록이 있는데 바꾸지 않은 키워드도 한 줄(변경 칸 '-'). 줄 순서는 날짜 → 추적 키워드 순서 → 기기 → 시각. 확인 기록은 `from - 24시간`부터 지금까지 읽는다. `buildBidXlsx`는 사용자 양식(구글 시트 내보내기) 서식을 그대로 쓴다: Arial 10, B2 제목 15 굵게, 마지막 열 3행 '최신화', 4행 검정 바탕 흰 굵은 머리글, 연회색(CCCCCC) 얇은 테두리, 날짜 `yyyy-mm-dd`, 금액 `#,##0`, 눈금선 끔, 필터(`_xlnm._FilterDatabase`). zip은 `powerlink-core.mjs`의 `zip`을 같이 쓴다.
+
+새 UI는 `layout=keys`(기간·기기 조건을 만족한 키워드 한 열, 모든 추적에서 전역 중복 제거) 또는 `layout=cycles`(기존 열 + 날짜 회차·조정 회차·기록 시각)를 보낸다. 회차 번호는 추적별로 파일에 포함된 순서다. 새로운 입찰가 저장 요청은 `adjustmentId`로 묶고, 이전 행은 시각까지 같은 것만 합친다. 사용자가 받는 상세 엑셀은 날짜 색을 번갈아 쓰며 날짜/조정 첫 줄을 강조한다. 매개변수를 생략한 기존 호출은 그대로다. 원본 내보내기 `layout=rounds`는 새 순위 포인트의 실제 바퀴 시작 번호와 시각을 쓰고, 이전 포인트엔 번호를 추정하지 않는다. 집중 확인·추가 확인은 일반 바퀴에서 분리한다.
 
 ### 열 맞춤 설정 통일 (tablecols.js)
 
