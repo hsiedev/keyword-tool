@@ -273,7 +273,9 @@
       if (!nextAccount) throw Error('검색광고 계정을 확인할 수 없어요. API 설정을 확인해 주세요.');
       account = nextAccount; campaigns = next; $('bmAccount').textContent = '설정 계정 연결됨';
       fillOptions('bmCampaign', '캠페인 선택', campaigns.map(c => [name(c), c.id]));
-      say('bmRawStatus', campaigns.length ? '키워드를 읽을 캠페인을 선택해 주세요.' : '연결 계정에 캠페인이 없어요.');
+      const other = Number.isSafeInteger(j.otherCampaignCount) ? j.otherCampaignCount : 0;
+      const empty = other > 0 ? `연결 계정의 캠페인 ${n(other)}개 중 파워링크가 없어요.` : '연결 계정에서 조회된 캠페인이 없어요.';
+      say('bmRawStatus', campaigns.length ? '키워드를 읽을 캠페인을 선택해 주세요.' : `${empty} 설정의 광고 계정을 확인하거나 광고다운로드 파일을 사용해 주세요.`, campaigns.length ? '' : 'warn');
     } catch(e) { if (currentApi(t)) say('bmRawStatus', message(e), 'error'); }
     finally { finishApi(t); }
   };

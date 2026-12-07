@@ -136,20 +136,26 @@ export function createBidRaw(options) {
         if (currentAccount(options) !== account) throw staleAccount();
       }
 
-      async function list(uri, scope, label, idField, idPrefix, project) {
+      async function list(uri, scope, label, idField, idPrefix, project, confirmEmpty = false) {
         const seen = new Set();
         const rows = [];
         let cursor;
-        for (let page = 0; page < MAX_PAGES; page++) {
-          // The documented NEXT cursor is the last *raw* entity ID, even
-          // when the campaign projection excludes that entity from results.
-          const query = { ...scope, recordSize: PAGE_SIZE, selector: 'NEXT' };
-          if (cursor !== undefined) query.baseSearchId = cursor;
-          let response;
+        const readPage = async query => {
           try {
-            response = await adRequest('GET', uri, { query, signal: controller.signal, retryRateLimit: false });
+            return await adRequest('GET', uri, { query, signal: controller.signal, retryRateLimit: false });
           } finally {
             assertCurrent();
+          }
+        };
+        for (let page = 0; page < MAX_PAGES; page++) {
+          // 커서는 파워링크로 거르기 전, 응답의 마지막 ID를 사용해요.
+          const query = { ...scope, recordSize: PAGE_SIZE };
+          if (cursor !== undefined) Object.assign(query,{baseSearchId:cursor,selector:'NEXT'});
+          let response = await readPage(query), usedDefault = false;
+          if (page === 0 && confirmEmpty && Array.isArray(response) && response.length === 0) {
+            // 캠페인 목록만 비었을 때, 선택 인자가 없는 공식 기본 조회로 한 번 확인해요.
+            usedDefault = true;
+            response = await readPage(undefined);
           }
           if (!Array.isArray(response) || response.length > PAGE_SIZE) {
             throw invalidResponse(`네이버 응답에서 올바른 ${label} 목록을 확인할 수 없어요.`);
@@ -159,14 +165,19 @@ export function createBidRaw(options) {
             const item = project(row, cursor);
             if (item !== null) rows.push(item);
           }
-          if (response.length < PAGE_SIZE) return rows;
+          if (response.length < PAGE_SIZE && (!usedDefault || !response.length)) return rows;
         }
         throw invalidResponse(`네이버 ${label} 목록이 안전한 조회 범위를 넘었어요.`);
       }
 
       if (route === CAMPAIGNS) {
-        const campaigns = await list('/ncc/campaigns', {}, '캠페인', 'nccCampaignId', 'cmp-', campaignRow);
-        payload = { account: binding, campaigns };
+        let otherCampaignCount = 0;
+        const campaigns = await list('/ncc/campaigns', {}, '캠페인', 'nccCampaignId', 'cmp-', (row, id) => {
+          const item = campaignRow(row,id);
+          if (!item) otherCampaignCount++;
+          return item;
+        }, true);
+        payload = { account: binding, campaigns, otherCampaignCount };
       } else if (route === GROUPS) {
         const campaign = oneParam(u.searchParams, 'campaign');
         if (!validId(campaign, 'cmp-')) throw new BidRawError(400, '올바른 캠페인을 하나 선택해 주세요.');

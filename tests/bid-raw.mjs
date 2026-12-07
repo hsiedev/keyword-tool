@@ -28,7 +28,8 @@ test('공식 페이지 쿼리와 필터로 걸러진 마지막 커서도 그대�
     if(uri.endsWith('/adgroups')) return [{nccAdgroupId:grp,nccCampaignId:cmp,name:'검증 그룹',bidAmt:1200}];
     return source;
   }}));
-  const {body:{account,campaigns},headers}=await request('campaigns').result;
+  const {body:{account,campaigns,otherCampaignCount},headers}=await request('campaigns').result;
+  assert.equal(otherCampaignCount,999);
   assert.match(account,/^[a-f0-9]{64}$/);
   assert.notEqual(account,customer);
   assert.deepEqual(headers,{'Cache-Control':'no-store'});
@@ -36,8 +37,23 @@ test('공식 페이지 쿼리와 필터로 걸러진 마지막 커서도 그대�
   assert.deepEqual((await request('groups',{account,campaign:cmp}).result).body,{groups:[{id:grp,name:'검증 그룹',bid:1200}]});
   const {body:{rows}}=await request('keywords',{account,group:grp}).result;
   assert.deepEqual(rows.map(r=>[r.gid,r.id,r.bidMode,r.bid]),[[grp,'nkw-1','group',null],[grp,'nkw-2','keyword',950],[grp,'nkw-3','',null]]);
-  const paging={recordSize:1000,selector:'NEXT'};
-  assert.deepEqual(calls,[['GET','/ncc/campaigns',paging],['GET','/ncc/campaigns',{...paging,baseSearchId:'cmp-1000'}],['GET','/ncc/adgroups',{...paging,nccCampaignId:cmp}],['GET','/ncc/keywords',{...paging,nccAdgroupId:grp}]]);
+  const paging={recordSize:1000};
+  assert.deepEqual(calls,[['GET','/ncc/campaigns',paging],['GET','/ncc/campaigns',{...paging,baseSearchId:'cmp-1000',selector:'NEXT'}],['GET','/ncc/adgroups',{...paging,nccCampaignId:cmp}],['GET','/ncc/keywords',{...paging,nccAdgroupId:grp}]]);
+});
+
+test('캠페인 첫 페이지가 비면 기본 목록으로 확인하고 찾은 행부터 이어서 조회한다',async()=>{
+  const queries=[];
+  const request=harness(createBidRaw({accountId:customer,adRequest:async (_method,_uri,opts)=>{
+    queries.push(opts.query);
+    if (!opts.query) return [{nccCampaignId:cmp,campaignTp:'WEB_SITE',name:'기본 목록에서 확인'}];
+    if (opts.query.baseSearchId) return [{nccCampaignId:'cmp-2',campaignTp:'SHOPPING',name:'다른 유형'}];
+    return [];
+  }}));
+  const result=await request('campaigns').result;
+  assert.equal(result.status,200);
+  assert.deepEqual(result.body.campaigns.map(x=>x.id),[cmp]);
+  assert.equal(result.body.otherCampaignCount,1);
+  assert.deepEqual(queries,[{recordSize:1000},undefined,{recordSize:1000,baseSearchId:cmp,selector:'NEXT'}]);
 });
 
 test('페이지 반복, 그룹 불일치와 API 제한에서 RAW 일부도 반환하지 않는다', async()=>{
