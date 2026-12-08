@@ -351,6 +351,103 @@ await test('광고 목업 저장소: 저장 · 다른 사이트에서 온 저장
   eq([j.meta.type, j.meta.groups], ['pl', 2]);
   eq((await post('/api/ad-mock', { doc: { id: 'mt1' } }, { Origin: 'https://evil.example' })).status, 403);
 });
+// 광고 목업은 실제 브라우저와 같은 렌더러/검수 함수를 실행하되 마운트는 하지 않아요.
+const mkWin = { CopySpec: CS };
+const mkJs = fs.readFileSync(path.join(TMP, 'public', 'admock.js'), 'utf8');
+const mkInit = mkJs.lastIndexOf('  mount();');
+if (mkInit < 0) throw new Error('광고 목업 테스트 진입점 없음');
+vm.runInNewContext(mkJs.slice(0, mkInit) + '  Object.assign(window.__MOCK, { myAd, plLimit, defaults, setBSTemplate, bsValues, checkExt, formHTML });\n})();', {
+  window: mkWin, document: { createElement: () => ({}), head: { appendChild() {} } }, MutationObserver: class {},
+  esc: s => String(s).replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c])),
+});
+const MK = mkWin.__MOCK;
+const im = (w, h, tag = 'test') => ({ src: 'data:image/png;base64,' + tag, w, h, mime: 'image/png', bytes: 100 });
+const mkAd = { type: 'single', site: '테스트', dispUrl: 'example.com', titles: ['테스트 보험'], descs: ['첫 번째 공식 광고 문구 비교 검증입니다'], tags: [] };
+await test('목업 파워링크: 기기별 확장 노출, 이미지 유형 교체, 기본 소재만, 반응형 제외', () => {
+  const ext = [
+    { kind:'addtitle', text:'추가 제목' }, { kind:'adddesc', text:'추가 설명' }, { kind:'phone' }, { kind:'reserve' }, { kind:'calc' }, { kind:'talk' },
+    { kind:'imgsub', links:[{ name:'이미지링크', img:im(214,214) }] }, { kind:'plimg', img:im(640,640) },
+    { kind:'sublink', links:[{name:'첫 목록'}] }, { kind:'sublink', links:[{name:'둘째 목록'}] },
+  ].map(x => ({ ...x, on:true }));
+  const g = { ext };
+  const mo = MK.myAd(g, mkAd, { dev:'mo', combo:0 });
+  eq(mo.actions.map(x=>x.kind), ['phone','reserve','calc','talk']);
+  ok(mo.isubs && !mo.image && mo.sublinks[0] === '첫 목록');
+  const moHtml = MK.plItem(mo, '보험', 'mo');
+  ok(moHtml.indexOf('class="subs') < moHtml.indexOf('class="isubs') && moHtml.includes('이미지링크'));
+  const pc = MK.myAd(g, mkAd, { dev:'pc', combo:0 });
+  eq(pc.actions.map(x=>x.kind), ['talk']);
+  const next = MK.myAd(g, mkAd, { dev:'mo', combo:1 });
+  ok(next.image && !next.isubs && next.sublinks[0] === '둘째 목록');
+  eq(next.actions.map(x=>x.kind), ['reserve','talk']);
+  const imageHtml = MK.plItem(next, '보험', 'mo');
+  ok(imageHtml.indexOf('class="tit"') < imageHtml.indexOf('class="pl-desc-row"') && imageHtml.indexOf('class="pl-desc-row"') < imageHtml.indexOf('th plimg'));
+  ok(!MK.myAd(g, mkAd, { dev:'mo', baseOnly:true }).actions.length);
+  const resp = MK.myAd(g, { ...mkAd, type:'resp', titles:['제목1','제목2','제목3'], descs:['설명1','설명2'] });
+  ok(!resp.titles.includes('추가 제목') && !resp.desc.includes('추가 설명'));
+  eq([MK.plLimit('pc'), MK.plLimit('mo')], [10,5]);
+});
+await test('목업 브랜드검색: 옛 캠페인 템플릿 왕복 시 이미지·문구·알 수 없는 필드 보존', () => {
+  const old = { brandName:'기존상호', mainType:'리스팅', ltitle:'기존 리스팅', mainImg:im(208,208), thumbs3:[{img:im(240,240), text:'폰'}], legal:'기존 고지', extra:{ x:1 } };
+  const g = { tpl:'mo_light', v:old };
+  MK.setBSTemplate(g, 'mo_wide');
+  g.v.wideImg = im(1464,548,'wide'); g.v.heroButtons[0].text = '와이드';
+  MK.setBSTemplate(g, 'mo_light');
+  eq(g.v.ltitle, old.ltitle); eq(g.v.mainImg, old.mainImg); eq(g.v.thumbs3[0].img, old.thumbs3[0].img);
+  eq(g.v.extra, old.extra); eq(g.v.legal, old.legal); eq(g.v.brandName, old.brandName);
+  ok(!g.tplDrafts.mo_light && g.tplDrafts.mo_wide.wideImg.src.endsWith('wide'));
+  MK.setBSTemplate(g, 'mo_wide'); eq(g.v.heroButtons[0].text, '와이드');
+  ok(!g.tplDrafts.mo_wide && g.tplDrafts.mo_light.thumbs3[0].img);
+  eq(MK.bsValues('pc_premium',{brandColor:'#204060'}).colorMode, '사용');
+});
+await test('목업 브랜드검색: 7개 유형과 서브 콘텐츠 선택, 이미지/탭 전환, 제작형 자체 문구', () => {
+  eq(Object.keys(MK.TPL).length, 7);
+  for (const [tpl, t] of Object.entries(MK.TPL)) {
+    const v = MK.defaults(t.fields);
+    for (const subtype of t.fields.find(f=>f.key === 'subType').options) {
+      v.subType = subtype;
+      ok(MK.bsBlock(tpl,v).includes('bs-home') && MK.bsBlock(tpl,v).includes('class="adm"'), tpl + ' ' + subtype);
+      ok(Array.isArray(MK.checkBS({tpl,v})), tpl + ' ' + subtype);
+    }
+  }
+  const v = MK.defaults(MK.TPL.pc_premium.fields);
+  v.subType = '탭'; v.pcTabs[1].layout = '5구 섬네일'; v.pcTabs[1].sub5[0].text = '두번째 탭';
+  ok(MK.bsBlock('pc_premium',v,{tab:1}).includes('두번째 탭'));
+  ok(!MK.bsBlock('pc_premium',v,{tab:0}).includes('두번째 탭'));
+  v.slides.push({title1:'두 번째 이미지',img:im(1340,600,'slide2')});
+  ok(MK.bsBlock('pc_premium',v,{slide:1}).includes('두 번째 이미지'));
+  v.heroMode = '제작형';
+  ok(!MK.bsBlock('pc_premium',v,{slide:1}).includes('두 번째 이미지'));
+  ok(!MK.checkBS({tpl:'pc_premium',v}).some(x=>x.msg.includes('지금 1줄')));
+  const m = MK.defaults(MK.TPL.mo_story.fields);
+  m.subType = '3구 섬네일';
+  m.thumbs3.forEach((x,i)=>{x.img=im(240,240,'a'+i); x.imgAlt=im(240,240,'b'+i);});
+  ok(MK.bsBlock('mo_story',m,{thumb:1}).includes('base64,b0'));
+  m.thumbs3[0].imgAlt = null;
+  ok(MK.checkBS({tpl:'mo_story',v:m}).some(x=>x.msg.includes('전환 이미지는 모든')));
+});
+await test('목업 브랜드검색: 와이드 이미지 필수 크기와 2개 버튼·PC 탭 12자·홈링크 선택', () => {
+  const w = MK.defaults(MK.TPL.mo_wide.fields);
+  w.wideImg = im(1464,549); w.heroButtons[0].text = '가나다라마바사아';
+  const issues = MK.checkBS({tpl:'mo_wide',v:w});
+  ok(issues.some(x=>x.msg.includes('필수 1464×548px')) && issues.some(x=>x.msg.includes('최대 7자')));
+  ok(!issues.some(x=>x.msg.includes('로고나 브랜드명')));
+  const p = MK.defaults(MK.TPL.pc_premium.fields);
+  p.subType = '탭'; p.pcTabs[0].name = '가나다라마바사아자차카타파';
+  ok(MK.checkBS({tpl:'pc_premium',v:p}).some(x=>x.msg.includes('탭 이름') && x.msg.includes('최대 12자')));
+  const h = MK.formHTML(MK.TPL.pc_premium.fields,p,'',p);
+  ok(h.includes('pcTabs.0.sub2.0.img') && !h.includes('pcTabs.0.sub5.0.img'));
+});
+await test('목업 저장소: 비활성 템플릿의 이미지와 문구도 JSON 저장·복원', async () => {
+  const g = { id:'g1', tpl:'mo_light', v:{ mainImg:im(208,208,'old'), main:'기존 제목', brandName:'상호' } };
+  MK.setBSTemplate(g,'mo_wide'); g.v.wideImg=im(1464,548,'wide');
+  const doc = { id:'test-mock-bs', type:'bs', name:'테스트', groups:[g] };
+  eq((await post('/api/ad-mock',{doc},{Origin:'http://localhost:'+PORT})).status,200);
+  const reloaded = (await (await get('/api/ad-mock?id=test-mock-bs')).json()).doc.groups[0];
+  eq(reloaded.v.wideImg, g.v.wideImg);
+  MK.setBSTemplate(reloaded,'mo_light'); eq(reloaded.v.main,'기존 제목'); ok(reloaded.v.mainImg.src.endsWith('old'));
+});
+
 const sse = async (p, body) => { const t = await (await post(p, body, { Origin: 'http://localhost:' + PORT })).text(); return t.split('\n\n').filter(Boolean).map((x) => JSON.parse(x.slice(5))); };
 await test('카피 생성 스트림: 가짜 Gemini 응답 → 형식 필드만 정리, 빈 항목은 뺌, 진행률 표시', async () => {
   eq((await post('/api/config', { geminiKey: 'test-key' }, { Origin: 'http://localhost:' + PORT })).status, 200);

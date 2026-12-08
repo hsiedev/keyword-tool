@@ -2,56 +2,92 @@
 function safeUrl(u) { u = String(u || '').trim(); if (!/^(data:image\/|https?:\/\/|\/(?!\/)|blob:)/i.test(u)) return ''; return u.replace(/["'<>\\()\s]/g, (c) => encodeURIComponent(c)); }
 // 광고 목업: 네이버 광고주센터처럼 캠페인 › 광고그룹 › 소재 · 확장 소재를 만들고, 네이버 검색 결과 모양으로 미리보기
 // - 파워링크: 단일형/반응형 소재, 확장 소재(추가제목·추가설명·홍보문구·서브링크·이미지형 서브링크·파워링크 이미지)
-// - 브랜드검색: PC 라이트형 · PC 프리미엄형(이미지) · 모바일 라이트형(베이직/리스팅) · 모바일 프리미엄형(스토리)
+// - 브랜드검색: PC·모바일 라이트형/프리미엄형 (동영상은 스틸이미지 미리보기)
 // - 규격 검사(글자 수 · 이미지 크기 · 최상급 등) → "검수 예상" 표시, PNG · HTML 저장
 // - 저장: 캠페인 하나 = 파일 하나 (data\ad-mock\)
-// - 모양은 실제 네이버 화면을 재서 맞춘 근사치예요 (2026-11 PC/모바일 측정)
+// - 모양은 실제 네이버 화면을 재서 맞춘 근사치예요 (2026-12 PC/모바일 실검색 + 공식 제작가이드)
 (function () {
   const S = window.CopySpec;
   if (!S) return;
   const uid = (p) => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   const RC = () => window.SETTINGS?.rules?.copy || {};
   const H = { list: [], cur: null, cache: new Map(), err: '', ready: null };
-  const M = { group: null, tab: 'ads', device: 'pc', rank: 1, comp: {}, combo: 0, edit: null, showComp: true, mark: true, compBusy: false, adId: null, sel: new Set(), below: false };
+  const M = { group: null, tab: 'ads', device: 'pc', rank: 1, comp: {}, combo: 0, edit: null, showComp: true, mark: true, compBusy: false, adId: null, sel: new Set(), below: false, belowMo: false, showCompMo: false, baseOnly: false, mobileInline: false };
   const CH = { pl: '파워링크', bs: '브랜드검색' };
 
-  // ---------------------------------------------------------------- 규격
+  // ---------------------------------------------------------------- 규격 (네이버 광고등록기준 · 2026-12)
   const EXT = {
-    addtitle: { name: '추가제목', max: 15, limit: 15, note: '단일형 소재에서만 노출 · 그룹당 15개' },
-    adddesc: { name: '추가설명', max: 0, limit: 4, note: '단일형에서만 노출 · 글자 수 규격은 확인 못 했어요' },
+    addtitle: { name: '추가제목', max: 15, limit: 15, note: '단일형에서만 노출 · 그룹당 15개' },
+    adddesc: { name: '추가설명', max: 0, limit: 4, note: '단일형에서만 노출 · 글자 수 상한 미확인' },
     promo: { name: '홍보문구', max: 14, limit: 2, note: '말머리 + 14자 · 그룹당 2개' },
     sublink: { name: '서브링크', max: 6, limit: 2, links: [3, 4], note: '링크 3~4개 · 이름 6자' },
-    imgsub: { name: '이미지형 서브링크', max: 6, limit: 2, links: [3, 4], img: true, note: '3~4개 · 이름은 서브링크(6자) 기준으로 검사' },
-    plimg: { name: '파워링크 이미지', limit: 2, img: true, note: '그룹당 2개' },
+    imgsub: { name: '이미지형 서브링크', max: 6, limit: 2, links: [3, 4], note: '이름 6자 · 214×214px 기준으로 크롭' },
+    plimg: { name: '파워링크 이미지', limit: 2, note: '정사각형 · 이미지형 서브링크와 따로 노출' },
+    phone: { name: '전화번호', limit: 1, action: '전화하기', note: '모바일 · 등록된 전화번호 연결을 가정' },
+    reserve: { name: '네이버 예약', limit: 1, action: '예약하기', note: '모바일 · 네이버 예약 연동을 가정' },
+    calc: { name: '계산', limit: 2, action: '계산하기', note: '모바일 · 금융/보험, 가격 시뮬레이션 연결을 가정' },
+    talk: { name: '톡톡 상담', limit: 1, action: '톡톡 상담', note: 'PC·모바일 · 상담요청서 연동을 가정 (목업 1개)' },
   };
   const T = (key, label, max, o = {}) => ({ key, t: 'text', label, max, min: o.min ?? 1, ...o });
-  const I = (key, label, w, h, o = {}) => ({ key, t: 'img', label, w, h, ...o });
+  const I = (key, label, w, h, o = {}) => ({ key, t: 'img', label, w, h, mb: 10, types: ['image/jpeg', 'image/png'], ...o });
+  const exactImage = (key, label, w, h, o = {}) => I(key, label, w, h, { exact: true, mb: 2, ...o });
   const SEC = (label) => ({ t: 'sec', label });
   const SEL = (key, label, options, o = {}) => ({ key, t: 'sel', label, options, ...o });
   const LIST = (key, label, min, max, item, o = {}) => ({ key, t: 'list', label, min, max, item, ...o });
   const is = (k, val) => (v) => v[k] === val;
+  const visible = (f, root, item) => !f.when || f.when(root, item);
   const HOME = (dev) => [
     SEC('홈링크'),
-    I('logo', '로고 (투명 PNG, 선택)', 80, 88, { opt: true, note: '가로 80~960 × 세로 88~160px · 로고와 브랜드명 중 하나' }),
-    T('brandName', '브랜드명', 7, { min: 0, note: '로고가 없을 때 · 1~7자' }),
+    I('logo', '로고 (투명 PNG, 선택)', 80, 88, { opt: true, maxW: 960, maxH: 160, types: ['image/png'], note: '가로 80~960 × 세로 88~160px · 로고 또는 브랜드명은 선택' }),
+    T('brandName', '브랜드명 (선택)', 7, { min: 0, note: '로고 없이 브랜드명을 넣거나 홈페이지/슬로건만 표시할 수 있어요' }),
     T('slogan', '홈페이지/슬로건', dev === 'pc' ? 28 : 11, { min: 0, slogan: true, note: '비우면 "홈페이지" · 이벤트·할인·최상급 불가' }),
     SEC('브랜드소식 (선택)'),
     SEL('newsPrefix', '말머리', ['사용 안 함', ...S.NEWS_PREFIX]),
     T('newsText', '브랜드소식', dev === 'pc' ? 36 : 18, { when: (v) => v.newsPrefix && v.newsPrefix !== '사용 안 함' }),
   ];
-  const LEGAL = [SEC('법적고지문 (선택)'), { key: 'legal', t: 'area', label: '법적고지문', note: '글자 수 규격은 확인 못 했어요' }];
-  const SUB2 = LIST('sub2', '2구 섬네일', 2, 2, [I('img', '이미지', 222, 222), T('sub', '서브타이틀', 14), T('title', '타이틀', 12, { title: true }), T('desc1', '설명 1줄', 13), T('desc2', '설명 2줄', 13)], { when: is('subType', '2구 섬네일') });
-  const SUB5 = LIST('sub5', '5구 섬네일', 5, 5, [I('img', '이미지', 232, 166), T('text', '텍스트', 8)], { when: is('subType', '5구 섬네일') });
+  const LEGAL = [SEC('법적고지문 (선택)'), { key: 'legal', t: 'area', label: '법적고지문' }];
+  const thumbSpec = (w, h, max, second = false) => [I('img', '이미지', w, h, { ratio: true }), ...(second ? [I('imgAlt', '전환 이미지 (선택)', w, h, { opt: true, ratio: true })] : []), T('text', '텍스트', max)];
+  const thumb2Spec = (second) => [I('img', '이미지', 222, 222, { ratio: true }), ...(second ? [I('imgAlt', '전환 이미지 (선택)', 222, 222, { opt: true, ratio: true })] : []), T('sub', '서브타이틀', 14), T('title', '타이틀', 12, { title: true }), T('desc1', '설명 1줄', 13), T('desc2', '설명 2줄', 13)];
+  const SUB2 = LIST('sub2', '2구 섬네일', 2, 2, thumb2Spec(true), { when: is('subType', '2구 섬네일') });
+  const SUB5 = LIST('sub5', '5구 섬네일', 5, 5, thumbSpec(232, 166, 8, true), { when: is('subType', '5구 섬네일') });
   const SUBT = T('subTitle', '서브 콘텐츠 메인타이틀', 30, { when: (v) => /섬네일/.test(v.subType || '') });
-  const MO3 = LIST('thumbs3', '3구 섬네일', 3, 3, [I('img', '이미지', 240, 240), T('text', '텍스트', 7)], { when: is('subType', '3구 섬네일') });
-  const MOTAB = LIST('tabs', '탭 (탭마다 섬네일 3개)', 2, 3, [T('name', '탭 이름', 7), I('img1', '섬네일 1', 240, 240), T('text1', '텍스트 1', 7), I('img2', '섬네일 2', 240, 240), T('text2', '텍스트 2', 7), I('img3', '섬네일 3', 240, 240), T('text3', '텍스트 3', 7)], { when: is('subType', '탭') });
-  const MOFL = LIST('flick', '플리킹 섬네일', 4, 5, [I('img', '이미지', 240, 240), T('text', '텍스트', 7)], { when: is('subType', '플리킹') });
-  const SLIDE = (w, h, tmax, dmax, bmax, note) => [I('img', '이미지', w, h, { exact: true, note }), T('title1', '타이틀 1줄', tmax, { title: true, spaceAtMax: true }), T('title2', '타이틀 2줄 (선택)', tmax, { min: 0, title: true, spaceAtMax: true }), T('desc1', '설명 1줄', dmax, { min: 0, spaceAtMax: true }), T('desc2', '설명 2줄 (선택)', dmax, { min: 0, spaceAtMax: true }), T('button', '버튼', bmax)];
+  const PCTAB = LIST('pcTabs', '탭 (탭마다 2구 또는 5구)', 2, 3, [T('name', '탭 이름', 12), SEL('layout', '섬네일 구성', ['2구 섬네일', '5구 섬네일']),
+    LIST('sub2', '2구 섬네일', 2, 2, thumb2Spec(false), { when: (_, x) => x.layout === '2구 섬네일' }),
+    LIST('sub5', '5구 섬네일', 5, 5, thumbSpec(232, 166, 8), { when: (_, x) => x.layout === '5구 섬네일' }),
+  ], { when: is('subType', '탭') });
+  const MO3 = LIST('thumbs3', '3구 섬네일', 3, 3, thumbSpec(240, 240, 7, true), { when: is('subType', '3구 섬네일'), allAlt: true });
+  const MOTAB = LIST('tabs', '탭 (탭마다 섬네일 3개)', 2, 3, [T('name', '탭 이름', 7), ...[1, 2, 3].flatMap(n => [I('img'+n, `섬네일 ${n}`, 240, 240, { ratio: true }), T('text'+n, `텍스트 ${n}`, 7)])], { when: is('subType', '탭') });
+  const MOFL = LIST('flick', '플리킹 섬네일', 4, 5, thumbSpec(240, 240, 7), { when: is('subType', '플리킹') });
+  const MOCOMBO = [
+    LIST('comboCats', '콤보 · 카테고리 섬네일', 3, 3, thumbSpec(214, 120, 7), { when: is('subType', '콤보') }),
+    T('comboBadge', '첫 추천 섬네일 배지 (선택)', 7, { min: 0, when: is('subType', '콤보') }),
+    LIST('comboItems', '콤보 · 추천 섬네일', 4, 5, thumbSpec(256, 256, 10), { when: is('subType', '콤보') }),
+  ];
+  const pcSubs = () => [SEC('서브 콘텐츠 (필수)'), SEL('subType', '서브 콘텐츠', ['버튼', '탭', '5구 섬네일', '2구 섬네일']), LIST('buttons', '서브 버튼', 2, 3, [T('text', '버튼', 20)], { when: is('subType', '버튼'), maxBy: { 2: 20, 3: 12 } }), PCTAB, SUB5, SUB2];
+  const moSubs = (premium) => [SEC('서브 콘텐츠 (필수)'), SEL('subType', '서브 콘텐츠', ['3구 섬네일', '탭', '버튼', '플리킹', ...(premium ? ['콤보'] : [])]), MO3, MOTAB,
+    LIST('buttons', '서브 버튼', premium ? 2 : 1, premium ? 3 : 4, [T('text', '버튼', premium ? 10 : 19)], { when: is('subType', '버튼'), maxBy: premium ? { 2: 10, 3: 7 } : { 1: 19, 2: 9, 3: 7, 4: 9 } }), MOFL, ...(premium ? MOCOMBO : [])];
+  const COLORS = (required = false) => [
+    ...(required ? [] : [SEL('colorMode', '브랜드컬러 사용', ['사용 안 함', '사용'])]),
+    { key: 'brandColor', t: 'color', label: '브랜드컬러', note: '밝기(HSB B) 90% 이하', when: v => required || v.colorMode === '사용' },
+    SEL('brandInk', '브랜드컬러 위 글자색', ['흰색', '검정'], { when: v => required || v.colorMode === '사용' }),
+  ];
+  const overlay = (v) => v.heroMode !== '제작형';
+  const heroFields = (w, h, dmax, bmax, safe) => [
+    SEL('heroMode', '이미지 위 텍스트', ['텍스트 입력형', '제작형']),
+    SEL('heroInk', '이미지 위 글자색', ['흰색', '검정'], { when: overlay }),
+    LIST('slides', '메인이미지 (1~5장)', 1, 5, [exactImage('img', '이미지', w, h, { note: `${w}×${h}px · 좌우 ${safe}px 안에 주요 내용 금지 · 2MB 이하` }),
+      T('title1', '타이틀 1줄', 12, { title: true, spaceAtMax: true, when: overlay }), T('title2', '타이틀 2줄 (선택)', 12, { min: 0, title: true, spaceAtMax: true, when: overlay }),
+      T('desc1', '설명 1줄', dmax, { min: 0, spaceAtMax: true, when: overlay }), T('desc2', '설명 2줄 (선택)', dmax, { min: 0, spaceAtMax: true, when: overlay }), T('button', '메인 버튼', bmax, { when: overlay }),
+    ], { lines3: true, note: '텍스트 입력형은 타이틀 1줄+설명 2줄 또는 타이틀 2줄+설명 1줄이에요.' }), ...COLORS(),
+  ];
   const TPL = {
-    pc_light: { name: 'PC 라이트형', dev: 'pc', src: 'ads.naver.com/adguide/1650~1654', fields: [...HOME('pc'), SEC('메인 콘텐츠 · 베이직'), I('mainImg', '메인이미지', 472, 472, { note: '472×472px 이상 · 테두리·분할 이미지 불가' }), T('imgText', '이미지 하단 텍스트 (선택)', 15, { min: 0 }), SEL('imgTextColor', '하단 텍스트 색', ['흰색', '검정'], { when: (v) => !!v.imgText }), T('title', '타이틀', 18, { title: true }), T('desc1', '설명 1줄', 23), T('desc2', '설명 2줄', 23), LIST('sublinks', '서브링크', 2, 4, [T('text', '이름', 21)]), LIST('thumbs', '섬네일 (3개 필수)', 3, 3, [I('img', '이미지', 232, 152), T('text', '텍스트', 8)]), SEC('서브 콘텐츠 (선택)'), SEL('subType', '서브 콘텐츠', ['사용 안 함', '2구 섬네일', '5구 섬네일']), SUBT, SUB2, SUB5, ...LEGAL] },
-    pc_premium: { name: 'PC 프리미엄형 (이미지)', dev: 'pc', src: 'ads.naver.com/adguide/1656·1668', fields: [...HOME('pc'), SEC('메인 콘텐츠 · 이미지'), LIST('slides', '메인이미지 (1~5장)', 1, 5, SLIDE(1340, 600, 12, 22, 8, '1340×600px · 좌우 126px 안에 주요 내용 금지'), { lines3: true }), { key: 'brandColor', t: 'color', label: '브랜드컬러', note: '밝기(HSB B) 90% 이하' }, SEC('서브 콘텐츠 (필수)'), SEL('subType', '서브 콘텐츠', ['버튼', '5구 섬네일', '2구 섬네일']), LIST('buttons', '서브 버튼', 2, 3, [T('text', '버튼', 20)], { when: is('subType', '버튼'), maxBy: { 2: 20, 3: 12 } }), SUBT, SUB5, SUB2, ...LEGAL] },
-    mo_light: { name: '모바일 라이트형', dev: 'mo', src: 'ads.naver.com/adguide/1627·1628·1666', fields: [...HOME('mo'), SEC('메인 콘텐츠'), SEL('mainType', '메인 유형', ['베이직', '리스팅']), I('mainImg', '메인이미지', 208, 208, { when: is('mainType', '베이직'), note: '208×208px 이상' }), T('sub', '서브타이틀 (빨간 줄)', 15, { when: is('mainType', '베이직') }), T('main', '메인타이틀', 14, { title: true, spaceAtMax: true, when: is('mainType', '베이직'), note: '한 줄 · 14자면 띄어쓰기 1회 필수' }), T('desc1', '설명 1줄', 17, { spaceAtMax: true, when: is('mainType', '베이직') }), T('desc2', '설명 2줄', 17, { spaceAtMax: true, when: is('mainType', '베이직') }), T('ltitle', '타이틀', 30, { title: true, when: is('mainType', '리스팅') }), T('ldesc1', '설명 1줄', 30, { when: is('mainType', '리스팅') }), T('ldesc2', '설명 2줄', 30, { when: is('mainType', '리스팅') }), SEL('lbtn', '버튼 아이콘', ['전화', '계산기', '상세', '이벤트'], { when: is('mainType', '리스팅') }), SEC('서브 콘텐츠 (필수)'), SEL('subType', '서브 콘텐츠', ['3구 섬네일', '탭', '버튼', '플리킹']), MO3, MOTAB, LIST('buttons', '버튼', 1, 4, [T('text', '버튼', 19)], { when: is('subType', '버튼'), maxBy: { 1: 19, 2: 9, 3: 7, 4: 9 } }), MOFL, ...LEGAL] },
-    mo_story: { name: '모바일 프리미엄형 (스토리)', dev: 'mo', src: 'ads.naver.com/adguide/1637·1667', fields: [...HOME('mo'), SEC('메인 콘텐츠 · 스토리'), LIST('slides', '스토리 이미지 (1~5장)', 1, 5, SLIDE(786, 496, 12, 16, 7, '786×496px · 좌우 48px 안에 주요 내용 금지'), { lines3: true }), { key: 'brandColor', t: 'color', label: '브랜드컬러' }, SEC('서브 콘텐츠 (필수)'), SEL('subType', '서브 콘텐츠', ['3구 섬네일', '탭', '버튼', '플리킹']), MO3, MOTAB, LIST('buttons', '버튼', 2, 3, [T('text', '버튼', 10)], { when: is('subType', '버튼'), maxBy: { 2: 10, 3: 7 } }), MOFL, ...LEGAL] },
+    pc_light: { name: 'PC 라이트형', dev: 'pc', src: [1649, 1650, 1651, 1652, 1653, 1654], fields: [...HOME('pc'), SEC('메인 콘텐츠 · 베이직'), I('mainImg', '메인이미지', 472, 472, { ratio: true, note: '472×472px 이상 · 테두리·분할 이미지 불가' }), T('imgText', '이미지 하단 텍스트 (선택)', 15, { min: 0 }), SEL('imgTextColor', '하단 텍스트 색', ['흰색', '검정'], { when: (v) => !!v.imgText }), T('title', '타이틀', 18, { title: true }), T('desc1', '설명 1줄', 23), T('desc2', '설명 2줄', 23), LIST('sublinks', '서브링크', 2, 4, [T('text', '이름', 21)]), LIST('thumbs', '섬네일 (3개 필수)', 3, 3, thumbSpec(232, 152, 8)), SEC('서브 콘텐츠 (선택)'), SEL('subType', '서브 콘텐츠', ['사용 안 함', '2구 섬네일', '5구 섬네일']), SUBT, SUB2, SUB5, ...LEGAL] },
+    pc_premium: { name: 'PC 프리미엄 이미지', dev: 'pc', src: [1656, 1668], fields: [...HOME('pc'), SEC('메인 콘텐츠 · 이미지'), ...heroFields(1340, 600, 22, 8, 126), ...pcSubs(), ...LEGAL] },
+    pc_video: { name: 'PC 프리미엄 동영상', dev: 'pc', video: true, src: [1659, 1660, 1661, 1668], fields: [...HOME('pc'), SEC('메인 콘텐츠 · 동영상 (정지 화면)'), ...COLORS(true), exactImage('videoBanner', '브랜딩 배너 (투명 PNG)', 1340, 200, { types: ['image/png'] }), T('videoButton', '배너 버튼', 8), exactImage('poster', '스틸이미지', 1264, 712), ...pcSubs(), ...LEGAL] },
+    mo_light: { name: '모바일 라이트형', dev: 'mo', src: [1627, 1628, 1666], fields: [...HOME('mo'), SEC('메인 콘텐츠'), SEL('mainType', '메인 유형', ['베이직', '리스팅']), I('mainImg', '메인이미지', 208, 208, { when: is('mainType', '베이직'), ratio: true }), T('sub', '서브타이틀', 15, { when: is('mainType', '베이직') }), T('main', '메인타이틀', 14, { title: true, spaceAtMax: true, when: is('mainType', '베이직'), note: '한 줄 · 14자면 띄어쓰기 1회 필수' }), T('desc1', '설명 1줄', 17, { spaceAtMax: true, when: is('mainType', '베이직') }), T('desc2', '설명 2줄', 17, { spaceAtMax: true, when: is('mainType', '베이직') }), T('ltitle', '타이틀', 30, { title: true, when: is('mainType', '리스팅') }), T('ldesc1', '설명 1줄', 30, { when: is('mainType', '리스팅') }), T('ldesc2', '설명 2줄', 30, { when: is('mainType', '리스팅') }), SEL('lbtn', '버튼 아이콘', ['전화', '계산기', '상세', '이벤트'], { when: is('mainType', '리스팅') }), ...moSubs(false), ...LEGAL] },
+    mo_story: { name: '모바일 프리미엄 스토리', dev: 'mo', src: [1637, 1667], fields: [...HOME('mo'), SEC('메인 콘텐츠 · 스토리'), ...heroFields(786, 496, 16, 7, 48), ...moSubs(true), ...LEGAL] },
+    mo_wide: { name: '모바일 프리미엄 와이드', dev: 'mo', src: [1638, 1667], fields: [...HOME('mo'), SEC('메인 콘텐츠 · 와이드 이미지'), exactImage('wideImg', '와이드 이미지', 1464, 548, { note: '이미지에 문구를 넣어 제작 · 1464×548px · 2MB 이하' }), LIST('heroButtons', '메인 버튼', 2, 2, [T('text', '버튼', 7)]), ...COLORS(), ...moSubs(true), ...LEGAL] },
+    mo_video: { name: '모바일 프리미엄 동영상', dev: 'mo', video: true, src: [1641, 1642, 1643, 1644, 1645, 1667], fields: [...HOME('mo'), SEC('메인 콘텐츠 · 동영상 (정지 화면)'), SEL('videoType', '메인 유형', ['오토플레이', '동영상']), ...COLORS(true), exactImage('videoBg', '배경이미지', 786, 443, { when: is('videoType', '오토플레이') }), exactImage('autoPoster', '오토플레이 스틸이미지', 378, 213, { when: is('videoType', '오토플레이') }), exactImage('videoBanner', '브랜딩 배너 (투명 PNG)', 786, 184, { types: ['image/png'], when: is('videoType', '동영상') }), exactImage('poster', '스틸이미지', 754, 424, { when: is('videoType', '동영상') }), ...moSubs(true), ...LEGAL] },
   };
   function defaults(fields) {
     const v = {};
@@ -64,6 +100,28 @@ function safeUrl(u) { u = String(u || '').trim(); if (!/^(data:image\/|https?:\/
       else v[f.key] = '';
     }
     return v;
+  }
+  function withDefaults(fields, saved = {}) {
+    const v = { ...defaults(fields), ...saved };
+    for (const f of fields) if (f.t === 'list' && Array.isArray(saved?.[f.key])) v[f.key] = saved[f.key].map(item => withDefaults(f.item, item));
+    return v;
+  }
+  function bsValues(tpl, saved) {
+    const v = withDefaults(TPL[tpl].fields, saved);
+    // 예전 프리미엄 템플릿에는 컬러 사용 여부가 따로 없었어요.
+    if (saved?.colorMode === undefined && /^#[0-9a-f]{6}$/i.test(saved?.brandColor || '') && v.colorMode !== undefined) v.colorMode = '사용';
+    return v;
+  }
+  const BS_SHARED = new Set(['logo', 'brandName', 'slogan', 'newsPrefix', 'newsText', 'legal']);
+  function setBSTemplate(g, tpl) {
+    if (!TPL[tpl] || g.tpl === tpl) return;
+    const common = {}, own = {};
+    for (const [key, val] of Object.entries(g.v || {})) (BS_SHARED.has(key) ? common : own)[key] = val;
+    const drafts = { ...g.tplDrafts, [g.tpl]: own };
+    g.tpl = tpl;
+    g.v = bsValues(tpl, { ...drafts[tpl], ...common });
+    delete drafts[tpl]; // 활성 템플릿의 이미지는 한 번만 저장해요.
+    g.tplDrafts = drafts;
   }
 
   // ---------------------------------------------------------------- 데이터
@@ -80,23 +138,31 @@ function safeUrl(u) { u = String(u || '').trim(); if (!/^(data:image\/|https?:\/
     if (!r.ok || j.error) throw new Error(j.error || (r.status === 404 ? '서버가 예전 버전이에요 (서버를 다시 시작해 주세요)' : '저장 실패 ' + r.status));
     return j;
   }
-  let saveT = null;
+  const saveQueue = new Map();
   function save(now, doc = D()) {
     if (!doc) return;
     doc.updatedAt = Date.now();
-    clearTimeout(saveT);
-    const run = async () => {
-      try {
-        const body = JSON.stringify({ doc });
-        if (body.length > 22e6) throw new Error('이미지가 너무 많아요 (22MB 넘음). 이미지를 줄여 주세요');
-        const { meta } = await api({ doc });
-        H.list = [meta, ...H.list.filter((m) => m.id !== doc.id)];
-        H.cache.set(doc.id, doc); H.err = '';
-      } catch (e) { H.err = '저장하지 못했어요: ' + e.message; }
-      drawSide();
+    const q = saveQueue.get(doc.id) || { timer: null, pending: Promise.resolve() };
+    saveQueue.set(doc.id, q);
+    clearTimeout(q.timer);
+    const run = () => {
+      q.timer = null;
+      const current = q.pending.then(async () => {
+        try {
+          const body = JSON.stringify({ doc });
+          if (body.length > 22e6) throw new Error('이미지가 너무 많아요 (22MB 넘음). 이미지를 줄여 주세요');
+          const { meta } = await api({ doc });
+          H.list = [meta, ...H.list.filter(m => m.id !== doc.id)];
+          H.cache.set(doc.id, doc); H.err = '';
+        } catch (e) { H.err = '저장하지 못했어요: ' + e.message; }
+        drawSide();
+      });
+      q.pending = current;
+      current.finally(() => { if (!q.timer && q.pending === current) saveQueue.delete(doc.id); });
+      return current;
     };
     if (now) return run();
-    saveT = setTimeout(run, 700);
+    q.timer = setTimeout(run, 700);
   }
   async function loadList() {
     try { const j = await (await fetch('/api/ad-mock')).json(); if (j.error) throw new Error(j.error); H.list = j.list || []; H.err = ''; }
@@ -137,6 +203,7 @@ function safeUrl(u) { u = String(u || '').trim(); if (!/^(data:image\/|https?:\/
     const e = (level, msg) => out.push({ level, msg });
     const ctx = cctx([ad.site]);
     if (!ad.site.trim()) e('err', '사이트 이름 비어 있음'); else if (S.len(ad.site) > 10) e('err', `사이트 이름 ${S.len(ad.site)}자 (최대 10자)`);
+    if (!String(ad.dispUrl || '').trim()) e('warn', '표시 URL 비어 있음');
     const ts = ad.type === 'single' ? ad.titles.slice(0, 1) : ad.titles;
     const ds = ad.type === 'single' ? ad.descs.slice(0, 1) : ad.descs;
     if (ad.type === 'resp') {
@@ -156,50 +223,72 @@ function safeUrl(u) { u = String(u || '').trim(); if (!/^(data:image\/|https?:\/
     return out;
   }
   function checkExt(x, g) {
-    const out = [];
-    const sp = EXT[x.kind];
+    const out = [], sp = EXT[x.kind];
+    if (!sp) return out;
     const ctx = cctx();
     if (x.kind === 'addtitle' || x.kind === 'promo') out.push(...noInfo(S.checkText(x.text, { key: 't', label: sp.name, min: 1, max: sp.max }, ctx)));
     if (x.kind === 'adddesc') out.push(...noInfo(S.checkText(x.text, { key: 't', label: sp.name, min: 1, max: 999 }, ctx)));
     if (sp.links) {
-      const n = x.links.length;
+      const links = x.links || [], n = links.length;
       if (n < sp.links[0] || n > sp.links[1]) out.push({ level: 'err', msg: `${sp.name}: 링크 ${n}개 (${sp.links[0]}~${sp.links[1]}개)` });
-      x.links.forEach((l, i) => { out.push(...noInfo(S.checkText(l.name, { key: 'n', label: `${sp.name} ${i + 1}`, min: 1, max: sp.max }, ctx))); if (sp.img && !l.img) out.push({ level: 'warn', msg: `${sp.name} ${i + 1}: 이미지 없음` }); });
+      links.forEach((l, i) => {
+        out.push(...noInfo(S.checkText(l.name, { key: 'n', label: `${sp.name} ${i + 1}`, min: 1, max: sp.max }, ctx)));
+        if (x.kind === 'imgsub') checkImage(l.img, { w: 214, h: 214, ratio: true }, `${sp.name} ${i + 1}`, out);
+      });
+      if (x.kind === 'imgsub') {
+        const names = links.map(l => S.norm(l.name)).filter(Boolean), imgs = links.map(l => l.img?.src).filter(Boolean);
+        if (new Set(names).size !== names.length) out.push({ level: 'err', msg: '이미지형 서브링크의 이름이 겹쳐요' });
+        if (new Set(imgs).size !== imgs.length) out.push({ level: 'warn', msg: '이미지형 서브링크의 이미지가 겹쳐요' });
+      }
     }
-    if (x.kind === 'plimg' && !x.img) out.push({ level: 'warn', msg: '파워링크 이미지: 이미지 없음' });
-    const same = g.ext.filter((y) => y.kind === x.kind);
-    if (same.length > sp.limit && same.indexOf(x) >= sp.limit) out.push({ level: 'err', msg: `${sp.name}는 그룹당 ${sp.limit}개까지` });
+    if (x.kind === 'plimg') {
+      if (!x.img?.src) out.push({ level: 'warn', msg: '파워링크 이미지: 이미지 없음' });
+      else if (x.img.w && x.img.h && x.img.w !== x.img.h) out.push({ level: 'warn', msg: '파워링크 이미지: 정사각형이 아니어서 미리보기에서 중앙을 잘라 보여줘요' });
+    }
+    const same = g.ext.filter(y => y.kind === x.kind);
+    if (same.length > sp.limit && same.indexOf(x) >= sp.limit) out.push({ level: 'err', msg: `${sp.name}는 목업에서 그룹당 ${sp.limit}개까지` });
     return out;
   }
-  function hsbB(hex) { const m = /^#?([0-9a-f]{6})$/i.exec(hex || ''); if (!m) return 0; const n = parseInt(m[1], 16); return Math.round((Math.max(n >> 16, (n >> 8) & 255, n & 255) / 255) * 100); }
+  function checkImage(im, f, label, out) {
+    const issue = (level, msg) => out.push({ level, msg: `${label}: ${msg}` });
+    if (!im?.src) { if (!f.opt) issue('warn', '이미지 없음'); return; }
+    const { w, h } = im;
+    if (!(w > 0 && h > 0)) issue('warn', '저장 이미지에 원본 크기 정보가 없어요');
+    else if (f.exact ? w !== f.w || h !== f.h : w < f.w || h < f.h) issue('err', `${w}×${h}px (${f.exact ? '필수' : '최소'} ${f.w}×${f.h}px)`);
+    else if ((f.maxW && w > f.maxW) || (f.maxH && h > f.maxH)) issue('err', `${w}×${h}px (최대 ${f.maxW}×${f.maxH}px)`);
+    else if (f.ratio && Math.abs(w / h / (f.w / f.h) - 1) > .025) issue('warn', `${w}×${h}px (${f.w}:${f.h} 비율과 달라 일부가 잘려 보여요)`);
+    if (im.bytes && f.mb && im.bytes > f.mb * 1024 * 1024) issue('err', `원본 용량 ${f.mb}MB 초과`);
+    if (im.mime && f.types && !f.types.includes(im.mime)) issue('err', `파일 형식 확인 (${f.types.map(t => t.split('/')[1].toUpperCase()).join(' / ')})`);
+  }
+  function hsbB(hex) { const m = /^#?([0-9a-f]{6})$/i.exec(hex || ''); if (!m) return 0; const n = parseInt(m[1], 16); return (Math.max(n >> 16, (n >> 8) & 255, n & 255) / 255) * 100; }
   function checkBS(g) {
-    const tpl = TPL[g.tpl], v = g.v, out = [];
+    const tpl = TPL[g.tpl], v = bsValues(g.tpl, g.v), out = [];
     const ctx = cctx();
     const walk = (fields, obj, prefix, lc) => {
       for (const f of fields) {
-        if (f.t === 'sec' || (f.when && !f.when(v))) continue;
+        if (f.t === 'sec' || !visible(f, v, obj)) continue;
         if (f.t === 'text') {
           const max = lc?.maxBy?.[lc.count] ?? f.max;
           out.push(...noInfo(S.checkText(obj[f.key], { ...f, max, label: prefix + f.label }, ctx)));
         }
-        if (f.t === 'img') {
-          const im = obj[f.key];
-          if (!im) { if (!f.opt) out.push({ level: 'warn', msg: `${prefix}${f.label}: 이미지 없음 (목업엔 회색 칸)` }); }
-          else if (f.exact ? im.w !== f.w || im.h !== f.h : im.w < f.w || im.h < f.h) out.push({ level: f.exact && im.w >= f.w && im.h >= f.h ? 'warn' : 'err', msg: `${prefix}${f.label}: ${im.w}×${im.h}px (${f.exact ? '규격' : '최소'} ${f.w}×${f.h}px)` });
-        }
+        if (f.t === 'img') checkImage(obj[f.key], f, prefix + f.label, out);
+        if (f.t === 'color' && hsbB(obj[f.key]) > 90) out.push({ level: 'err', msg: `브랜드컬러 밝기 ${Math.round(hsbB(obj[f.key])*10)/10}% (90% 이하)` });
         if (f.t === 'list') {
           const arr = obj[f.key] || [];
           if (arr.length < f.min || arr.length > f.max) out.push({ level: 'err', msg: `${prefix}${f.label}: ${arr.length}개 (${f.min === f.max ? f.min : f.min + '~' + f.max}개)` });
+          if (f.allAlt && arr.some(x => x.imgAlt?.src) && !arr.every(x => x.imgAlt?.src)) out.push({ level: 'err', msg: `${prefix}${f.label}: 전환 이미지는 모든 섬네일에 넣거나 모두 비워야 해요` });
           arr.forEach((it, i) => {
-            walk(f.item, it, `${prefix}${f.label.replace(/\s*\(.*\)$/, '')} ${i + 1} · `, { maxBy: f.maxBy, count: arr.length });
-            if (f.lines3) { const n = ['title1', 'title2', 'desc1', 'desc2'].filter((k) => (it[k] || '').trim()).length; if (n !== 3) out.push({ level: 'err', msg: `${f.label.replace(/\s*\(.*\)$/, '')} ${i + 1}: 타이틀 + 설명은 모두 3줄 (지금 ${n}줄)` }); }
+            const p = `${prefix}${f.label.replace(/\s*\(.*\)$/, '')} ${i + 1}`;
+            walk(f.item, it, `${p} · `, { maxBy: f.maxBy, count: arr.length });
+            if (f.lines3 && overlay(v)) {
+              const n = ['title1', 'title2', 'desc1', 'desc2'].filter(k => String(it[k] || '').trim()).length;
+              if (n !== 3) out.push({ level: 'err', msg: `${p}: 타이틀 1줄+설명 2줄 또는 타이틀 2줄+설명 1줄 (지금 ${n}줄)` });
+            }
           });
         }
       }
     };
     walk(tpl.fields, v, '', null);
-    if (!v.logo && !(v.brandName || '').trim()) out.push({ level: 'err', msg: '홈링크: 로고나 브랜드명 중 하나는 있어야 해요' });
-    if (tpl.fields.some((f) => f.t === 'color') && hsbB(v.brandColor) > 90) out.push({ level: 'err', msg: `브랜드컬러 밝기 ${hsbB(v.brandColor)}% (90% 이하)` });
     return out;
   }
   function groupIssues(g) {
@@ -212,68 +301,95 @@ function safeUrl(u) { u = String(u || '').trim(); if (!/^(data:image\/|https?:\/
 
   // ---------------------------------------------------------------- 네이버 모양 (렌더)
   const MOCK_CSS = `
-.nvm{font-family:-apple-system,BlinkMacSystemFont,"Malgun Gothic","맑은 고딕",helvetica,"Apple SD Gothic Neo",sans-serif;color:#1c1c1c;background:#f5f6f8;padding:16px 24px 20px;line-height:1.35;letter-spacing:-.2px;width:720px;-webkit-font-smoothing:antialiased;text-align:left}
+.nvm{box-sizing:border-box;flex:none;width:720px;padding:16px 24px 20px;background:#f5f6f8;color:#1c1c1c;font-family:-apple-system,BlinkMacSystemFont,"Malgun Gothic","맑은 고딕",helvetica,"Apple SD Gothic Neo",sans-serif;line-height:1.35;letter-spacing:-.2px;-webkit-font-smoothing:antialiased;text-align:left}
 .nvm *{box-sizing:border-box}
-.nvm.mo{width:390px;padding:10px 0 14px;background:#eef0f3}
-.nvm.mini{width:auto;max-width:100%;padding:10px;background:#f5f6f8;border-radius:10px}
-.nvm .sbar{display:flex;align-items:center;gap:12px;height:56px;border-radius:28px;background:#fff;border:2px solid #03c75a;padding:0 20px;margin:0 0 14px;font-size:20px;font-weight:700;color:#1c1c1c}
+.nvm button{color:inherit;background:none;font:inherit;letter-spacing:inherit;cursor:pointer;margin:0;border:0;padding:0}
+.nvm button:focus-visible{outline:2px solid #0c43b7;outline-offset:-2px}
+.nvm.mo{width:375px;padding:10px 0 14px;background:#f2f3f5}
+.nvm.mini{width:auto;max-width:100%;padding:10px;border-radius:10px}
+.nvm.mini.mo{width:375px;padding:6px 0}
+.nvm .sbar{display:flex;align-items:center;gap:12px;height:56px;border-radius:28px;background:#fff;border:2px solid #03c75a;padding:0 20px;margin:0 0 14px;font-size:20px;font-weight:700;overflow:hidden;white-space:nowrap}
 .nvm.mo .sbar{height:46px;margin:0 12px 10px;font-size:17px;border-width:1.5px}
-.nvm .nlogo{width:22px;height:22px;border-radius:4px;background:#03c75a;color:#fff;font-size:15px;font-weight:900;display:flex;align-items:center;justify-content:center;flex:none}
-.nvm .sec{background:#fff;border-radius:16px;margin:0 0 12px;overflow:hidden}
-.nvm.mo .sec{border-radius:12px;margin:0 8px 10px}
-.nvm .pl-h{padding:18px 20px 6px;font-size:18px;font-weight:600;display:flex;align-items:center;gap:6px}
-.nvm .pl-h small{margin-left:auto;font-size:13px;font-weight:400;color:#8c8c8c}
-.nvm .pl-li{padding:16px 20px;border-top:1px solid #f1f1f1;display:flex;gap:16px;position:relative}
+.nvm .nlogo{width:22px;height:22px;border-radius:4px;background:#03c75a;color:#fff;font-size:15px;font-weight:900;display:grid;place-items:center;flex:none}
+.nvm .pl-section{background:#fff;border:1px solid #e3e7ee;border-radius:16px;margin:0 0 12px;overflow:hidden}
+.nvm.mo .pl-section{border:0;border-radius:0;margin:0 0 10px}
+.nvm .pl-h{padding:18px 19px 16px;font-size:18px;line-height:24px;font-weight:600;display:flex;align-items:center;gap:6px;border-bottom:1px solid #f1f1f1}
+.nvm.mo .pl-h{padding:16px 16px 12px}
+.nvm .pl-h small{margin-left:auto;font-size:14px;font-weight:400;color:#737373;white-space:nowrap}
+.nvm .pl-li{padding:16px 19px;border-top:1px solid #f1f1f1;position:relative}
 .nvm .pl-h + .pl-li{border-top:0}
-.nvm.mo .pl-li{padding:14px 16px;flex-wrap:wrap;gap:10px}
-.nvm .pl-main{flex:1;min-width:0}
-.nvm .pl-main.narrow{flex:0 0 286px}
-.nvm.mo .pl-main.narrow{flex:1 1 100%}
-.nvm .pl-u{display:flex;align-items:center;gap:8px;margin-bottom:8px}
-.nvm .fav{width:26px;height:26px;border-radius:50%;border:1px solid #ececec;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;color:#fff;overflow:hidden;flex:none}
-.nvm .fav img{width:100%;height:100%;object-fit:cover}
-.nvm .site{font-size:14px;line-height:19px;font-weight:600}
-.nvm .adm{display:inline-block;font-size:11px;line-height:16px;color:#767676;border:1px solid #e3e3e3;border-radius:99px;padding:0 6px;margin-left:5px;vertical-align:1px;font-weight:400}
-.nvm .url{font-size:14px;line-height:19px;color:#737373}
-.nvm .tit{font-size:18px;line-height:24px;color:#0c43b7}
-.nvm.mo .tit{font-size:17px;line-height:23px}
+.nvm.mo .pl-li{padding:16px}
+.nvm .pl-u{display:flex;align-items:center;gap:8px;margin-bottom:8px;min-width:0}
+.nvm .pl-id{min-width:0}
+.nvm.mo .inline .pl-id{display:flex;align-items:center;gap:4px;white-space:nowrap}
+.nvm .pl-name{display:flex;align-items:center}
+.nvm .fav{width:32px;height:32px;border-radius:50%;background:#f6f7f8;border:1px solid #ededed;display:grid;place-items:center;overflow:hidden;flex:none}
+.nvm .fav img{width:22px;height:22px;border-radius:50%;object-fit:cover}
+.nvm .fav.generic:before{content:"";width:12px;height:12px;border:1px solid #a4a9b0;border-radius:50%;background:linear-gradient(0deg,transparent 44%,#a4a9b0 44% 56%,transparent 56%),linear-gradient(90deg,transparent 44%,#a4a9b0 44% 56%,transparent 56%)}
+.nvm.mo .inline .fav{width:24px;height:24px}
+.nvm.mo .inline .fav img{width:16px;height:16px}
+.nvm .site,.nvm .url{display:block;font-size:14px;line-height:19px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.nvm .site{font-weight:600}
+.nvm .url{color:#737373}
+.nvm.mo .inline .site,.nvm.mo .inline .url,.nvm .pl-dot{font-size:13px;line-height:18px;font-weight:400;color:#767676}
+.nvm.mo .inline .site{flex:none;max-width:120px}
+.nvm .adm{display:inline-block;flex:none;font-size:11px;line-height:16px;color:#767676;border:1px solid #dedede;border-radius:99px;padding:0 5px;margin-left:5px;font-weight:400;white-space:nowrap}
+.nvm .pl-core,.nvm .pl-desc-row{display:flex;align-items:flex-start;gap:16px;min-width:0}
+.nvm .pl-main,.nvm .dsc{flex:1;min-width:0}
+.nvm:not(.mo) .with-isubs .pl-main{flex:0 1 286px}
+.nvm .tit,.nvm .dsc{display:-webkit-box;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+.nvm .tit{font-size:18px;line-height:24px;color:#0c43b7;-webkit-line-clamp:2}
+.nvm.mo .tit{font-size:18px;line-height:24px;color:#1463b8}
 .nvm .tit b,.nvm .dsc b{font-weight:700}
-.nvm .dsc{font-size:16px;line-height:24px;color:#424242;margin-top:2px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-.nvm.mo .dsc{font-size:15px;line-height:22px}
-.nvm .promo{margin-top:8px;border:.8px solid #cdd8ea;border-radius:12px;height:44px;padding:0 12px;display:flex;align-items:center;gap:6px;font-size:15px;color:#424242;white-space:nowrap;overflow:hidden}
-.nvm .promo.red{border-color:#f1a9a9}
-.nvm .promo .pf{color:#fc4c4e;font-weight:600}
-.nvm .promo .ic{width:16px;height:16px;border-radius:4px;background:#5b7bd5;flex:none}
-.nvm .promo.red .ic{background:#fc4c4e;border-radius:50%}
-.nvm .promo .chev{margin-left:auto;color:#9a9a9a}
+.nvm .pl-desc-row{margin-top:2px}
+.nvm .dsc{font-size:16px;line-height:24px;color:#424242;-webkit-line-clamp:3}
+.nvm.mo .pl-desc-row{margin-top:6px;gap:12px}
+.nvm.mo .with-img .dsc{-webkit-line-clamp:4}
+.nvm .promo{margin-top:8px;border:1px solid #e3e9f3;border-radius:12px;min-height:44px;padding:0 12px;display:flex;align-items:center;gap:6px;font-size:15px;color:#424242;white-space:nowrap;overflow:hidden}
+.nvm.mo .promo{background:#f5f6f8;border-color:transparent}
+.nvm .promo.labeled{border-color:#f2d4d5}
+.nvm.mo .promo.labeled{border-color:transparent}
+.nvm .promo .pf{color:#d85454;flex:none}
+.nvm .promo-ic{width:16px;height:16px;background:#5d85d4;clip-path:polygon(8% 33%,49% 33%,81% 18%,81% 83%,49% 66%,45% 91%,30% 91%,25% 65%,8% 65%);flex:none}
+.nvm .promo.labeled .promo-ic{background:#d85454}
+.nvm .promo-t,.nvm .bs-news-t{overflow:hidden;text-overflow:ellipsis}
+.nvm .chev{margin-left:auto;color:#8b9098;flex:none;font-size:21px;font-weight:400}
 .nvm .subs{margin-top:8px;display:flex;flex-wrap:wrap;gap:6px}
-.nvm .subs span{border:.8px solid #e5e5e5;border-radius:100px;padding:0 12px;font-size:14px;line-height:32px;color:#0c43b7;white-space:nowrap}
-.nvm .isubs{display:flex;gap:8px;flex:none;margin-top:46px}
-.nvm.mo .isubs{margin-top:2px;width:100%}
-.nvm .isub{width:104px;flex:none}
-.nvm.mo .isub{width:auto;flex:1}
-.nvm .th{border-radius:12px;background:#e9edf3 center/cover no-repeat;display:flex;align-items:center;justify-content:center;color:#9aa3b0;font-size:11px;overflow:hidden}
-.nvm .isub .th{width:104px;height:104px}
-.nvm.mo .isub .th{width:100%;height:auto;aspect-ratio:1}
-.nvm .isub div.n{font-size:14px;text-align:center;margin-top:8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.nvm .plimg{width:104px;height:130px;flex:none}
-.nvm.mo .plimg{width:84px;height:104px;position:absolute;right:16px;top:58px}
-.nvm.mo .pl-li.hasimg .pl-main{padding-right:96px}
+.nvm.mo .subs{flex-wrap:nowrap;gap:4px}
+.nvm .subs span,.nvm .bs-sl span{border:1px solid #e3e5e8;border-radius:100px;padding:0 12px;font-size:14px;line-height:30px;color:#0c43b7;white-space:nowrap;flex:none}
+.nvm.mo .subs span{color:#1664b8}
+.nvm .subs [data-action]:before{content:"";display:inline-block;width:8px;height:8px;border:2px solid currentColor;border-radius:2px;margin-right:5px;vertical-align:1px}
+.nvm .subs span[data-action="reserve"],.nvm .subs span[data-action="talk"]{color:#168847}
+.nvm .th{border-radius:12px;background:#e9edf3 center/cover no-repeat;display:flex;align-items:center;justify-content:center;color:#8490a0;font-size:11px;overflow:hidden}
+.nvm .isubs{display:flex;gap:8px;flex:0 1 328px;min-width:0;max-width:100%}
+.nvm.mo .isubs{margin-top:10px;gap:12px}
+.nvm .isub{width:104px;min-width:0;flex:none}
+.nvm.mo .isub{width:calc((100% - 24px)/3)}
+.nvm .isub .th{width:100%;aspect-ratio:1}
+.nvm .isub .n{font-size:14px;line-height:19px;text-align:center;margin-top:8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.nvm .plimg{width:104px;height:104px;flex:none}
+.nvm:not(.mo) .with-img .plimg{position:absolute;right:19px;top:16px}
+.nvm:not(.mo) .with-img :is(.pl-core,.pl-u){padding-right:120px}
+.nvm:not(.mo) .with-img .pl-core{min-height:58px}
+.nvm .mk-scroll{overflow-x:auto;scrollbar-width:none}
+.nvm .mk-scroll::-webkit-scrollbar{display:none}
+.nvm .mk-scroll>*{transform:translateX(var(--mock-shift, 0px))}
 .nvm .me{box-shadow:inset 0 0 0 2px #03c75a}
-.nvm .me-tag{position:absolute;top:8px;right:10px;font-size:11px;background:#03c75a;color:#fff;border-radius:4px;padding:1px 6px;z-index:2}
-.nvm .ph{color:#b0b6bf}
+.nvm .me-tag{position:absolute;top:6px;right:8px;font-size:11px;background:#03a44a;color:#fff;border-radius:4px;padding:1px 6px;z-index:2}
+.nvm .ph{color:#818896}
 .nvm .bs{background:#fff;border:1px solid #e3e7ee;border-radius:16px;overflow:hidden;margin:0 0 12px}
-.nvm.mo .bs{border:0;border-radius:12px;margin:0 8px 10px}
-.nvm .bs-home{display:flex;align-items:center;gap:10px;padding:18px 24px 8px}
-.nvm.mo .bs-home{padding:14px 16px 6px}
-.nvm .bs-home img{max-height:22px;max-width:140px;object-fit:contain}
-.nvm .bs-home .bn{font-size:15px;font-weight:800;color:#1c1c1c}
-.nvm .bs-home .sl{font-size:18px;line-height:22px;color:#0c43b7}
-.nvm.mo .bs-home .sl{color:#0068c3}
-.nvm .bs-news{display:flex;align-items:center;gap:8px;margin:0 24px 10px;font-size:15px;color:#424242;white-space:nowrap;overflow:hidden}
-.nvm.mo .bs-news{margin:0 16px 8px;font-size:14px}
-.nvm .bs-news .pf{font-weight:700;color:#fc4c4e;border:1px solid #f5c2c2;border-radius:6px;padding:1px 6px;font-size:13px}
-.nvm .bs-main{display:flex;gap:24px;padding:6px 24px 20px}
+.nvm.mo .bs{border:0;border-radius:0;margin:0 0 10px}
+.nvm .bs-home{display:flex;align-items:center;gap:8px;height:59px;padding:0 19px}
+.nvm.mo .bs-home{height:60px;padding:0 16px}
+.nvm .bs-home img{height:auto;max-height:24px;max-width:150px;object-fit:contain}
+.nvm .bs-home .bn,.nvm .bs-home .sl{font-size:18px;line-height:24px;color:#0c43b7;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.nvm .bs-home .bn{font-weight:700;flex:none}
+.nvm.mo .bs-home .sl,.nvm.mo .bs-home .bn{color:#0068c3}
+.nvm .bs-home .adm{margin-left:auto}
+.nvm .bs-news{display:flex;align-items:center;gap:8px;margin:0 19px;min-height:46px;border-top:1px solid #f1f2f4;font-size:15px;color:#424242;white-space:nowrap;overflow:hidden}
+.nvm.mo .bs-news{margin:0 16px}
+.nvm .bs-news .pf{color:#537ecc;flex:none}
+.nvm .bs-main{display:flex;gap:24px;padding:0 19px 16px}
 .nvm .bs-mi{width:236px;height:236px;border-radius:16px;flex:none;position:relative}
 .nvm .bs-mi .it{position:absolute;left:0;right:0;bottom:0;padding:26px 10px 12px;font-size:15px;font-weight:600;text-align:center}
 .nvm .bs-mi .it.w{color:#fff;background:linear-gradient(transparent,rgba(0,0,0,.55))}
@@ -281,63 +397,93 @@ function safeUrl(u) { u = String(u || '').trim(); if (!/^(data:image\/|https?:\/
 .nvm .bs-r{flex:1;min-width:0}
 .nvm .bs-t{font-size:20px;line-height:25px;font-weight:600;color:#0c43b7}
 .nvm .bs-d{font-size:16px;line-height:21px;color:#424242;margin-top:4px}
-.nvm .bs-sl{display:flex;gap:6px;margin-top:12px;overflow:hidden}
-.nvm .bs-sl span{border:1px solid #e5e5e5;border-radius:99px;padding:0 14px;font-size:15px;line-height:34px;color:#0c43b7;white-space:nowrap}
-.nvm .bs-th{display:flex;gap:10px;margin-top:14px}
-.nvm .bs-th > div{width:116px;flex:none}
-.nvm .bs-th .th{width:116px;height:76px}
+.nvm .bs-sl{display:flex;gap:6px;margin-top:12px}
+.nvm .bs-sl span{font-size:15px;line-height:34px;padding:0 14px}
+.nvm .bs-th{display:flex;gap:12px;margin-top:14px}
+.nvm .bs-th>div{flex:1;min-width:0}
+.nvm .bs-th .th{width:100%;aspect-ratio:232/152}
 .nvm .tx{font-size:15px;line-height:20px;text-align:center;margin-top:8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.nvm .bs-sub{border-top:1px solid #f0f0f0;padding:18px 24px}
+.nvm .bs-sub{padding:18px 19px;border-top:1px solid #f0f0f0}
 .nvm .bs-sub h4{font-size:17px;line-height:22px;font-weight:600;margin:0 0 12px}
 .nvm .bs-2g{display:grid;grid-template-columns:1fr 1fr;gap:16px}
-.nvm .bs-2g > div{display:flex;gap:14px;min-width:0}
+.nvm .bs-2g>div{display:flex;gap:14px;min-width:0}
+.nvm .bs-gtext{min-width:0}
 .nvm .bs-2g .th{width:111px;height:111px;flex:none}
-.nvm .hl{color:#fc4c4e;font-size:14px;line-height:19px}
-.nvm .t2{font-size:16px;line-height:24px;font-weight:500;color:#000}
-.nvm .d2{font-size:15px;line-height:20px;color:rgba(0,0,0,.6)}
+.nvm .hl{color:#e25454;font-size:14px;line-height:19px}
+.nvm .t2{font-size:16px;line-height:24px;font-weight:500}
+.nvm .d2{font-size:15px;line-height:20px;color:#525252}
 .nvm .bs-5g{display:flex;gap:10px}
-.nvm .bs-5g > div{flex:1;min-width:0}
+.nvm .bs-5g>div{flex:1;min-width:0}
 .nvm .bs-5g .th{width:100%;aspect-ratio:232/166}
-.nvm .bs-legal{border-top:1px solid #f0f0f0;padding:12px 24px;font-size:11px;line-height:15px;color:#8c8c8c;white-space:pre-wrap}
+.nvm .bs-legal{border-top:1px solid #f0f0f0;padding:12px 19px;font-size:11px;line-height:15px;color:#777;white-space:pre-wrap;overflow-wrap:anywhere}
 .nvm.mo .bs-legal{padding:12px 16px}
-.nvm .mo-main{display:flex;gap:14px;padding:4px 16px 16px;align-items:center}
+.nvm .mo-main,.nvm .mo-list{display:flex;gap:12px;padding:16px;align-items:center}
 .nvm .mo-mi{width:104px;height:104px;flex:none}
 .nvm .mo-r{flex:1;min-width:0}
-.nvm .mo-sub{font-size:14px;line-height:19px;color:#fc4c4e}
-.nvm .mo-t{font-size:20px;line-height:25px;font-weight:600;color:#000;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.nvm .mo-d{font-size:16px;line-height:21px;color:#595959;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.nvm .mo-list{display:flex;gap:12px;padding:4px 16px 16px;align-items:center}
-.nvm .mo-list .mo-t{white-space:normal}
-.nvm .mo-ic{width:44px;height:44px;border-radius:50%;border:1px solid #e3e7ee;display:flex;align-items:center;justify-content:center;font-size:11px;color:#0068c3;flex:none}
-.nvm .mo-tabs{display:flex;background:#f1f3f6;margin-top:2px}
-.nvm .mo-tabs span{flex:1;text-align:center;font-size:15px;line-height:44px;color:#000;white-space:nowrap;overflow:hidden}
-.nvm .mo-tabs span.on{background:#fff;font-weight:600;border-radius:12px 12px 0 0}
-.nvm .mo-3{display:flex;gap:8px;padding:16px}
-.nvm .mo-3 > div{flex:1;min-width:0}
+.nvm .mo-sub{font-size:14px;line-height:19px;color:#e25055;margin-bottom:2px}
+.nvm .mo-t{font-size:20px;line-height:25px;font-weight:600;color:#111;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-bottom:4px}
+.nvm .mo-d{font-size:16px;line-height:21px;color:#424242;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.nvm .mo-ic{width:48px;height:48px;border-radius:12px;background:#f3f6fa;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:2px;font-size:11px;color:#52647d;flex:none}
+.nvm .bs-tabs{display:flex;background:#f4f5f7;color:inherit;margin:0}
+.nvm .bs-tabs>button,.nvm .bs-tabs>span{flex:1;min-width:0;text-align:center;font-size:15px;line-height:44px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:0 6px}
+.nvm .bs-tabs>.on{background:#fff;font-weight:700;border-radius:12px 12px 0 0}
+.nvm .mo-3,.nvm .mo-fl{display:flex;gap:12px;padding:0 16px 16px}
+.nvm .bs-tabs+.mo-3,.nvm .bs-prem .mo-3,.nvm .bs-prem .mo-fl{padding-top:14px}
+.nvm .mo-3>div{flex:1;min-width:0}
 .nvm .mo-3 .th{width:100%;aspect-ratio:1}
-.nvm .mo-btns{display:flex;gap:8px;padding:12px 16px 16px}
-.nvm .mo-btns span{flex:1;border:1px solid #e3e7ee;border-radius:8px;line-height:42px;text-align:center;font-size:15px;white-space:nowrap;overflow:hidden;color:#1c1c1c}
-.nvm .mo-btns.bc span{border:0;color:#fff}
-.nvm .mo-fl{display:flex;gap:8px;padding:16px;overflow:hidden}
-.nvm .mo-fl > div{width:110px;flex:none}
-.nvm .mo-fl .th{width:110px;height:110px}
+.nvm .mo-fl>div{width:104px;flex:none;position:relative}
+.nvm .mo-fl .th{width:100%;aspect-ratio:1}
+.nvm .combo-cats .th{aspect-ratio:214/120}
+.nvm .combo-items{border-top:1px solid #8884}
+.nvm .combo-badge{position:absolute;top:5px;left:5px;max-width:94px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border-radius:6px;padding:2px 6px;background:#333c;color:#fff;font-size:12px}
+.nvm .combo-more{margin:0 16px 16px;border:1px solid #8884;border-radius:9px;padding:9px;text-align:center;font-size:14px}
+.nvm .mo-btns,.nvm .pc-btns{display:flex;gap:8px;padding:12px 16px 16px}
+.nvm .pc-btns{padding:16px 19px}
+.nvm .mo-btns span,.nvm .pc-btns span{flex:1;min-width:0;border:1px solid #e3e7ee;border-radius:9px;line-height:42px;text-align:center;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.nvm .mo-btns:has(>span:nth-child(4)){display:grid;grid-template-columns:1fr 1fr}
+.nvm .bs-prem.colored{background:var(--bs-bc);color:var(--bs-ink)}
+.nvm .bs-prem.colored :is(.bs-tabs,.mo-btns span,.pc-btns span){background:rgba(128,128,128,.15)}
+.nvm .bs-prem.colored .bs-tabs>.on{background:var(--bs-bc)}
+.nvm .bs-prem.colored .bs-sub{border:0}
+.nvm .bs-prem.colored :is(.hl,.d2){color:inherit}
 .nvm .pm{position:relative;width:100%;aspect-ratio:1340/600;overflow:hidden}
 .nvm.mo .pm{aspect-ratio:786/496}
-.nvm .pm .th{position:absolute;inset:0;border-radius:0}
-.nvm .pm-tx{position:absolute;left:40px;top:50%;transform:translateY(-50%);color:#fff;text-shadow:0 1px 2px rgba(0,0,0,.25)}
-.nvm.mo .pm-tx{left:20px;top:auto;bottom:22px;transform:none}
-.nvm .pm-t{font-size:28px;line-height:36px;font-weight:700}
-.nvm.mo .pm-t{font-size:21px;line-height:27px}
-.nvm .pm-d{font-size:17px;line-height:24px;margin-top:2px}
+.nvm .pm>.th{position:absolute;inset:0;border-radius:0}
+.nvm .pm-tx{position:absolute;left:9.4%;right:9.4%;top:50%;transform:translateY(-50%);color:#fff;text-shadow:0 1px 2px #0006}
+.nvm.mo .pm-tx{left:6.1%;right:6.1%}
+.nvm .pm-tx.dark-ink{color:#111;text-shadow:0 1px 2px #fff6}
+.nvm .pm-t{font-size:28px;line-height:36px;font-weight:700;overflow-wrap:anywhere}
+.nvm.mo .pm-t{font-size:22px;line-height:28px}
+.nvm .pm-d{font-size:17px;line-height:24px;margin-top:2px;overflow-wrap:anywhere}
 .nvm.mo .pm-d{font-size:15px;line-height:21px}
-.nvm .pm-b{display:inline-block;margin-top:14px;background:#fff;border-radius:99px;padding:0 18px;line-height:36px;font-size:15px;font-weight:600;text-shadow:none}
-.nvm.mo .pm-b{margin-top:10px;line-height:32px;font-size:14px}
-.nvm .pm-dots{position:absolute;right:16px;bottom:12px;display:flex;gap:5px}
-.nvm .pm-dots i{width:6px;height:6px;border-radius:50%;background:rgba(255,255,255,.5)}
-.nvm .pm-dots i.on{background:#fff}
-.nvm .pc-btns{display:flex;gap:8px;padding:16px 24px}
-.nvm .pc-btns span{flex:1;text-align:center;line-height:44px;border-radius:10px;font-size:15px;font-weight:600;color:#fff;white-space:nowrap;overflow:hidden}
-.nvm .cap{font-size:11px;color:#8c8c8c;margin:4px 0 0}
+.nvm .pm-b{display:inline-block;margin-top:12px;background:#ffffffc2;color:#111;border-radius:99px;padding:0 18px;line-height:36px;font-size:15px;font-weight:600;text-shadow:none;white-space:nowrap}
+.nvm.mo .pm-b{margin-top:8px;line-height:33px;font-size:14px}
+.nvm .pm-prev,.nvm .pm-next{position:absolute;top:50%;transform:translateY(-50%);width:34px;height:34px;border:1px solid #fff8;border-radius:50%;background:#0004;color:#fff;font-size:23px;display:grid;place-items:center;line-height:1}
+.nvm .pm-prev{left:8px}.nvm .pm-next{right:8px}
+.nvm.mo .pm-prev,.nvm.mo .pm-next{top:auto;bottom:4px;width:24px;height:24px;transform:none;font-size:17px}
+.nvm .pm-dots{position:absolute;left:50%;transform:translateX(-50%);bottom:4px;display:flex;gap:1px}
+.nvm .pm-dots>button,.nvm .pm-dots>span{height:24px;padding:0 4px;display:grid;place-items:center}
+.nvm .pm-dots i{width:6px;height:6px;border-radius:9px;background:#fff8}
+.nvm .pm-dots .on i{width:24px;background:#fff}
+.nvm.mo .pm-wide{aspect-ratio:393/208}
+.nvm .pm-wide .th{background-position:center}
+.nvm .wide-btns{position:absolute;left:6%;bottom:8%;display:flex;align-items:center;gap:8px;border-radius:99px;background:#ffffffbd;color:#111;padding:0 14px;line-height:36px;font-size:14px;white-space:nowrap}
+.nvm .wide-btns i{font-style:normal;opacity:.65}
+.nvm .bs-video{padding:0 19px 16px}
+.nvm.mo .bs-video{padding:0 8px 8px}
+.nvm .bs-banner{position:relative;margin:0 -19px}
+.nvm.mo .bs-banner{margin:0 -8px}
+.nvm .bs-banner .th{aspect-ratio:1340/200;background-color:transparent;border-radius:0}
+.nvm.mo .bs-banner .th{aspect-ratio:786/184}
+.nvm .bs-banner .pm-b{position:absolute;top:50%;transform:translateY(-50%);right:19px;margin:0;background:white}
+.nvm .bs-still{position:relative;border-radius:12px;overflow:hidden}
+.nvm .bs-still .th{aspect-ratio:16/9}
+.nvm .bs-play{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:42px;height:42px;display:grid;place-items:center;background:#0008;border-radius:50%}
+.nvm .bs-play:after{content:"";border-style:solid;border-width:8px 0 8px 12px;border-color:transparent transparent transparent white;margin-left:3px}
+.nvm.mo .bs-auto{aspect-ratio:786/443}
+.nvm .bs-auto-still{position:absolute;right:4%;top:23%;width:48%;overflow:hidden;border-radius:12px}
+.nvm .bs-auto-still .bs-still{border-radius:0}
+.nvm .bs-auto-label{text-align:center;padding:5px;font-size:12px}
 `;
   const st = document.createElement('style');
   st.id = 'mockCss';
@@ -349,116 +495,205 @@ function safeUrl(u) { u = String(u || '').trim(); if (!/^(data:image\/|https?:\/
   const bg = (im) => (im?.src ? ` style="background-image:url('${safeUrl(im.src)}')"` : '');
   const thumb = (im, cls, label) => `<div class="th ${cls || ''}"${bg(im)}>${im?.src ? '' : e2(label || '')}</div>`;
   function hl(text, kw) {
-    let s = e2(text);
-    const ws = [...new Set([kw, ...String(kw || '').split(/\s+/)].map((w) => String(w || '').trim()).filter((w) => w.length >= 2))].sort((a, b) => b.length - a.length);
-    for (const w of ws) { const ew = e2(w).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); s = s.replace(new RegExp(`(?![^<]*>)${ew}`, 'g'), `<b>${e2(w)}</b>`); }
-    return s.replace(/<b>(<b>)+/g, '<b>').replace(/(<\/b>)+/g, '</b>');
+    const s = String(text ?? '');
+    const words = [...new Set([kw, ...String(kw || '').split(/\s+/)].map(w => String(w || '').trim()).filter(w => w.length >= 2))].sort((a, b) => b.length - a.length);
+    if (!words.length) return e2(s);
+    const r = new RegExp('(' + words.map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') + ')', 'g');
+    return s.split(r).map((piece, i) => i % 2 ? `<b>${e2(piece)}</b>` : e2(piece)).join('');
   }
-  const PAL = ['#3b6fd8', '#e0533d', '#1f9d6b', '#8a5bd6', '#d98b17', '#2b8fb3', '#c2457a'];
-  const favColor = (s) => PAL[[...String(s || 'x')].reduce((a, c) => a + c.charCodeAt(0), 0) % PAL.length];
+  const adMark = '<span class="adm">광고</span>';
+  const plLimit = (dev) => dev === 'mo' ? 5 : 10;
+  const modulo = (i, n) => n ? (i % n + n) % n : 0;
+  const cycle = (a, i) => a[modulo(i, a.length)];
 
-  // 파워링크 광고 한 개: { site, url, fav, titles, desc, promo, sublinks, isubs, image, mine }
+  // PC는 사진을 우측 영역에, 모바일은 설명 옆이나 카드 아래에 배치해요.
   function plItem(a, kw, dev) {
-    const right = dev === 'pc' && (a.isubs || a.image !== undefined && a.image !== null);
-    const isubs = a.isubs ? `<div class="isubs">${a.isubs.map((x) => `<div class="isub">${thumb(x.img ? { src: x.img } : null, '', '이미지')}<div class="n">${ph(x.name, '이름')}</div></div>`).join('')}</div>` : '';
-    const img = !a.isubs && a.image !== undefined && a.image !== null ? `<div class="th plimg"${a.image ? ` style="background-image:url('${safeUrl(a.image)}')"` : ''}>${a.image ? '' : '이미지'}</div>` : '';
-    const promo = a.promo ? `<div class="promo ${a.promo.prefix ? 'red' : ''}"><span class="ic"></span>${a.promo.prefix ? `<span class="pf">${e2(a.promo.prefix)}</span>` : ''}<span>${ph(a.promo.text, '홍보문구')}</span><span class="chev">›</span></div>` : '';
-    const subs = a.sublinks?.length && !a.isubs ? `<div class="subs">${a.sublinks.map((s) => `<span>${ph(s, '서브링크')}</span>`).join('')}</div>` : '';
-    return `<div class="pl-li ${a.mine && M.mark ? 'me' : ''} ${img && dev === 'mo' ? 'hasimg' : ''}">${a.mine && M.mark ? '<span class="me-tag">내 광고</span>' : ''}
-      <div class="pl-main ${a.isubs && dev === 'pc' ? 'narrow' : ''}">
-        <div class="pl-u"><span class="fav" style="background:${a.fav ? '#fff' : favColor(a.site)}">${a.fav ? `<img src="${safeUrl(a.fav)}" alt="">` : e2([...String(a.site || '?')][0])}</span><div><div><span class="site">${ph(a.site, '사이트 이름')}</span><span class="adm">광고</span></div><div class="url">${ph(a.url, 'example.com')}</div></div></div>
-        <div class="tit">${(a.titles?.length ? a.titles : ['']).map((t) => (String(t).trim() ? hl(t, kw) : '<span class="ph">제목</span>')).join(' · ')}</div>
-        <div class="dsc">${String(a.desc || '').trim() ? hl(a.desc, kw) : '<span class="ph">설명 문구</span>'}</div>
-        ${promo}${subs}
-      </div>${right ? isubs || img : ''}${!right ? isubs || img : ''}</div>`;
+    const mobile = dev === 'mo';
+    const isubs = a.isubs?.length ? `<div class="isubs mk-scroll">${a.isubs.map(x => `<div class="isub">${thumb(x.img ? { src: x.img } : null, '', '이미지')}<div class="n">${ph(x.name, '이름')}</div></div>`).join('')}</div>` : '';
+    const image = !isubs && a.image != null ? thumb(a.image ? { src: a.image } : null, 'plimg', '이미지') : '';
+    const promo = a.promo ? `<div class="promo ${a.promo.prefix ? 'labeled' : ''}"><span class="promo-ic" aria-hidden="true"></span>${a.promo.prefix ? `<b class="pf">${e2(a.promo.prefix)}</b>` : ''}<span class="promo-t">${ph(a.promo.text, '홍보문구')}</span><span class="chev" aria-hidden="true">›</span></div>` : '';
+    const links = [...(a.actions || []), ...(a.sublinks || []).map(label => ({ label }))];
+    const subs = links.length ? `<div class="subs mk-scroll">${links.map(x => `<span${x.kind ? ` data-action="${e2(x.kind)}"` : ''}>${ph(x.label, '서브링크')}</span>`).join('')}</div>` : '';
+    const fav = safeUrl(a.fav);
+    const site = `<span class="site">${ph(a.site, '사이트 이름')}</span>`, url = `<span class="url">${ph(a.url, 'example.com')}</span>`;
+    const inline = mobile && M.mobileInline;
+    const title = (a.titles?.length ? a.titles : ['']).map(t => String(t).trim() ? hl(t, kw) : '<span class="ph">제목</span>').join(' · ');
+    return `<div class="pl-li${a.mine && M.mark ? ' me' : ''}${isubs ? ' with-isubs' : ''}${image ? ' with-img' : ''}">${a.mine && M.mark ? '<span class="me-tag">내 광고</span>' : ''}
+      <div class="pl-u${inline ? ' inline' : ''}"><span class="fav${fav ? '' : ' generic'}">${fav ? `<img src="${fav}" alt="">` : ''}</span><div class="pl-id">${inline ? `${site}<span class="pl-dot">·</span>${url}${adMark}` : `<div class="pl-name">${site}${adMark}</div>${url}`}</div></div>
+      <div class="pl-core"><div class="pl-main"><div class="tit">${title}</div>
+        <div class="pl-desc-row"><div class="dsc">${String(a.desc || '').trim() ? hl(a.desc, kw) : '<span class="ph">설명 문구</span>'}</div>${mobile ? image : ''}</div>
+        ${mobile || image ? '' : promo + subs}</div>${mobile ? '' : isubs || image}</div>
+      ${mobile || image ? promo + subs : ''}${mobile ? isubs : ''}</div>`;
   }
-  const plSection = (items, kw, dev) => `<div class="sec"><div class="pl-h"><span>${e2(kw || '키워드')}</span> 관련 광고<small>등록 안내</small></div>${items.map((a) => plItem(a, kw, dev)).join('') || '<div class="pl-li"><span class="ph">소재가 없어요</span></div>'}</div>`;
+  const plSection = (items, kw, dev) => `<div class="pl-section"><div class="pl-h"><span>${e2(kw || '키워드')}</span> 관련 광고<small>등록 안내</small></div>${items.map(a => plItem(a, kw, dev)).join('') || '<div class="pl-li"><span class="ph">소재가 없어요</span></div>'}</div>`;
   const searchBar = (kw) => `<div class="sbar"><span class="nlogo">N</span>${e2(kw || '검색어')}</div>`;
 
-  // 브랜드검색
-  function bsHome(v, dev) {
-    return `<div class="bs-home">${v.logo?.src ? `<img src="${safeUrl(v.logo.src)}" alt="">` : `<span class="bn">${ph(v.brandName, '브랜드명')}</span>`}<span class="sl">${e2(String(v.slogan || '').trim() || '홈페이지')}</span></div>
-      ${v.newsPrefix && v.newsPrefix !== '사용 안 함' ? `<div class="bs-news"><span class="pf">${e2(v.newsPrefix)}</span><span>${ph(v.newsText, '브랜드소식')}</span></div>` : ''}`;
+  // 브랜드검색: 소재 탐색 상태와 캠페인 데이터는 분리해요.
+  const views = new WeakMap();
+  function bsView(g) {
+    if (!views.has(g)) views.set(g, new Map());
+    const byTpl = views.get(g);
+    if (!byTpl.has(g.tpl)) byTpl.set(g.tpl, { slide: 0, tab: 0, thumb: 0 });
+    return byTpl.get(g.tpl);
   }
-  const legal = (v) => (String(v.legal || '').trim() ? `<div class="bs-legal">ⓘ ${e2(v.legal)}</div>` : '');
-  function pcSub(v) {
-    if (v.subType === '2구 섬네일') return `<div class="bs-sub">${v.subTitle ? `<h4>${e2(v.subTitle)}</h4>` : '<h4 class="ph">서브 메인타이틀</h4>'}<div class="bs-2g">${(v.sub2 || []).map((x) => `<div>${thumb(x.img, '', '222×222')}<div style="min-width:0"><div class="hl">${ph(x.sub, '서브타이틀')}</div><div class="t2">${ph(x.title, '타이틀')}</div><div class="d2">${ph(x.desc1, '설명 1줄')}</div><div class="d2">${ph(x.desc2, '설명 2줄')}</div></div></div>`).join('')}</div></div>`;
-    if (v.subType === '5구 섬네일') return `<div class="bs-sub">${v.subTitle ? `<h4>${e2(v.subTitle)}</h4>` : '<h4 class="ph">서브 메인타이틀</h4>'}<div class="bs-5g">${(v.sub5 || []).map((x) => `<div>${thumb(x.img, '', '232×166')}<div class="tx">${ph(x.text, '텍스트')}</div></div>`).join('')}</div></div>`;
+  function brandPaint(v) {
+    const c = /^#[\da-f]{6}$/i.test(v.brandColor || '') && v.colorMode !== '사용 안 함' ? v.brandColor : '';
+    return { color: c, ink: c && v.brandInk !== '검정' ? '#fff' : '#1c1c1c' };
+  }
+  function bsHome(v) {
+    const logo = safeUrl(v.logo?.src);
+    return `<div class="bs-home">${logo ? `<img src="${logo}" alt="">` : v.brandName ? `<span class="bn">${e2(v.brandName)}</span>` : ''}<span class="sl">${e2(String(v.slogan || '').trim() || '홈페이지')}</span>${adMark}</div>
+      ${v.newsPrefix && v.newsPrefix !== '사용 안 함' ? `<div class="bs-news"><span class="promo-ic" aria-hidden="true"></span><b class="pf">${e2(v.newsPrefix)}</b><span class="bs-news-t">${ph(v.newsText, '브랜드소식')}</span><span class="chev" aria-hidden="true">›</span></div>` : ''}`;
+  }
+  const legal = (v) => String(v.legal || '').trim() ? `<div class="bs-legal">ⓘ ${e2(v.legal)}</div>` : '';
+  const altImg = (x, alt) => (alt ? x.imgAlt : null) || x.img;
+  function tabBar(items, active) {
+    return `<div class="bs-tabs" aria-label="서브 콘텐츠 탭">${items.map((x, i) => `<button type="button" data-bs-nav="tab" data-index="${i}" aria-pressed="${i === active}" class="${i === active ? 'on' : ''}">${ph(x.name, `탭 ${i+1}`)}</button>`).join('')}</div>`;
+  }
+  function pcThumbs(type, v, view, caption) {
+    const h = caption ? `<h4>${ph(v.subTitle, '서브 메인타이틀')}</h4>` : '';
+    if (type === '2구 섬네일') return `<div class="bs-sub">${h}<div class="bs-2g">${(v.sub2 || []).map(x => `<div>${thumb(altImg(x, view.thumb), '', '222×222')}<div class="bs-gtext"><div class="hl">${ph(x.sub, '서브타이틀')}</div><div class="t2">${ph(x.title, '타이틀')}</div><div class="d2">${ph(x.desc1, '설명 1줄')}</div><div class="d2">${ph(x.desc2, '설명 2줄')}</div></div></div>`).join('')}</div></div>`;
+    if (type === '5구 섬네일') return `<div class="bs-sub">${h}<div class="bs-5g">${(v.sub5 || []).map(x => `<div>${thumb(altImg(x, view.thumb), '', '232×166')}<div class="tx">${ph(x.text, '텍스트')}</div></div>`).join('')}</div></div>`;
     return '';
   }
-  function moSub(v, premium) {
-    const bc = premium ? v.brandColor || '#0c43b7' : '';
-    if (v.subType === '3구 섬네일') return `<div class="mo-3">${(v.thumbs3 || []).map((x) => `<div>${thumb(x.img, '', '240×240')}<div class="tx">${ph(x.text, '텍스트')}</div></div>`).join('')}</div>`;
-    if (v.subType === '탭') { const t = (v.tabs || [])[0] || {}; return `<div class="mo-tabs">${(v.tabs || []).map((x, i) => `<span class="${i ? '' : 'on'}">${ph(x.name, '탭 ' + (i + 1))}</span>`).join('')}</div><div class="mo-3">${[1, 2, 3].map((i) => `<div>${thumb(t['img' + i], '', '240×240')}<div class="tx">${ph(t['text' + i], '텍스트')}</div></div>`).join('')}</div>`; }
-    if (v.subType === '버튼') return `<div class="mo-btns ${bc ? 'bc' : ''}">${(v.buttons || []).map((x) => `<span${bc ? ` style="background:${e2(bc)}"` : ''}>${ph(x.text, '버튼')}</span>`).join('')}</div>`;
-    if (v.subType === '플리킹') return `<div class="mo-fl">${(v.flick || []).map((x) => `<div>${thumb(x.img, '', '240×240')}<div class="tx">${ph(x.text, '텍스트')}</div></div>`).join('')}</div>`;
+  function pcSub(v, view = {}, premium = false) {
+    if (v.subType === '버튼') return `<div class="pc-btns">${(v.buttons || []).map(x => `<span>${ph(x.text, '버튼')}</span>`).join('')}</div>`;
+    if (v.subType === '탭' && v.pcTabs?.length) {
+      const i = modulo(view.tab || 0, v.pcTabs.length), t = v.pcTabs[i];
+      return tabBar(v.pcTabs, i) + pcThumbs(t.layout, t, {}, false);
+    }
+    return pcThumbs(v.subType, v, view, !premium);
+  }
+  const thumbGrid = (items, cls, size, alt = false, badgeText = '') => `<div class="${cls}">${items.map((x, i) => `<div>${thumb(altImg(x, alt), '', size)}${i === 0 && badgeText ? `<span class="combo-badge">${e2(badgeText)}</span>` : ''}<div class="tx">${ph(x.text, '텍스트')}</div></div>`).join('')}</div>`;
+  function moSub(v, view) {
+    if (v.subType === '3구 섬네일') return thumbGrid(v.thumbs3 || [], 'mo-3', '240×240', view.thumb && v.thumbs3.every(x => x.imgAlt?.src));
+    if (v.subType === '탭' && v.tabs?.length) {
+      const i = modulo(view.tab || 0, v.tabs.length), t = v.tabs[i];
+      return tabBar(v.tabs, i) + thumbGrid([1, 2, 3].map(n => ({ img: t['img'+n], text: t['text'+n] })), 'mo-3', '240×240');
+    }
+    if (v.subType === '버튼') return `<div class="mo-btns">${(v.buttons || []).map(x => `<span>${ph(x.text, '버튼')}</span>`).join('')}</div>`;
+    if (v.subType === '플리킹') return thumbGrid(v.flick || [], 'mo-fl mk-scroll', '240×240');
+    if (v.subType === '콤보') return `<div class="mo-combo">${thumbGrid(v.comboCats || [], 'mo-3 combo-cats', '214×120')}${thumbGrid(v.comboItems || [], 'mo-fl combo-items mk-scroll', '256×256', false, v.comboBadge)}<div class="combo-more">더보기 <span aria-hidden="true">›</span></div></div>`;
     return '';
   }
-  function slideHTML(s, n, i, dev) {
-    s = s || {};
-    const t = [s.title1, s.title2].filter((x) => String(x || '').trim());
-    const d = [s.desc1, s.desc2].filter((x) => String(x || '').trim());
-    return `<div class="pm">${thumb(s.img, '', dev === 'pc' ? '1340×600' : '786×496')}<div class="pm-tx"><div class="pm-t">${t.length ? t.map(e2).join('<br>') : '<span class="ph" style="color:#fff">타이틀</span>'}</div>${d.length ? `<div class="pm-d">${d.map(e2).join('<br>')}</div>` : ''}<span class="pm-b" style="color:${e2(M._bc || '#0c43b7')}">${ph(s.button, '버튼')}</span></div>${n > 1 ? `<div class="pm-dots">${Array.from({ length: n }, (_, k) => `<i class="${k === i ? 'on' : ''}"></i>`).join('')}</div>` : ''}</div>`;
+  function slideHTML(v, dev, view) {
+    const slides = v.slides || [], n = slides.length, i = modulo(view.slide || 0, n), s = slides[i] || {};
+    const t = [s.title1, s.title2].filter(x => String(x || '').trim());
+    const d = [s.desc1, s.desc2].filter(x => String(x || '').trim());
+    const { color, ink } = brandPaint(v);
+    const layer = overlay(v) ? `<div class="pm-tx${v.heroInk === '검정' ? ' dark-ink' : ''}"><div class="pm-t">${t.length ? t.map(e2).join('<br>') : '<span class="ph">타이틀</span>'}</div>${d.length ? `<div class="pm-d">${d.map(e2).join('<br>')}</div>` : ''}<span class="pm-b"${i === 0 && color ? ` style="background:${color};color:${ink}"` : ''}>${ph(s.button, '버튼')}</span></div>` : '';
+    const nav = n > 1 ? `<button type="button" class="pm-prev" data-bs-nav="slide" data-index="${modulo(i-1,n)}" aria-label="이전 이미지">‹</button><button type="button" class="pm-next" data-bs-nav="slide" data-index="${modulo(i+1,n)}" aria-label="다음 이미지">›</button><div class="pm-dots">${slides.map((_, k) => `<button type="button" class="${k === i ? 'on' : ''}" data-bs-nav="slide" data-index="${k}" aria-label="이미지 ${k+1}/${n}" aria-pressed="${k === i}"><i></i></button>`).join('')}</div>` : '';
+    return `<div class="pm">${thumb(s.img, '', dev === 'pc' ? '1340×600' : '786×496')}${layer}${nav}</div>`;
   }
-  function bsBlock(tplKey, v) {
-    const dev = TPL[tplKey].dev;
+  function wideHTML(v) {
+    const { color, ink } = brandPaint(v);
+    return `<div class="pm pm-wide">${thumb(v.wideImg, '', '1464×548')}<div class="wide-btns"${color ? ` style="background:${color};color:${ink}"` : ''}>${(v.heroButtons || []).map(x => `<span>${ph(x.text, '버튼')}</span>`).join('<i aria-hidden="true">·</i>')}</div></div>`;
+  }
+  function videoHTML(v, dev) {
+    const { color, ink } = brandPaint(v);
+    const fill = ` style="background:${color || '#0c43b7'};color:${ink}"`;
+    const still = (im, size) => `<div class="bs-still">${thumb(im, '', size)}<span class="bs-play" aria-label="동영상 정지 화면"></span></div>`;
+    if (dev === 'mo' && v.videoType === '오토플레이') return `<div class="bs-auto pm"${fill}>${thumb(v.videoBg, '', '786×443')}<div class="bs-auto-still">${still(v.autoPoster, '378×213')}<div class="bs-auto-label"${fill}>전체 영상 보기</div></div></div>`;
+    return `<div class="bs-video"${fill}><div class="bs-banner">${thumb(v.videoBanner, '', dev === 'pc' ? '1340×200' : '786×184')}${dev === 'pc' ? `<span class="pm-b">${ph(v.videoButton, '버튼')}</span>` : ''}</div>${still(v.poster, dev === 'pc' ? '1264×712' : '754×424')}</div>`;
+  }
+  const listingIcons = {
+    '전화': '<path d="M22 17v3a2 2 0 0 1-2 2C10 21 3 14 2 4a2 2 0 0 1 2-2h3l2 6-2 2c1 3 4 6 7 7l2-2z" fill="currentColor" stroke="none"/>',
+    '계산기': '<rect x="4" y="2" width="16" height="20" rx="2"/><path d="M7 6h10M8 11h2m-1-1v2m5-1h2m-8 6 2-2m0 2-2-2m6 0h2m-2 2h2"/>',
+    '상세': '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 8h10M7 12h10m-10 4h7"/>',
+    '이벤트': '<path d="M4 11V5h16v6zm1 0v10h14V11M12 5v16M12 5c-7 0-5-6-2-3zm0 0c7 0 5-6 2-3z"/>',
+  };
+  function listingIcon(label) {
+    if (!listingIcons[label]) label = '상세';
+    return `<span class="mo-ic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">${listingIcons[label]}</svg>${label}</span>`;
+  }
+  function bsBlock(tplKey, saved, view = {}) {
+    const tpl = TPL[tplKey], dev = tpl.dev, v = bsValues(tplKey, saved);
     if (tplKey === 'pc_light') {
-      return `<div class="bs">${bsHome(v, dev)}<div class="bs-main"><div class="th bs-mi"${bg(v.mainImg)}>${v.mainImg?.src ? '' : '472×472'}${v.imgText ? `<div class="it ${v.imgTextColor === '검정' ? 'k' : 'w'}">${e2(v.imgText)}</div>` : ''}</div>
+      return `<div class="bs">${bsHome(v)}<div class="bs-main"><div class="th bs-mi"${bg(v.mainImg)}>${v.mainImg?.src ? '' : '472×472'}${v.imgText ? `<div class="it ${v.imgTextColor === '검정' ? 'k' : 'w'}">${e2(v.imgText)}</div>` : ''}</div>
         <div class="bs-r"><div class="bs-t">${ph(v.title, '타이틀 (18자)')}</div><div class="bs-d">${ph(v.desc1, '설명 1줄 (23자)')}<br>${ph(v.desc2, '설명 2줄 (23자)')}</div>
-        <div class="bs-sl">${(v.sublinks || []).map((x) => `<span>${ph(x.text, '서브링크')}</span>`).join('')}</div>
-        <div class="bs-th">${(v.thumbs || []).map((x) => `<div>${thumb(x.img, '', '232×152')}<div class="tx">${ph(x.text, '텍스트')}</div></div>`).join('')}</div></div></div>${pcSub(v)}${legal(v)}</div>`;
+        <div class="bs-sl mk-scroll">${(v.sublinks || []).map(x => `<span>${ph(x.text, '서브링크')}</span>`).join('')}</div>
+        ${thumbGrid(v.thumbs, 'bs-th', '232×152')}</div></div>${pcSub(v, view)}${legal(v)}</div>`;
     }
     if (tplKey === 'mo_light') {
       const main = v.mainType === '리스팅'
-        ? `<div class="mo-list"><div class="mo-r"><div class="mo-t">${ph(v.ltitle, '타이틀 (30자)')}</div><div class="mo-d">${ph(v.ldesc1, '설명 1줄')}</div><div class="mo-d">${ph(v.ldesc2, '설명 2줄')}</div></div><span class="mo-ic">${e2(v.lbtn || '상세')}</span></div>`
+        ? `<div class="mo-list"><div class="mo-r"><div class="mo-t">${ph(v.ltitle, '타이틀 (30자)')}</div><div class="mo-d">${ph(v.ldesc1, '설명 1줄')}</div><div class="mo-d">${ph(v.ldesc2, '설명 2줄')}</div></div>${listingIcon(v.lbtn)}</div>`
         : `<div class="mo-main">${thumb(v.mainImg, 'mo-mi', '208×208')}<div class="mo-r"><div class="mo-sub">${ph(v.sub, '서브타이틀')}</div><div class="mo-t">${ph(v.main, '메인타이틀 (14자)')}</div><div class="mo-d">${ph(v.desc1, '설명 1줄')}</div><div class="mo-d">${ph(v.desc2, '설명 2줄')}</div></div></div>`;
-      return `<div class="bs">${bsHome(v, dev)}${main}${moSub(v, false)}${legal(v)}</div>`;
+      return `<div class="bs">${bsHome(v)}${main}${moSub(v, view)}${legal(v)}</div>`;
     }
-    M._bc = v.brandColor;
-    const slides = v.slides || [];
-    if (tplKey === 'pc_premium') {
-      const btns = v.subType === '버튼' ? `<div class="pc-btns">${(v.buttons || []).map((x) => `<span style="background:${e2(v.brandColor || '#0c43b7')}">${ph(x.text, '버튼')}</span>`).join('')}</div>` : pcSub(v);
-      return `<div class="bs">${bsHome(v, dev)}${slideHTML(slides[0], slides.length, 0, 'pc')}${btns}${legal(v)}</div>`;
-    }
-    return `<div class="bs">${bsHome(v, dev)}${slideHTML(slides[0], slides.length, 0, 'mo')}<div style="background:${e2(v.brandColor || '#0c43b7')}14">${moSub(v, true)}</div>${legal(v)}</div>`;
+    const { color, ink } = brandPaint(v);
+    const main = tpl.video ? videoHTML(v, dev) : tplKey === 'mo_wide' ? wideHTML(v) : slideHTML(v, dev, view);
+    const sub = dev === 'pc' ? pcSub(v, view, true) : moSub(v, view);
+    return `<div class="bs">${bsHome(v)}${main}<div class="bs-prem${color ? ' colored' : ''}"${color ? ` style="--bs-bc:${color};--bs-ink:${ink}"` : ''}>${sub}</div>${legal(v)}</div>`;
+  }
+  function thumbToggle(g) {
+    const v = g.v;
+    const items = v.subType === '2구 섬네일' ? v.sub2 : v.subType === '5구 섬네일' ? v.sub5 : v.subType === '3구 섬네일' ? v.thumbs3 : null;
+    if (!items?.length || !(v.subType === '3구 섬네일' ? items.every(x => x.imgAlt?.src) : items.some(x => x.imgAlt?.src))) return '';
+    const i = bsView(g).thumb;
+    return `<button class="btn sm" type="button" data-bs-nav="thumb" data-index="${i ? 0 : 1}">섬네일 ${i ? '원본' : '전환'} 보기</button>`;
+  }
+  function bindBSNav(root, g, redraw) {
+    root.querySelectorAll('button[data-bs-nav]').forEach(b => b.onclick = () => {
+      const { bsNav: kind, index } = b.dataset;
+      bsView(g)[kind] = +index;
+      redraw();
+      const next = root.querySelector(`button[data-bs-nav="${kind}"][data-index="${index}"][aria-pressed="true"]`) || root.querySelector(`button[data-bs-nav="${kind}"]`);
+      next?.focus({ preventScroll: true });
+    });
   }
 
-  // 내 파워링크 광고 → 렌더용 (반응형은 M.combo로 조합을 바꿔 봄)
+  // 내 소재 미리보기는 예시 조합이에요. 광고 순위/성과에 따른 실제 선택을 예측하지 않아요.
   function rnd(seed) { let s = (seed * 9301 + 49297) % 233280 || 7; return () => ((s = (s * 9301 + 49297) % 233280) / 233280); }
   function shuffle(a, r) { a = [...a]; for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
-  function myAd(g, ad) {
+  function myAd(g, ad, { dev = 'pc', combo = M.combo, baseOnly = false } = {}) {
     if (!ad) return null;
-    const on = (k) => g.ext.filter((x) => x.on && x.kind === k);
-    const r = rnd(M.combo + 1);
+    const on = (k) => baseOnly ? [] : g.ext.filter(x => x.on && x.kind === k);
+    const get = (k, i = combo) => cycle(on(k), i);
+    const r = rnd(combo + 1);
     let titles, desc;
     if (ad.type === 'resp') {
-      const ts = ad.titles.filter((t) => t.trim()), ds = ad.descs.filter((t) => t.trim());
-      titles = M.combo ? shuffle(ts, r).slice(0, 3) : ts.slice(0, 3);
-      desc = (M.combo ? shuffle(ds, r) : ds).slice(0, 2).join(' ');
+      const ts = ad.titles.filter(t => t.trim()), ds = ad.descs.filter(t => t.trim());
+      titles = (combo ? shuffle(ts, r) : ts).slice(0, 3);
+      desc = (combo ? shuffle(ds, r) : ds).slice(0, 2).join(' ');
     } else {
-      titles = [ad.titles[0] || ''];
-      const at = on('addtitle'); if (at.length) titles.push(at[M.combo % at.length].text);
-      desc = ad.descs[0] || '';
-      const adx = on('adddesc'); if (adx.length) desc += ' ' + adx[M.combo % adx.length].text;
+      const at = get('addtitle'), adx = get('adddesc');
+      titles = [ad.titles[0] || '', ...(at ? [at.text] : [])];
+      desc = [ad.descs[0], adx?.text].filter(Boolean).join(' ');
     }
-    const pr = on('promo'), sl = on('sublink'), isl = on('imgsub'), pi = on('plimg');
-    const p = pr.length ? pr[M.combo % pr.length] : null;
-    return {
-      site: ad.site, url: ad.dispUrl, fav: ad.favicon?.src, titles, desc, mine: true,
-      promo: p ? { prefix: p.prefix && p.prefix !== '없음' ? p.prefix : '', text: p.text } : null,
-      sublinks: sl.length ? sl[0].links.map((l) => l.name) : [],
-      isubs: isl.length ? isl[0].links.map((l) => ({ name: l.name, img: l.img?.src })) : null,
-      image: pi.length ? pi[M.combo % pi.length].img?.src || '' : null,
-    };
+    const promo = get('promo'), sl = get('sublink');
+    // 함께 노출될 수 없는 두 이미지 유형은 번갈아 확인할 수 있게 해요.
+    const media = cycle([...on('imgsub'), ...on('plimg')], combo);
+    const image = media?.kind === 'plimg' ? media.img?.src || '' : null;
+    const isubs = media?.kind === 'imgsub' ? media.links.map(l => ({ name: l.name, img: l.img?.src })) : null;
+    const actions = (dev === 'mo' ? (image != null ? ['reserve', 'talk'] : ['phone', 'reserve', 'calc', 'talk']) : ['talk']).flatMap(k => get(k) ? [{ kind: k, label: EXT[k].action }] : []);
+    return { site: ad.site, url: ad.dispUrl, fav: ad.favicon?.src, titles, desc, mine: true,
+      promo: promo ? { prefix: promo.prefix && promo.prefix !== '없음' ? promo.prefix : '', text: promo.text } : null,
+      sublinks: sl?.links.map(l => l.name) || [], isubs, image, actions };
   }
   const compAd = (a) => ({ site: a.site, url: a.url, titles: a.titles, desc: a.desc, promo: a.promo, sublinks: a.sublinks, isubs: null, image: null });
 
   // ---------------------------------------------------------------- 저장 (PNG · HTML)
+  function freezeFrame(el) {
+    const frame = el.cloneNode(true);
+    // 저장물은 선택한 화면 한 장: 스크롤 위치는 보존하고 조작 버튼은 정적인 모양으로 바꿔요.
+    const scrollers = frame.querySelectorAll('.mk-scroll');
+    el.querySelectorAll('.mk-scroll').forEach((x, i) => {
+      if (x.scrollLeft) scrollers[i].style.setProperty('--mock-shift', `${-x.scrollLeft}px`);
+    });
+    frame.querySelectorAll('button[data-bs-nav]').forEach(btn => {
+      const label = document.createElement('span');
+      label.className = btn.className;
+      label.innerHTML = btn.innerHTML;
+      btn.replaceWith(label);
+    });
+    return frame;
+  }
   async function toPng(el, name) {
     const w = el.offsetWidth, h = el.offsetHeight;
+    if (!w || !h) throw new Error('미리보기를 먼저 열어 주세요');
     const wrap = document.createElement('div');
     const s = document.createElement('style'); s.textContent = MOCK_CSS; wrap.appendChild(s);
-    wrap.appendChild(el.cloneNode(true));
+    wrap.appendChild(freezeFrame(el));
     const xml = new XMLSerializer().serializeToString(wrap);
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><foreignObject x="0" y="0" width="100%" height="100%">${xml}</foreignObject></svg>`;
     const img = new Image();
@@ -466,12 +701,15 @@ function safeUrl(u) { u = String(u || '').trim(); if (!/^(data:image\/|https?:\/
     await img.decode();
     const k = 2;
     const cv = document.createElement('canvas'); cv.width = w * k; cv.height = h * k;
-    const c2 = cv.getContext('2d'); c2.scale(k, k); c2.drawImage(img, 0, 0);
-    const blob = await new Promise((res) => cv.toBlob(res, 'image/png'));
+    const c2 = cv.getContext('2d');
+    if (!c2) throw new Error('브라우저가 이미지를 그릴 수 없어요');
+    c2.scale(k, k); c2.drawImage(img, 0, 0);
+    const blob = await new Promise(res => cv.toBlob(res, 'image/png'));
+    if (!blob?.size) throw new Error('이미지 용량이 너무 커요');
     dl(blob, name + '.png');
   }
   function toHtml(el, name) {
-    const html = `<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>${e2(name)}</title><style>body{margin:0;padding:20px;background:#e9ebef}${MOCK_CSS}</style></head><body>${el.outerHTML}<p style="font:12px sans-serif;color:#888">네이버 광고 목업 (근사치) · ${new Date().toLocaleString('ko-KR')}</p></body></html>`;
+    const html = `<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${e2(name)}</title><style>body{margin:0;padding:20px;background:#e9ebef}${MOCK_CSS}</style></head><body>${freezeFrame(el).outerHTML}<p style="font:12px sans-serif;color:#666">네이버 광고 목업 (노출 예시) · ${new Date().toLocaleString('ko-KR')}</p></body></html>`;
     dl(new Blob([html], { type: 'text/html;charset=utf-8' }), name + '.html');
   }
   function dl(blob, name) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name.replace(/[\\/:*?"<>|]/g, ''); document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 3000); }
@@ -489,7 +727,7 @@ function safeUrl(u) { u = String(u || '').trim(); if (!/^(data:image\/|https?:\/
           const cv = document.createElement('canvas'); cv.width = Math.round(w * k); cv.height = Math.round(h * k);
           cv.getContext('2d').drawImage(im, 0, 0, cv.width, cv.height);
           const png = /png|gif|webp/.test(file.type);
-          res({ src: k === 1 && file.size < 900e3 ? fr.result : cv.toDataURL(png ? 'image/png' : 'image/jpeg', 0.88), w, h, name: file.name.slice(0, 60) });
+          res({ src: k === 1 && file.size < 900e3 ? fr.result : cv.toDataURL(png ? 'image/png' : 'image/jpeg', 0.88), w, h, name: file.name.slice(0, 60), bytes: file.size, mime: file.type });
         };
         im.onerror = () => rej(new Error('이미지를 읽지 못했어요'));
         im.src = fr.result;
@@ -546,7 +784,9 @@ function safeUrl(u) { u = String(u || '').trim(); if (!/^(data:image\/|https?:\/
     if (a === 'rename') { const v = await uiPrompt('캠페인 이름', { value: d.name, max: 60 }); if (v) { d.name = v; save(); draw(); } }
     if (a === 'del') {
       if (!await uiConfirm(`'${d.name}' 캠페인을 삭제할까요? 광고그룹 ${d.groups.length}개와 소재·이미지가 같이 지워져요.`)) return;
-      try { await api({ delete: d.id }); } catch {}
+      const q = saveQueue.get(d.id);
+      if (q) { clearTimeout(q.timer); q.timer = null; await q.pending; saveQueue.delete(d.id); }
+      try { await api({ delete: d.id }); } catch (err) { toast('캠페인을 삭제하지 못했어요: ' + err.message, 'err'); return; }
       H.list = H.list.filter((m) => m.id !== d.id); H.cache.delete(d.id); H.cur = null; M.group = null;
       draw();
     }
@@ -567,7 +807,7 @@ function safeUrl(u) { u = String(u || '').trim(); if (!/^(data:image\/|https?:\/
       body.innerHTML = `<div class="sec"><h2>광고 목업 <span class="muted" style="font-size:13px;font-weight:500">네이버 광고주센터처럼 캠페인 › 광고그룹 › 소재를 만들고, 검색 결과 모양으로 미리 봐요</span></h2>
 ${window.WorkTitle.field('mkTitle')}
         <div class="mk-start"><button class="mk-big" data-new="pl"><b>파워링크 캠페인</b><span>제목·설명 소재, 확장 소재(추가제목·홍보문구·서브링크·이미지), 지금 노출 중인 경쟁 광고 사이에서 보기</span></button>
-        <button class="mk-big" data-new="bs"><b>브랜드검색 캠페인</b><span>PC 라이트형 · PC 프리미엄형 · 모바일 라이트형 · 모바일 스토리 템플릿, 이미지 규격 검사</span></button></div>
+        <button class="mk-big" data-new="bs"><b>브랜드검색 캠페인</b><span>PC·모바일 라이트형과 프리미엄형 · 이미지/동영상(정지 화면), 이미지 규격 검사</span></button></div>
         <div class="muted" style="margin-top:12px">AI 카피 생성기의 카피를 [목업]으로 바로 넣을 수도 있어요. 모양은 실제 네이버 화면을 재서 맞춘 근사치예요.</div></div>`;
       $$('[data-new]', body).forEach((b) => (b.onclick = () => {
         $$('[data-new]', body).forEach(btn => { btn.disabled = true; });
@@ -675,9 +915,9 @@ ${window.WorkTitle.field('mkTitle')}
       <div class="mk-f row">${a.tags.map((t, i) => `<input class="inp" data-tag="${i}" value="${e2(t)}" maxlength="10" placeholder="태그 ${i + 1}">`).join('')}</div>
       <div class="mk-sub">파비콘 <span class="muted">선택</span></div>
       ${imgPick(a.favicon, 'fav')}
-    </div><div class="mk-live"><div class="mk-live-h">미리보기 <span class="muted">PC · 확장 소재 포함</span></div><div id="mkLive"></div><div id="mkLiveIss"></div></div></div>`;
+    </div><div class="mk-live"><div class="mk-live-h">미리보기 <span class="muted">확장 소재 포함</span> ${deviceBtns(M.device)}</div><div id="mkLive"></div><div id="mkLiveIss"></div></div></div>`;
     const live = () => {
-      $('#mkLive').innerHTML = `<div class="nvm mini">${plItem(myAd(g, a), g.keyword, 'pc')}</div>`;
+      $('#mkLive').innerHTML = editorPL(g, a);
       $('#mkLiveIss').innerHTML = issList(checkAd(a));
       const tr = $(`tr[data-ad="${a.id}"]`);
       if (tr) { tr.querySelector('.mk-sum').innerHTML = `<b>${e2(a.site || '(사이트 이름)')}</b> <span class="mk-blue">${e2(a.titles.filter(Boolean).join(' · ') || '(제목)')}</span><div class="muted">${e2(a.descs.filter(Boolean).join(' / ') || '(설명)')}</div>`; tr.children[4].innerHTML = badge(checkAd(a)); }
@@ -697,6 +937,7 @@ ${window.WorkTitle.field('mkTitle')}
     $('#mkDAdd') && ($('#mkDAdd').onclick = () => { a.descs.push(''); save(); drawTab(); });
     $$('[data-tdel]', box).forEach((b) => (b.onclick = () => { a.titles.splice(+b.dataset.tdel, 1); save(); drawTab(); }));
     $$('[data-ddel]', box).forEach((b) => (b.onclick = () => { a.descs.splice(+b.dataset.ddel, 1); save(); drawTab(); }));
+    bindPLDevices(box);
     bindImg(box, (k, im) => { if (k === 'fav') { a.favicon = im; save(); drawTab(); } });
     live();
   }
@@ -715,8 +956,10 @@ ${window.WorkTitle.field('mkTitle')}
     box.innerHTML = `<div class="mk-edit"><div class="mk-form">
       ${kinds.map((k) => { const sp = EXT[k]; const list = g.ext.filter((x) => x.kind === k); return `<div class="card mk-ext"><h3>${sp.name} <span class="muted">${list.length}/${sp.limit} · ${e2(sp.note)}</span><button class="btn sm" data-add="${k}" ${list.length >= sp.limit ? 'disabled' : ''}>+ 추가</button></h3>
         ${list.map((x) => extRow(x, g)).join('') || '<div class="muted">없음</div>'}</div>`; }).join('')}
-      </div><div class="mk-live"><div class="mk-live-h">미리보기 <span class="muted">첫 번째 켜진 소재 기준 · PC</span></div><div id="mkLive"></div></div></div>`;
-    const live = () => { const ad = g.ads.find((a) => a.on) || g.ads[0]; $('#mkLive').innerHTML = ad ? `<div class="nvm mini">${plItem(myAd(g, ad), g.keyword, 'pc')}</div>${ad.type === 'resp' && g.ext.some((x) => x.on && (x.kind === 'addtitle' || x.kind === 'adddesc')) ? '<div class="muted" style="margin-top:6px">반응형 소재라 추가제목·추가설명은 안 보여요</div>' : ''}` : '<div class="muted">소재를 먼저 만들어 주세요</div>'; refreshHeadBadge(); };
+      </div><div class="mk-live"><div class="mk-live-h">미리보기 <span class="muted">첫 번째 켜진 소재 기준</span> ${deviceBtns(M.device)} <button type="button" class="btn sm" id="mkExtCombo">다른 조합</button></div><div id="mkLive"></div></div></div>`;
+    const live = () => { const ad = g.ads.find((a) => a.on) || g.ads[0]; $('#mkLive').innerHTML = ad ? `${editorPL(g, ad)}${ad.type === 'resp' && g.ext.some((x) => x.on && (x.kind === 'addtitle' || x.kind === 'adddesc')) ? '<div class="muted" style="margin-top:6px">반응형 소재라 추가제목·추가설명은 안 보여요</div>' : ''}` : '<div class="muted">소재를 먼저 만들어 주세요</div>'; refreshHeadBadge(); };
+    bindPLDevices(box);
+    $('#mkExtCombo').onclick = () => { M.combo++; live(); };
     $$('[data-add]', box).forEach((b) => (b.onclick = () => { g.ext.push(newExt(b.dataset.add)); save(); drawTab(); }));
     $$('.mk-xrow', box).forEach((row) => {
       const x = g.ext.find((y) => y.id === row.dataset.x);
@@ -736,32 +979,30 @@ ${window.WorkTitle.field('mkTitle')}
     const sp = EXT[x.kind];
     let f = '';
     if (x.kind === 'addtitle' || x.kind === 'adddesc') f = `<div class="mk-f row"><input class="inp" data-xt value="${e2(x.text)}" maxlength="80" placeholder="${sp.name}">${sp.max ? cnt(x.text, sp.max) : ''}</div>`;
-    if (x.kind === 'promo') f = `<div class="mk-f row"><select class="hsel" data-xp>${S.PROMO_PREFIX.map((o) => `<option ${o === x.prefix ? 'selected' : ''}>${o}</option>`).join('')}</select><input class="inp" data-xt value="${e2(x.text)}" maxlength="30" placeholder="홍보문구">${cnt(x.text, 14)}</div>`;
-    if (sp.links) f = x.links.map((l, i) => `<div class="mk-f row">${sp.img ? imgPick(l.img, 'l' + i) : ''}<input class="inp" data-ln="${i}" value="${e2(l.name)}" maxlength="12" placeholder="이름 ${i + 1}">${cnt(l.name, sp.max)}${x.links.length > sp.links[0] ? `<button class="btn sm" data-ldel="${i}">×</button>` : ''}</div>`).join('') + (x.links.length < sp.links[1] ? '<button class="btn sm" data-ladd>+ 링크</button>' : '');
-    if (x.kind === 'plimg') f = imgPick(x.img, 'main', '정사각형에 가까운 이미지');
+    if (x.kind === 'promo') f = `<div class="mk-f row"><select class="hsel" data-xp>${[...new Set([...S.PROMO_PREFIX, '사은품', x.prefix].filter(Boolean))].map((o) => `<option ${o === x.prefix ? 'selected' : ''}>${e2(o)}</option>`).join('')}</select><input class="inp" data-xt value="${e2(x.text)}" maxlength="30" placeholder="홍보문구">${cnt(x.text, 14)}</div>`;
+    if (sp.links) f = x.links.map((l, i) => `<div class="mk-f row">${x.kind === 'imgsub' ? imgPick(l.img, 'l' + i, '214×214px 기준') : ''}<input class="inp" data-ln="${i}" value="${e2(l.name)}" maxlength="12" placeholder="이름 ${i + 1}">${cnt(l.name, sp.max)}${x.links.length > sp.links[0] ? `<button class="btn sm" data-ldel="${i}">×</button>` : ''}</div>`).join('') + (x.links.length < sp.links[1] ? '<button class="btn sm" data-ladd>+ 링크</button>' : '');
+    if (x.kind === 'plimg') f = imgPick(x.img, 'main', '정사각형 이미지');
+    if (sp.action) f = `<div class="muted mk-note">미리보기 버튼: ${e2(sp.action)} · 실제 서비스에는 연결하지 않아요.</div>`;
     return `<div class="mk-xrow" data-x="${x.id}"><div class="mk-xh"><label class="mk-tg"><input type="checkbox" data-xon ${x.on ? 'checked' : ''}><span>ON</span></label><span class="cp-sp"></span><button class="btn sm" data-xdel>삭제</button></div>${f}<div class="mk-xiss">${issList(checkExt(x, g))}</div></div>`;
   }
 
   // ---------------------------------------------------------------- 브랜드검색 소재 (템플릿 폼)
   function drawBS(box, g) {
+    g.v = bsValues(g.tpl, g.v);
     const tpl = TPL[g.tpl];
-    box.innerHTML = `<div class="mk-tools"><span class="muted">템플릿</span><div class="seg" id="mkTpl">${Object.entries(TPL).map(([k, t]) => `<button data-tpl="${k}" class="${g.tpl === k ? 'on' : ''}">${e2(t.name)}</button>`).join('')}</div><span class="muted">규격 출처 ${e2(tpl.src)}</span></div>
+    box.innerHTML = `<div class="mk-tools"><label>템플릿 <select class="hsel" id="mkTpl">${['pc','mo'].map(dev => `<optgroup label="${dev === 'pc' ? 'PC' : '모바일'}">${Object.entries(TPL).filter(([,t]) => t.dev === dev).map(([k,t]) => `<option value="${k}" ${g.tpl === k ? 'selected' : ''}>${e2(t.name)}${t.video ? ' (정지 화면)' : ''}</option>`).join('')}</optgroup>`).join('')}</select></label>
+      <span class="muted">네이버 가이드 ${tpl.src.map(n => `<a href="https://ads.naver.com/adguide/${n}" target="_blank" rel="noopener noreferrer">${n}</a>`).join(' · ')}</span></div>
+      <div class="muted mk-pv-note">템플릿을 바꿔도 이전 문구와 이미지는 이 광고그룹에 남아요. 홈링크·브랜드소식·법적고지는 공통이에요.${tpl.video ? ' 동영상 재생 없이 배너·스틸이미지로 미리 봐요.' : ''}</div>
       <div class="mk-edit"><div class="mk-form card" id="mkBSForm">${formHTML(tpl.fields, g.v, '', g.v)}</div>
       <div class="mk-live"><div class="mk-live-h">미리보기 <span class="muted">${tpl.dev === 'pc' ? 'PC' : '모바일'}</span></div><div id="mkLive"></div><div id="mkLiveIss"></div></div></div>`;
-    $$('[data-tpl]', box).forEach((b) => (b.onclick = async () => {
-      const nt = b.dataset.tpl;
-      if (nt === g.tpl) return;
-      if (!await uiConfirm(`템플릿을 '${TPL[nt].name}'(으)로 바꿀까요? 홈링크·브랜드소식·법적고지와 이름이 같은 칸은 그대로 옮기고, 나머지는 새 템플릿 기본값이 돼요.`, { ok: '바꾸기' })) return;
-      const nv = defaults(TPL[nt].fields);
-      for (const k of Object.keys(nv)) if (g.v[k] !== undefined && (Array.isArray(nv[k]) === Array.isArray(g.v[k])) && !(TPL[nt].fields.find((f) => f.key === k)?.t === 'sel' && !TPL[nt].fields.find((f) => f.key === k).options.includes(g.v[k]))) nv[k] = g.v[k];
-      g.tpl = nt; g.v = nv; save(); drawTab();
-    }));
+    $('#mkTpl').onchange = e => { setBSTemplate(g, e.target.value); save(); drawTab(); };
     bindForm($('#mkBSForm'), g);
     liveBS(g);
   }
   function liveBS(g) {
-    const tpl = TPL[g.tpl];
-    $('#mkLive').innerHTML = `<div class="nvm ${tpl.dev === 'mo' ? 'mo' : ''}" style="${tpl.dev === 'pc' ? 'width:720px;zoom:.78' : ''}">${bsBlock(g.tpl, g.v)}</div>`;
+    const tpl = TPL[g.tpl], el = $('#mkLive');
+    el.innerHTML = `${thumbToggle(g)}<div class="${previewClass(tpl.dev)}"${tpl.dev === 'pc' ? ' style="zoom:.76"' : ''}>${bsBlock(g.tpl, g.v, bsView(g))}</div>`;
+    bindBSNav(el, g, () => liveBS(g));
     $('#mkLiveIss').innerHTML = issList(checkBS(g));
     refreshHeadBadge();
   }
@@ -769,7 +1010,7 @@ ${window.WorkTitle.field('mkTitle')}
   function setP(obj, p, val) { const ks = p.split('.'); const last = ks.pop(); const o = ks.reduce((x, k) => x[k], obj); o[last] = val; }
   function formHTML(fields, obj, prefix, root, lc) {
     return fields.map((f) => {
-      if (f.when && !f.when(root)) return '';
+      if (!visible(f, root, obj)) return '';
       const p = prefix + (f.key || '');
       if (f.t === 'sec') return `<div class="mk-sec">${e2(f.label)}</div>`;
       const note = f.note ? `<div class="muted mk-note">${e2(f.note)}</div>` : '';
@@ -781,7 +1022,7 @@ ${window.WorkTitle.field('mkTitle')}
       if (f.t === 'list') {
         const arr = obj[f.key] || [];
         return `<div class="mk-list"><div class="mk-list-h">${e2(f.label)} <span class="muted">${arr.length}개 · ${f.min === f.max ? f.min + '개' : f.min + '~' + f.max + '개'}${f.maxBy ? ' · 개수에 따라 글자 수가 달라요' : ''}</span>${arr.length < f.max ? `<button class="btn sm" data-ladd="${p}">+ 추가</button>` : ''}</div>
-          ${arr.map((it, i) => `<div class="mk-li"><div class="mk-li-h">${i + 1}${arr.length > f.min ? `<button class="btn sm" data-ldel="${p}.${i}">×</button>` : ''}</div>${formHTML(f.item, it, `${p}.${i}.`, root, { maxBy: f.maxBy, count: arr.length })}</div>`).join('')}</div>`;
+          ${arr.map((it, i) => `<div class="mk-li"><div class="mk-li-h">${i + 1}${arr.length > f.min ? `<button class="btn sm" data-ldel="${p}.${i}">×</button>` : ''}</div>${formHTML(f.item, it, `${p}.${i}.`, root, { maxBy: f.maxBy, count: arr.length })}</div>`).join('')}</div>${note}`;
       }
       return '';
     }).join('');
@@ -794,7 +1035,7 @@ ${window.WorkTitle.field('mkTitle')}
     return f;
   }
   function bindForm(form, g) {
-    const tpl = TPL[g.tpl];
+    const tplKey = g.tpl, tpl = TPL[tplKey];
     $$('[data-p]', form).forEach((inp) => {
       const ev = inp.tagName === 'SELECT' || inp.type === 'color' ? 'onchange' : 'oninput';
       inp[ev] = () => {
@@ -809,7 +1050,7 @@ ${window.WorkTitle.field('mkTitle')}
     });
     $$('[data-ladd]', form).forEach((b) => (b.onclick = () => { const f = findField(tpl.fields, b.dataset.ladd); getP(g.v, b.dataset.ladd).push(defaults(f.item)); save(); const sy = scrollY; drawTab(); scrollTo(0, sy); }));
     $$('[data-ldel]', form).forEach((b) => (b.onclick = () => { const ks = b.dataset.ldel.split('.'); const i = +ks.pop(); getP(g.v, ks.join('.')).splice(i, 1); save(); const sy = scrollY; drawTab(); scrollTo(0, sy); }));
-    bindImg(form, (p, im) => { setP(g.v, p, im); save(); const sy = scrollY; drawTab(); scrollTo(0, sy); });
+    bindImg(form, (p, im) => { if (g.tpl !== tplKey) return toast('템플릿이 바뀌었어요. 이미지를 넣을 템플릿에서 다시 선택해 주세요.', 'err'); setP(g.v, p, im); save(false, D()?.groups.includes(g) ? D() : null); const sy = scrollY; if (G() === g && M.tab === 'bs') drawTab(); scrollTo(0, sy); });
   }
 
   // ---------------------------------------------------------------- 미리보기 탭
@@ -826,54 +1067,73 @@ ${window.WorkTitle.field('mkTitle')}
     M.compBusy = false;
     if (M.tab === 'pv') drawTab();
   }
+  const deviceBtns = (dev) => `<div class="seg mk-device" aria-label="미리보기 기기"><button type="button" data-dev="pc" class="${dev === 'pc' ? 'on' : ''}" aria-pressed="${dev === 'pc'}">PC</button><button type="button" data-dev="mo" class="${dev === 'mo' ? 'on' : ''}" aria-pressed="${dev === 'mo'}">모바일</button></div>`;
+  const previewClass = (dev) => 'nvm' + (dev === 'mo' ? ' mo' : '');
+  function editorPL(g, ad) {
+    const dev = M.device;
+    return `<div class="${previewClass(dev)}"${dev === 'pc' ? ' style="zoom:.76"' : ''}>${plSection([myAd(g, ad, { dev })], g.keyword, dev)}</div>`;
+  }
+  function bindPLDevices(root) {
+    root.querySelectorAll('[data-dev]').forEach(b => b.onclick = () => { M.device = b.dataset.dev; drawTab(); });
+  }
   function drawPreview(box, g) {
-    const d = D();
-    const kw = g.keyword;
-    const isPL = d.type === 'pl';
-    const dev = isPL ? M.device : TPL[g.tpl].dev;
-    const allAds = isPL ? g.ads.filter(a=>a.on) : [], clean = isPL&&M.cleanPreview;
-    const ads = clean ? allAds.filter(a=>verdict(checkAd(a))[0]==='ok') : allAds;
-    const ext = clean ? g.ext.filter(x=>x.on&&verdict(checkExt(x,g))[0]==='ok') : g.ext;
-    const skipped = clean ? allAds.length-ads.length+g.ext.filter(x=>x.on).length-ext.length : 0;
-    const ad = ads.find((a) => a.id === M.adId) || ads[0];
-    const comp = (M.comp[kw] || []).map(compAd);
-    if (kw && !M.comp[kw] && !M.compBusy && (isPL ? M.showComp : M.below)) setTimeout(() => loadComp(kw), 0);
+    const d = D(), kw = g.keyword, isPL = d.type === 'pl';
+    const dev = isPL ? M.device : TPL[g.tpl].dev, mobile = dev === 'mo', cap = plLimit(dev);
+    const showComp = isPL ? (mobile ? M.showCompMo : M.showComp) : (mobile ? M.belowMo : M.below);
+    const allAds = isPL ? g.ads.filter(a => a.on) : [], clean = isPL && M.cleanPreview;
+    const ads = clean ? allAds.filter(a => verdict(checkAd(a))[0] === 'ok') : allAds;
+    const ext = clean ? g.ext.filter(x => x.on && verdict(checkExt(x, g))[0] === 'ok') : g.ext;
+    const skipped = clean ? allAds.length - ads.length + g.ext.filter(x => x.on).length - ext.length : 0;
+    const ad = ads.find(a => a.id === M.adId) || ads[0];
+    const comp = (M.comp[kw] || []).map(compAd), list = showComp ? comp.slice(0, cap - (ad ? 1 : 0)) : [];
+    if (kw && !M.comp[kw] && !M.compBusy && showComp) setTimeout(() => loadComp(kw), 0);
+    const rankMax = Math.min(list.length + 1, cap), rank = Math.min(M.rank, rankMax);
     let inner;
     if (isPL) {
-      const mine = myAd(clean?{...g,ext}:g, ad);
-      const list = M.showComp ? [...comp] : [];
-      if (mine) list.splice(Math.min(M.rank - 1, list.length), 0, mine);
-      inner = searchBar(kw) + plSection(list.slice(0, M.showComp ? 11 : 1), kw, dev);
+      const mine = myAd(clean ? { ...g, ext } : g, ad, { dev, baseOnly: M.baseOnly });
+      if (mine) list.splice(rank - 1, 0, mine);
+      inner = searchBar(kw) + plSection(list, kw, dev);
     } else {
-      inner = searchBar(kw) + bsBlock(g.tpl, g.v) + (M.below && comp.length ? plSection(comp.slice(0, 5), kw, dev) : '');
+      inner = searchBar(kw) + bsBlock(g.tpl, g.v, bsView(g)) + (showComp && comp.length ? plSection(comp.slice(0, cap), kw, dev) : '');
     }
     box.innerHTML = `<div class="mk-tools mk-pvbar">
-        ${isPL ? `<div class="seg" id="mkDev"><button data-dev="pc" class="${dev === 'pc' ? 'on' : ''}">PC</button><button data-dev="mo" class="${dev === 'mo' ? 'on' : ''}">모바일</button></div>` : `<span class="muted">${dev === 'pc' ? 'PC' : '모바일'} 템플릿</span>`}
-        ${isPL && ads.length > 1 ? `<select class="hsel" id="mkAdSel">${ads.map((a, i) => `<option value="${a.id}" ${a === ad ? 'selected' : ''}>소재 ${i + 1} · ${e2((a.titles[0] || '').slice(0, 16))}</option>`).join('')}</select>` : ''}
-        ${isPL ? `<label>내 광고 순위 <select class="hsel" id="mkRank">${Array.from({ length: Math.min(comp.length + 1, 11) || 1 }, (_, i) => `<option ${i + 1 === M.rank ? 'selected' : ''}>${i + 1}</option>`).join('')}</select></label>
-          <label class="cp-chk"><input type="checkbox" id="mkShowComp" ${M.showComp ? 'checked' : ''}> 경쟁 광고 함께</label>` : `<label class="cp-chk"><input type="checkbox" id="mkBelow" ${M.below ? 'checked' : ''}> 아래에 경쟁 파워링크</label>`}
-        ${isPL ? `<label class="cp-chk"><input type="checkbox" id="mkMark" ${M.mark ? 'checked' : ''}> 내 광고 표시</label>` : ''}
-        ${isPL ? '<button class="btn sm" id="mkCombo" title="반응형은 조합을, 확장 소재가 여러 개면 다른 것을 보여줘요">다른 조합</button>' : ''}
-        <button class="btn sm" id="mkReComp" ${kw ? '' : 'disabled'}>경쟁 광고 다시 읽기</button>
-        ${isPL?`<label class="cp-chk"><input type="checkbox" id="mkClean" ${clean?'checked':''}> 검수 필요 소재 제외</label>`:''}
-        <span class="cp-sp"></span><button class="btn sm" id="mkPng" ${clean&&!ad?'disabled':''}>PNG 저장</button><button class="btn sm" id="mkHtml" ${clean&&!ad?'disabled':''}>HTML 저장</button>
+      ${isPL ? deviceBtns(dev) : `<span class="muted">${e2(TPL[g.tpl].name)}</span>${thumbToggle(g)}`}
+      ${isPL && ads.length > 1 ? `<label>소재 <select class="hsel" id="mkAdSel">${ads.map((a, i) => `<option value="${e2(a.id)}" ${a === ad ? 'selected' : ''}>${i + 1} · ${e2((a.titles[0] || '').slice(0, 16))}</option>`).join('')}</select></label>` : ''}
+      ${isPL ? `<label>내 광고 위치 <select class="hsel" id="mkRank" ${rankMax < 2 ? 'disabled' : ''}>${Array.from({ length: rankMax }, (_, i) => `<option ${i + 1 === rank ? 'selected' : ''}>${i + 1}</option>`).join('')}</select></label>` : ''}
+      <label class="cp-chk"><input type="checkbox" id="${isPL ? 'mkShowComp' : 'mkBelow'}" ${showComp ? 'checked' : ''}> ${isPL ? '경쟁 광고 함께' : '아래에 경쟁 파워링크'}${mobile ? ' (PC 자료)' : ''}</label>
+      ${isPL ? `<label class="cp-chk"><input type="checkbox" id="mkMark" ${M.mark ? 'checked' : ''}> 내 광고 표시</label><label class="cp-chk"><input type="checkbox" id="mkBaseOnly" ${M.baseOnly ? 'checked' : ''}> 기본 소재만</label>${mobile ? `<label class="cp-chk"><input type="checkbox" id="mkMoInline" ${M.mobileInline ? 'checked' : ''}> 사이트·URL 한 줄</label>` : ''}
+        <button class="btn sm" id="mkCombo" ${ad ? '' : 'disabled'} title="등록한 반응형 문구·확장 소재의 다른 예시를 봐요">다른 조합</button>` : ''}
+      <button class="btn sm" id="mkReComp" ${kw && showComp ? '' : 'disabled'}>경쟁 광고 다시 읽기</button>
+      ${isPL ? `<label class="cp-chk"><input type="checkbox" id="mkClean" ${clean ? 'checked' : ''}> 검수 필요 소재 제외</label>` : ''}
+      <span class="cp-sp"></span><button class="btn sm" id="mkPng" ${clean && !ad ? 'disabled' : ''}>PNG 저장</button><button class="btn sm" id="mkHtml" ${clean && !ad ? 'disabled' : ''}>HTML 저장</button>
       </div>
-      <div class="muted" style="margin:0 0 8px">${!kw ? '위 <b>미리보기 키워드</b>를 넣으면 지금 네이버에 노출 중인 경쟁 광고(PC 기준)를 불러와 같이 보여줘요. ' : M.compBusy ? '경쟁 광고를 읽는 중… ' : comp.length ? `'${e2(kw)}' 경쟁 광고 ${comp.length}개 (PC 검색 결과 기준, 이미지는 빼고 보여줘요). ` : ''}모양은 실제 네이버 화면을 재서 맞춘 근사치예요.</div>
-      ${clean?`<p class="muted" role="status">검수 필요 ${skipped}개 제외 · 원본 소재 그대로. ${ad?'파워링크 규격·표현 검사 기준이며 네이버 심사 결과는 아니에요.':'남은 내 광고 소재가 없어 저장할 수 없어요.'}</p>`:''}
-      <div class="mk-stage"><div class="nvm ${dev === 'mo' ? 'mo' : ''}" id="mkFrame">${inner}</div></div>`;
-    const name = `목업_${d.name}_${g.name}_${dev === 'pc' ? 'PC' : '모바일'}`;
-    $('#mkClean') && ($('#mkClean').onchange=e=>{M.cleanPreview=e.target.checked;drawTab();});
-    $('#mkPng').onclick = async () => { try { await toPng($('#mkFrame'), name); } catch (e) { toast('PNG로 저장하지 못했어요: ' + e.message + ' (HTML 저장은 돼요)', 'err'); } };
+      <div class="muted mk-pv-note">${!kw ? '미리보기 키워드를 넣으면 PC 검색 결과의 경쟁 문구를 불러올 수 있어요. ' : showComp && M.compBusy ? '경쟁 광고를 읽는 중… ' : showComp && comp.length ? `‘${e2(kw)}’ 경쟁 문구 ${comp.length}개 (PC 검색 결과 · 이미지 제외). ` : ''}${mobile && showComp ? '모바일 경쟁 순위가 아니라 PC 문구를 모바일 틀에 배치한 예시예요. ' : ''}통합검색 노출 예시예요. ${isPL ? '실제 확장 소재는 기기·순위·광고 성과에 따라 달라요.' : TPL[g.tpl].video ? '동영상 재생 없이 배너와 스틸이미지를 보여줘요.' : '이미지·탭 전환이 있는 경우 현재 선택한 화면을 저장해요.'}</div>
+      ${clean ? `<p class="muted" role="status">검수 필요 ${skipped}개 제외 · 원본 소재 그대로. ${ad ? '네이버 심사 결과는 아니에요.' : '남은 내 소재가 없어 저장할 수 없어요.'}</p>` : ''}
+      <div class="mk-stage"><div class="${previewClass(dev)}" id="mkFrame">${inner}</div></div>`;
+    const name = `목업_${d.name}_${g.name}_${mobile ? '모바일' : 'PC'}`;
+    $('#mkClean') && ($('#mkClean').onchange = e => { M.cleanPreview = e.target.checked; drawTab(); });
+    $('#mkPng').onclick = async (e) => {
+      const btn = e.currentTarget;
+      btn.disabled = true;
+      try { await toPng($('#mkFrame'), name); }
+      catch (err) { toast('PNG로 저장하지 못했어요: ' + err.message + ' (HTML로 저장할 수 있어요)', 'err'); }
+      finally { btn.disabled = false; }
+    };
     $('#mkHtml').onclick = () => toHtml($('#mkFrame'), name);
-    $('#mkMark') && ($('#mkMark').onchange = (e) => { M.mark = e.target.checked; drawTab(); });
     $('#mkReComp').onclick = () => loadComp(kw, true);
     if (isPL) {
-      $$('[data-dev]', box).forEach((b) => (b.onclick = () => { M.device = b.dataset.dev; drawTab(); }));
-      $('#mkRank').onchange = (e) => { M.rank = +e.target.value; drawTab(); };
-      $('#mkShowComp').onchange = (e) => { M.showComp = e.target.checked; drawTab(); };
+      bindPLDevices(box);
+      $('#mkMark').onchange = e => { M.mark = e.target.checked; drawTab(); };
+      $('#mkRank').onchange = e => { M.rank = +e.target.value; drawTab(); };
+      $('#mkShowComp').onchange = e => { M[mobile ? 'showCompMo' : 'showComp'] = e.target.checked; drawTab(); };
+      $('#mkBaseOnly').onchange = e => { M.baseOnly = e.target.checked; drawTab(); };
+      $('#mkMoInline') && ($('#mkMoInline').onchange = e => { M.mobileInline = e.target.checked; drawTab(); });
       $('#mkCombo').onclick = () => { M.combo++; drawTab(); };
-      $('#mkAdSel') && ($('#mkAdSel').onchange = (e) => { M.adId = e.target.value; drawTab(); });
-    } else $('#mkBelow').onchange = (e) => { M.below = e.target.checked; drawTab(); };
+      $('#mkAdSel') && ($('#mkAdSel').onchange = e => { M.adId = e.target.value; drawTab(); });
+    } else {
+      $('#mkBelow').onchange = e => { M[mobile ? 'belowMo' : 'below'] = e.target.checked; drawTab(); };
+      bindBSNav(box, g, drawTab);
+    }
   }
 
   // ---------------------------------------------------------------- 카피 생성기 → 목업
@@ -881,7 +1141,7 @@ ${window.WorkTitle.field('mkTitle')}
     const site = brand.site || brand.name || '';
     const base = { site, url: brand.url || '', titles: [site ? `${site} ${kw}`.trim() : '(기본 제목)'], desc: '(기본 설명)', promo: null, sublinks: [], isubs: null, image: null };
     const pc = (inner) => `<div class="nvm mini">${inner}</div>`;
-    const mo = (inner) => `<div class="nvm mini mo" style="width:390px;padding:6px 0">${inner}</div>`;
+    const mo = (inner) => `<div class="nvm mini mo">${inner}</div>`;
     switch (fmt) {
       case 'pl_ad': return pc(plItem({ ...base, titles: [f.title], desc: f.desc }, kw, 'pc'));
       case 'pl_addtitle': return pc(plItem({ ...base, titles: [...base.titles, f.text] }, kw, 'pc'));
@@ -933,7 +1193,7 @@ ${window.WorkTitle.field('mkTitle')}
         // 다른 템플릿 그룹이면 새 광고그룹을 만들어서 넣음
         g = d.groups.find((x) => x.tpl === want) || (() => { const ng = newGroup('bs', `${TPL[want].name}${kw ? ' · ' + kw : ''}`, want); ng.keyword = kw; d.groups.push(ng); return ng; })();
       }
-      const v = g.v;
+      const v = g.v = bsValues(g.tpl, g.v);
       if (!v.brandName && brand.name) v.brandName = String(brand.name).slice(0, 7);
       const done = new Set();
       for (const it of items) {
