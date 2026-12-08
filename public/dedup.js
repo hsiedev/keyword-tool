@@ -56,7 +56,7 @@
   // ---------------------------------------------------------------- 화면
   function sideHTML(side, title, hint) {
     return `<div class="card"><h3>${title} <span class="muted" id="dc_${side}"></span></h3>
-      <div class="drop" id="dd_${side}">txt · 엑셀(xlsx) · csv 파일을 끌어다 놓거나 <label class="ext" style="cursor:pointer">파일 선택<input type="file" id="df_${side}" accept=".xlsx,.xlsm,.csv,.txt,.tsv,.xls" multiple hidden></label>
+      <div class="drop" id="dd_${side}" data-file-drop>txt · 엑셀(xlsx) · csv 파일을 끌어다 놓거나 <label class="ext" style="cursor:pointer">파일 선택<input type="file" id="df_${side}" accept=".xlsx,.xlsm,.csv,.txt,.tsv,.xls" multiple hidden></label>
         <div class="muted" style="margin-top:4px">${hint}</div></div>
       <div id="dl_${side}"></div>
       ${side === 'old' ? '<div id="dsaved"></div>' : ''}
@@ -97,10 +97,6 @@
 
     for (const side of ['new', 'old']) {
       $('#df_' + side).onchange = (e) => { addFiles(side, [...e.target.files]); e.target.value = ''; };
-      const dz = $('#dd_' + side);
-      dz.ondragover = (e) => { e.preventDefault(); dz.classList.add('over'); };
-      dz.ondragleave = () => dz.classList.remove('over');
-      dz.ondrop = (e) => { e.preventDefault(); dz.classList.remove('over'); addFiles(side, [...e.dataTransfer.files]); };
       $('#dp_' + side).oninput = (e) => { D.sides[side].paste = e.target.value; D.result = null; drawCount(side); drawResult(); };
     }
     for (const k of Object.keys(D.opt)) {

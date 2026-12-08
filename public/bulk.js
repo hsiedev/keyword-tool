@@ -257,7 +257,7 @@
 ${window.WorkTitle.field('bTitle')}
         <div class="grid g2">
           <div class="card"><h3>키워드 넣기 <span class="muted" id="bCount"></span></h3>
-            <div class="drop" id="bDrop">txt · 엑셀(xlsx) · csv 파일을 끌어다 놓거나 <label class="ext" style="cursor:pointer">파일 선택<input type="file" id="bFile" accept=".xlsx,.xlsm,.csv,.txt,.tsv,.xls" multiple hidden></label>
+            <div class="drop" id="bDrop" data-file-drop>txt · 엑셀(xlsx) · csv 파일을 끌어다 놓거나 <label class="ext" style="cursor:pointer">파일 선택<input type="file" id="bFile" accept=".xlsx,.xlsm,.csv,.txt,.tsv,.xls" multiple hidden></label>
               <div class="muted" style="margin-top:4px">여러 파일 가능 · 1,000개가 넘으면 1,000개씩 나눠서 차례로 조회 · 띄어쓰기는 붙여서 조회해요</div></div>
             <div id="bFiles"></div>
             <label class="muted" style="display:block;margin-top:10px">직접 붙여넣기 (줄바꿈·쉼표로 구분 · 엑셀 표를 복사해 붙여넣으면 '키워드' 열만 골라 넣어요)</label>
@@ -319,10 +319,6 @@ ${window.WorkTitle.field('bTitle')}
     document.body.insertBefore(v, $('#modalBg'));
 
     $('#bFile').onchange = (e) => { addFiles([...e.target.files]); e.target.value = ''; };
-    const dz = $('#bDrop');
-    dz.ondragover = (e) => { e.preventDefault(); dz.classList.add('over'); };
-    dz.ondragleave = () => dz.classList.remove('over');
-    dz.ondrop = (e) => { e.preventDefault(); dz.classList.remove('over'); addFiles([...e.dataTransfer.files]); };
     $('#bPaste').oninput = (e) => { B.paste = e.target.value; drawCount(); };
     for (const k of ['bids', 'blog']) { const cb = $('#bo_' + k); cb.checked = B.opt[k]; cb.onchange = () => (B.opt[k] = cb.checked); }
     $('#bTitle').oninput = (e) => { if (H.cur?.draft) { if (!window.WorkTitle.apply(H.cur, e.target.value)) H.cur.name = '새 분석'; drawSide(); } };

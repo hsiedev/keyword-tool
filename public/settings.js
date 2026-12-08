@@ -48,7 +48,7 @@
       `)}
       ${sec('', '설정 백업', `화면과 규칙 설정 전체를 파일로 내보내거나 다시 불러올 수 있어요. API 키는 포함되지 않아요.${window.SETTINGS_FILE ? `<br>저장 위치: ${esc(window.SETTINGS_FILE)}` : ''}`, `
         <div class="set-row"><button type="button" class="btn" id="setExport">설정 내보내기 (JSON)</button>
-          <label class="btn" style="cursor:pointer">설정 불러오기<input type="file" id="setImport" accept=".json" hidden></label>
+          <label class="btn fd-inline" data-file-drop style="cursor:pointer">설정 불러오기 <small class="fd-hint">JSON 드롭 가능</small><input type="file" id="setImport" accept=".json" hidden></label>
           <button type="button" class="btn danger-btn" id="setResetAll">화면·규칙 모두 기본값으로</button></div>
       `)}`;
   }

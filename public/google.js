@@ -171,7 +171,7 @@
           <div class="card"><h3>관련 검색어 · 급상승</h3>${list(tr.related?.rising, '없음')}</div>
           <div class="card"><h3>지역별 관심도</h3>${tr.regions?.length ? `<div class="g-bars">${tr.regions.slice(0, 17).map((x) => `<div class="g-bar"><span>${esc(x.name)}</span><i style="width:${(x.v / maxR) * 100}%"></i><b>${x.v}</b></div>`).join('')}</div>` : '<div class="muted">없음</div>'}</div>
         </div>
-        <div class="g-drop" data-drop="tr">구글 트렌드가 막혔거나 다른 기간을 보고 싶으면, <a href="https://trends.google.com/trends/explore?geo=KR&q=${enc(S.kw)}&hl=ko" target="_blank" rel="noopener">트렌드 사이트</a>에서 각 그래프의 <b>⤓ 내보내기</b>로 받은 CSV(multiTimeline · relatedQueries · geoMap)를 여기에 끌어다 놓거나 <label class="ext" style="cursor:pointer">파일 선택<input type="file" accept=".csv,.txt" multiple hidden data-file="tr"></label>하세요</div>`;
+        <div class="g-drop" data-file-drop>구글 트렌드가 막혔거나 다른 기간을 보고 싶으면, <a href="https://trends.google.com/trends/explore?geo=KR&q=${enc(S.kw)}&hl=ko" target="_blank" rel="noopener">트렌드 사이트</a>에서 각 그래프의 <b>⤓ 내보내기</b>로 받은 CSV(multiTimeline · relatedQueries · geoMap)를 여기에 끌어다 놓거나 <label class="ext" style="cursor:pointer">파일 선택<input type="file" accept=".csv,.tsv,.txt" multiple hidden data-file="tr"></label>하세요</div>`;
     }
     return `<section class="sec" id="g-tr"><h2>구글 트렌드 <span class="muted" style="font-size:13px;font-weight:500">비공식 연결 · 막히면 CSV</span>${tr ? '<button class="btn sm" data-a="tr-retry" style="margin-left:auto">다시 불러오기</button>' : ''}</h2>${body}</section>`;
   }
@@ -201,7 +201,7 @@
           ${rel.map((r) => `<tr><td><a href="#" class="g-run" data-run="${esc(r.keyword)}">${esc(r.keyword)}</a></td><td class="r">${vol(r.avg) || '-'}</td><td>${esc(r.comp || '-')}</td><td class="r">${r.bidLow != null || r.bidHigh != null ? `${won(r.bidLow, r.currency)} ~ ${won(r.bidHigh, r.currency)}` : '-'}</td><td class="r">${nvCell(r.keyword)}</td></tr>`).join('')}
           </tbody></table></div></div>` : ''}
         ${anyRange ? '<div class="g-note">검색량이 범위로 나와요. 광고비를 쓰지 않는 계정은 키워드 플래너가 범위로만 보여줘요. 같은 칸끼리는 크기를 가리기 어려우니 네이버 검색량을 같이 보세요.</div>' : ''}
-        <div class="g-drop" data-drop="kp"><b>키워드 플래너 CSV를 여기에 끌어다 놓거나 <label class="ext" style="cursor:pointer">파일 선택<input type="file" accept=".csv,.tsv,.txt" multiple hidden data-file="kp"></label></b>
+        <div class="g-drop" data-file-drop><b>키워드 플래너 CSV를 여기에 끌어다 놓거나 <label class="ext" style="cursor:pointer">파일 선택<input type="file" accept=".csv,.tsv,.txt" multiple hidden data-file="kp"></label></b>
           <div class="muted" style="margin-top:4px">구글 광고(ads.google.com) › 도구 › 키워드 플래너 › [새 키워드 찾기] 또는 [검색량 및 예상 실적 조회하기] → 결과 오른쪽 위 <b>⤓ 다운로드</b> (.csv). 여러 번 넣으면 모아서 기억하고, 같은 키워드는 새 파일 값으로 바꿔요.</div></div>`;
     }
     return `<section class="sec" id="g-kp"><h2>키워드 플래너 <span class="muted" style="font-size:13px;font-weight:500">구글 광고 계정에서 내려받은 CSV · 무료</span></h2>${body}</section>`;
@@ -285,11 +285,6 @@
     R.querySelectorAll('[data-run]').forEach((a) => (a.onclick = (e) => { e.preventDefault(); run(a.dataset.run); }));
     R.querySelectorAll('[data-go]').forEach((b) => (b.onclick = () => document.getElementById(b.dataset.go)?.scrollIntoView({ behavior: 'smooth' })));
     R.querySelectorAll('[data-file]').forEach((inp) => (inp.onchange = () => { importFiles(inp.dataset.file, [...inp.files]); inp.value = ''; }));
-    R.querySelectorAll('[data-drop]').forEach((z) => {
-      z.ondragover = (e) => { e.preventDefault(); z.classList.add('on'); };
-      z.ondragleave = () => z.classList.remove('on');
-      z.ondrop = (e) => { e.preventDefault(); z.classList.remove('on'); importFiles(z.dataset.drop, [...e.dataTransfer.files]); };
-    });
     R.querySelectorAll('[data-a]').forEach((b) => (b.onclick = async () => {
       const a = b.dataset.a;
       const acList = (S.d.ac?.all || []).map((x) => x.keyword);

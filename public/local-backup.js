@@ -96,14 +96,17 @@
     dialog.style.cssText = 'width:min(580px,94vw);max-height:85vh;overflow:auto;padding:18px;background:var(--panel,#fff);color:var(--text,#222);border:1px solid var(--line,#aaa);border-radius:12px';
     const title = node('h2','로컬 작업 백업',{ id:'localBackupTitle' });
     const coverage = node('p','포함: 화면·규칙 설정, 기존 키워드 목록, 이 브라우저의 AI 작업 탭. 제외: API/로그인 정보, 브라우저 테마·캐시, 저장 URL, 대량 분석, 카피, 목업, 입찰, 파워링크 기록 및 첨부 파일.');
-    const note = node('p','파일을 선택하면 바뀔 내용을 먼저 보여 드려요. 기존 사용자 설정과 같은 ID의 항목은 덮어쓰지 않아요.');
+    const note = node('p','백업 파일을 넣으면 바뀔 내용을 먼저 보여 드려요. 기존 사용자 설정과 같은 ID의 항목은 덮어쓰지 않아요.');
     const controls = node('div','');
     controls.style.cssText = 'display:flex;gap:8px;flex-wrap:wrap;align-items:center';
     const exp = node('button','JSON 내보내기',{ type:'button',className:'btn' });
     const choose = node('button','JSON 파일 선택',{ type:'button',className:'btn' });
     const file = node('input','',{ type:'file',accept:'.json,application/json',hidden:true });
     const close = node('button','닫기',{ type:'button',className:'btn' });
-    controls.append(exp,choose,file,close);
+    const upload = node('div','',{ className:'fd-box fd-inline' });
+    upload.setAttribute('data-file-drop','');
+    upload.append(choose,file,node('span','또는 JSON 파일 놓기',{className:'fd-hint'}));
+    controls.append(exp,upload,close);
     const status = node('p',''); status.setAttribute('role','status'); status.setAttribute('aria-live','polite');
     const result = node('ul',''); result.style.cssText = 'overflow-wrap:anywhere';
     const confirmWrap = node('label','',{ hidden:true });
@@ -117,7 +120,7 @@
     let pending = null, busy = false;
     function clear() { pending = null; result.replaceChildren(); accept.checked = false; accept.disabled = false; confirmWrap.hidden = true; apply.hidden = true; apply.disabled = true; }
     function setBusy(value) {
-      busy = value; exp.disabled = choose.disabled = close.disabled = value;
+      busy = value; exp.disabled = choose.disabled = file.disabled = close.disabled = value;
       accept.disabled = value;
       apply.disabled = value || !pending?.applicable || (pending.needsAlone && !accept.checked);
     }

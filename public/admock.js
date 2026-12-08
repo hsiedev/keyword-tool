@@ -701,7 +701,7 @@ ${window.WorkTitle.field('mkTitle')}
     live();
   }
   function imgPick(im, key, spec) {
-    return `<div class="mk-img"><label class="mk-img-btn">${im?.src ? `<img src="${safeUrl(im.src)}" alt="">` : '<span>이미지 선택</span>'}<input type="file" accept="image/*" data-img="${e2(key)}" hidden></label>
+    return `<div class="mk-img"><label class="mk-img-btn" data-file-drop title="이미지 파일을 놓거나 눌러 선택하세요">${im?.src ? `<img src="${safeUrl(im.src)}" alt="">` : '<span>이미지 선택<br>또는 드롭</span>'}<input type="file" accept="image/*" data-img="${e2(key)}" hidden></label>
       <div class="mk-img-i">${im ? `${im.w}×${im.h}px` : ''}${spec ? `<div class="muted">${e2(spec)}</div>` : ''}${im ? `<button class="btn sm" data-imgdel="${e2(key)}">지우기</button>` : ''}</div></div>`;
   }
   function bindImg(box, set) {

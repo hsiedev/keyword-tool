@@ -362,7 +362,7 @@
     bg.innerHTML = `<div class="cfm pl-rr" role="dialog" aria-modal="true">
       <div class="cfm-msg"><b>같은 키워드로 재분석</b> <span class="muted">키워드 ${on.length.toLocaleString('ko-KR')}개 · ${src.devices.map((d) => DEVN[d]).join('·')}</span></div>
       <div class="muted" style="font-size:12.5px;line-height:1.6;margin-top:6px">입찰가를 바꿨다면 광고관리에서 <b>키워드 다운로드 엑셀을 새로 받아</b> 넣어 주세요. 같은 키워드의 입찰가 · 상태 · 평균노출순위만 새 값으로 바뀌고, 키워드 목록과 체크는 그대로예요. 안 넣으면 이전 입찰가로 재분석하되 이전 기간의 실적은 복사하지 않아요.</div>
-      <div class="drop" id="rrDrop" style="margin-top:10px;padding:14px">새 엑셀을 끌어다 놓거나 <label class="ext" style="cursor:pointer">파일 선택<input type="file" id="rrFile" accept=".xlsx,.xlsm,.csv,.txt" hidden></label></div>
+      <div class="drop" id="rrDrop" data-file-drop style="margin-top:10px;padding:14px">새 엑셀을 끌어다 놓거나 <label class="ext" style="cursor:pointer">파일 선택<input type="file" id="rrFile" accept=".xlsx,.xlsm,.csv,.tsv,.txt" hidden></label></div>
       <textarea id="rrPaste" class="inp" rows="2" style="margin-top:8px" placeholder="또는 엑셀에서 머리글 줄부터 복사해서 여기에 Ctrl+V"></textarea>
       <div class="pl-bar" style="margin-top:8px">${periodFields()}</div>
       <div id="rrInfo" class="muted" style="font-size:12.5px;margin-top:8px;min-height:18px"></div>
@@ -380,10 +380,6 @@
       btnNew.disabled = false;
     };
     const readFiles = async (files) => { const f = files[0]; if (!f) return; try { raw = await readReport(f); take(inputRows(raw.sheets), f.name); } catch (e) { got = null; raw = null; btnNew.disabled = true; info.textContent = e.message; } };
-    const dz = bg.querySelector('#rrDrop');
-    dz.ondragover = (e) => { e.preventDefault(); dz.classList.add('over'); };
-    dz.ondragleave = () => dz.classList.remove('over');
-    dz.ondrop = (e) => { e.preventDefault(); dz.classList.remove('over'); readFiles([...e.dataTransfer.files]); };
     bg.querySelector('#rrFile').onchange = (e) => readFiles([...e.target.files]);
     bg.querySelector('#rrPaste').addEventListener('paste', (e) => { const rows = window.XlsxLite?.clipRows(e.clipboardData, { raw: true }); if (!rows) return; e.preventDefault(); raw = { name: '붙여넣은 표', sheets: [{ name: '붙여넣은 표', rows }] }; take(fromSheet(rows), raw.name); });
     const close = () => { removeEventListener('keydown', onKey, true); bg.remove(); };
@@ -429,11 +425,12 @@
     b.onclick = () => editReport(S.job.id, S.job.report?.period, () => draw());
   }
   function editReport(id, period, onSaved) {
-      const bg = dialogPL('실적 파일·기간 설정', `<p class="muted">광고관리에서 같은 범위로 받은 키워드별 실적 보고서 기간을 입력하세요. 파일을 새로 고르면 이 분석에 저장된 원본 세트를 교체하고, 고르지 않으면 날짜만 수정합니다.</p><div class="pl-bar">${periodFields(period || {})}</div><p><input type="file" aria-label="실적 보고서 파일" accept=".xlsx,.xlsm,.csv,.txt" multiple></p><button class="btn pri" data-save>저장</button><p class="muted" role="status"></p>`);
+      const bg = dialogPL('실적 파일·기간 설정', `<p class="muted">광고관리에서 같은 범위로 받은 키워드별 실적 보고서 기간을 입력하세요. 파일을 새로 고르면 이 분석에 저장된 원본 세트를 교체하고, 고르지 않으면 날짜만 수정합니다.</p><div class="pl-bar">${periodFields(period || {})}</div><p class="fd-box" data-file-drop><span class="fd-hint">실적 보고서 파일을 끌어다 놓거나 선택하세요.</span><input type="file" aria-label="실적 보고서 파일" accept=".xlsx,.xlsm,.csv,.tsv,.txt" multiple></p><button class="btn pri" data-save>저장</button><p class="muted" role="status"></p>`);
       $('[data-save]', bg).onclick = async e => {
-        const btn = e.currentTarget, status = $('[role=status]', bg); btn.disabled = true; status.textContent = '파일을 확인하고 저장 중…';
+        const btn = e.currentTarget, status = $('[role=status]', bg), chooser = $('input[type=file]', bg);
+        btn.disabled = chooser.disabled = true; status.textContent = '파일을 확인하고 저장 중…';
         try {
-          const files = [...$('input[type=file]', bg).files];
+          const files = [...chooser.files];
           const data = await api('/api/pl/report', { id, period: getPeriod(bg), reports: await Promise.all(files.map(readReport)) });
           if (S.job?.id === id) {
             S.job.report = data.report;
@@ -441,7 +438,7 @@
           }
           onSaved?.(data.report);
           $('[data-close]', bg).click(); toast('실적 자료와 기간을 저장했어요.', 'ok');
-        } catch (x) { status.textContent = x.message; btn.disabled = false; }
+        } catch (x) { status.textContent = x.message; btn.disabled = chooser.disabled = false; }
       };
   }
   async function openCompare() {
@@ -554,7 +551,7 @@
         <div class="muted" style="font-size:12px;margin-top:8px;line-height:1.7">키워드마다 <b>${runs()}번</b> 검색해서 평균 순위를 내요 (<a href="#" class="ext" id="plSet">설정 › ⑥ 파워링크 분석기</a>에서 1~5회). 검색 사이 ${gapS()}초씩 쉬고, 네이버 검색 제한에 걸리면 자동으로 쉬었다 이어가요.<br>순위는 '광고 더보기'까지 봐요 (PC 최대 25위 · 모바일 최대 15위). 캡처는 찍지 않아요. 붙여넣은 엑셀의 항목은 결과 표에 그대로 같이 보여요.</div>
       </div>
       <div class="card"><h3>② 키워드 <span class="muted" style="font-size:13px" id="plCnt">${C.head}</span></h3>
-        <div class="drop" id="plDrop">네이버 광고관리 <b>키워드 다운로드 엑셀</b>을 끌어다 놓거나 <label class="ext" style="cursor:pointer">파일 선택<input type="file" id="plFile" accept=".xlsx,.xlsm,.csv,.txt" hidden></label>
+        <div class="drop" id="plDrop" data-file-drop>네이버 광고관리 <b>키워드 다운로드 엑셀</b>을 끌어다 놓거나 <label class="ext" style="cursor:pointer">파일 선택<input type="file" id="plFile" multiple accept=".xlsx,.xlsm,.csv,.tsv,.txt" hidden></label>
           <div class="muted" style="margin-top:4px">키워드 · 입찰가 · 상태 · 통검 평균노출순위 · 실제 노출수·클릭수를 읽고 원본을 저장해요. '노출가능'만 체크돼요${S.draft.file ? ` · 저장할 원본 ${S.draft.reports.length}개 · 최근 파일: ${e2(S.draft.file)}` : ''}</div></div>
         <label class="muted" style="display:block;margin-top:10px">엑셀 표 붙여넣기 <span style="font-size:12px">(DRM 등으로 파일을 못 넣을 때: 엑셀에서 머리글을 포함해 전체 열을 복사한 뒤 아래 칸에 Ctrl+V)</span></label>
         <textarea id="plPaste" class="inp" rows="3" placeholder="엑셀에서 '키워드 · 입찰가 · 상태 …' 머리글 줄부터 복사해서 붙여넣으면 바로 목록에 들어가요&#10;직접 쓸 때는 한 줄에 &quot;키워드&quot; 또는 &quot;키워드, 입찰가&quot; → [목록에 추가]"></textarea>
@@ -579,10 +576,6 @@
     $('#plNPc').onchange = (e) => { S.nPc = +e.target.value; localStorage.setItem('plNPc', S.nPc); };
     $('#plNMo').onchange = (e) => { S.nMo = +e.target.value; localStorage.setItem('plNMo', S.nMo); };
     $('#plSet').onclick = (e) => { e.preventDefault(); window.openSettings?.('rules'); };
-    const dz = $('#plDrop');
-    dz.ondragover = (e) => { e.preventDefault(); dz.classList.add('over'); };
-    dz.ondragleave = () => dz.classList.remove('over');
-    dz.ondrop = (e) => { e.preventDefault(); dz.classList.remove('over'); addFiles([...e.dataTransfer.files]); };
     $('#plFile').onchange = (e) => addFiles([...e.target.files]);
     $('#plPasteAdd').onclick = () => { const r = fromPaste($('#plPaste').value); if (!r.length) return; mergeRows(r); draw(); };
     // 엑셀 표를 붙여넣으면 바로 표로 읽어서 목록에 추가 (머리글 '키워드'가 있으면 입찰가·상태·평균노출순위 열도 읽음)

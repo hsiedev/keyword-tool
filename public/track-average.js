@@ -187,7 +187,7 @@
           <h3 id="pltaFilesTitle">1. 보고서 열기</h3>
           <div class="plta-grid plta-import">
             <label for="pltaKind">보고서 종류<select id="pltaKind" autofocus><option value="">종류를 선택하세요</option><option value="AD">광고 성과 (AD · 14열)</option><option value="AD_DETAIL">광고 성과 상세 (AD_DETAIL · 16열)</option></select></label>
-            <label for="pltaFile">성과 보고서 파일<input id="pltaFile" type="file" accept=".txt,.tsv,text/plain,text/tab-separated-values" aria-describedby="pltaFileHelp pltaFileStatus pltaFileError" disabled></label>
+            <label class="fd-box" for="pltaFile" data-file-drop>성과 보고서 파일 선택 또는 드롭<input id="pltaFile" type="file" accept=".txt,.tsv,text/plain,text/tab-separated-values" aria-describedby="pltaFileHelp pltaFileStatus pltaFileError" disabled></label>
             <button type="button" class="plta-btn" id="pltaClear" disabled>파일 비우기</button>
           </div>
           <p id="pltaFileHelp" class="plta-hint">열 이름이 없는 UTF-8 탭 구분 원본(.tsv 또는 .txt), 한 파일, 32 MiB 이하. 새 파일을 선택하면 앞의 보고서와 마스터를 비워요.</p>
@@ -198,7 +198,7 @@
             <summary>등록 키워드 이름 연결 (선택)</summary>
             <p id="pltaMasterHelp" class="plta-hint">공식 등록 키워드 마스터 13열 원본(UTF-8, 32 MiB 이하). 광고주·광고그룹·등록 키워드 ID 세 값이 정확히 같을 때만 마스터의 이름을 표시해요. ID는 항상 표시해요.</p>
             <div class="plta-grid plta-import plta-master">
-              <label for="pltaMaster">등록 키워드 마스터 파일<input id="pltaMaster" type="file" accept=".txt,.tsv,text/plain,text/tab-separated-values" aria-describedby="pltaMasterHelp pltaMasterStatus pltaMasterError" disabled></label>
+              <label class="fd-box" for="pltaMaster" data-file-drop>등록 키워드 마스터 파일 선택 또는 드롭<input id="pltaMaster" type="file" accept=".txt,.tsv,text/plain,text/tab-separated-values" aria-describedby="pltaMasterHelp pltaMasterStatus pltaMasterError" disabled></label>
               <button type="button" class="plta-btn" id="pltaMasterClear" disabled>이름 연결 해제</button>
             </div>
             <p id="pltaMasterStatus" class="plta-status" role="status"></p>

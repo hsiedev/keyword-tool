@@ -6,6 +6,9 @@ import BidMatch from '../public/bid-rules.js';
 
 const js = fs.readFileSync(new URL('../public/bid.js',import.meta.url),'utf8');
 const html = fs.readFileSync(new URL('../public/index.html',import.meta.url),'utf8');
+const tableJs = fs.readFileSync(new URL('../public/xlsx-lite.js',import.meta.url),'utf8');
+const bytes = s => new TextEncoder().encode(s).buffer;
+const rawTxt = '광고그룹ID\t키워드ID\t키워드\t입찰가\r\ngrp-test-1\tnkw-test-1\t검증키워드\t400';
 class Element {
   value = '';
   textContent = '';
@@ -20,20 +23,22 @@ class Element {
   replaceChildren() { this.innerHTML=''; }
   addEventListener(event,fn) { this.events[event]=fn; }
 }
-function mount() {
+function mount(uiConfirm = async () => { throw Error('Unexpected replacement prompt'); }) {
   const el = Object.fromEntries([...js.matchAll(/\bid="([a-zA-Z][\w-]*)"/g)].map(([,id])=>[id,new Element()]));
-  el.main = new Element(); el.bmPageSize.value = '50';
-  const sheets = [{name:'검증',rows:[['키워드ID','광고그룹ID','키워드','입찰가'],['nkw-test-1','grp-test-1','검증키워드','500']]}];
-  const window = {BidMatch,XlsxLite:{readFile:async()=>sheets}};
-  const document = {createElement:()=>new Element(),getElementById:id=>el[id]};
-  vm.runInNewContext(js,{window,document,Blob,TextDecoder,Option:function(){},setTimeout,clearTimeout,fetch:()=>{throw Error('파일과 붙여넣기는 네트워크를 쓰지 않아야 해요.');}});
+  el.main = new Element(); el.bmPageSize.value = '50'; el['bmState-0'] = new Element();
+  const window = {BidMatch,uiConfirm};
+  const document = {createElement:()=>new Element(),getElementById:id=>el[id],addEventListener(){}};
+  const globals = {window,document,Blob,TextDecoder,TextEncoder,Option:function(){},setTimeout,clearTimeout,fetch:()=>{throw Error('파일과 붙여넣기는 네트워크를 쓰지 않아야 해요.');}};
+  vm.runInNewContext(tableJs,globals);
+  vm.runInNewContext(js,globals);
   const paste = v => { el.bmTargetText.value = v; el.bmTargetText.oninput(); };
-  const raw = async () => {
+  const pasteRaw = v => { el.bmRawText.value = v; el.bmRawText.oninput(); };
+  const raw = async (name='검증.csv',text=rawTxt.replace(/\t/g,',')) => {
     el.bmFileTab.onclick();
-    el.bmRawFile.files=[{name:'검증.csv',size:1}];
+    el.bmRawFile.files=[{name,size:text.length,arrayBuffer:async()=>bytes(text)}];
     await el.bmRawFile.onchange({target:el.bmRawFile});
   };
-  return {el,paste,raw};
+  return {el,paste,pasteRaw,raw};
 }
 
 test('붙여넣기와 TXT 파일은 같은 파서를 쓰고, 명시적으로 불러올 때만 검토가 바뀐다',async()=>{
@@ -77,6 +82,46 @@ test('먼저 시작한 TXT 업로드는 뒤에 성공한 붙여넣기를 덮어�
   await pending;
   assert.equal(el.bmTargetStatus.textContent,before);
   assert.match(before,/붙여넣은 키워드 · 대상 2행/);
+});
+
+test('대상 표의 선택 열과 RAW TXT·CSV·TSV의 머리글을 읽어서 정확히 매칭한다',async()=>{
+  for (const type of ['paste','txt','tsv','csv']) {
+    const {el,paste,pasteRaw,raw}=mount();
+    paste('키워드\t변경입찰가\t광고그룹ID\t키워드ID\n검증키워드\t530\tgrp-test-1\tnkw-test-1');
+    el.bmReadTargetText.onclick();
+    if(type==='paste') {
+      el.bmFileTab.onclick();
+      pasteRaw('조회조건,요약\r\n'+rawTxt); // 첫 줄의 쉼표를 머리글 구분자로 착각하지 않는다.
+      assert.equal(el.bmMatch.disabled,true);
+      await el.bmReadRawText.onclick();
+      assert.match(el.bmRawStatus.textContent,/붙여넣기 기준/);
+    } else {
+      await raw('광고 원본.'+type,type==='csv'?rawTxt.replace(/\t/g,','):rawTxt);
+      assert.match(el.bmRawStatus.textContent,/1행 · 파일 기준/);
+    }
+    await el.bmMatch.onclick();
+    assert.match(el.bmMatchStatus.textContent,/1:1 일치 1행/);
+    assert.match(el.bmRows.innerHTML,/400원/);
+    assert.match(el.bmRows.innerHTML,/value="530"/);
+  }
+});
+
+test('잘못된 RAW 붙여넣기와 교체 취소는 검토·입찰가를 그대로 두고, 확인한 교체만 반영한다',async()=>{
+  const decisions=[false,true], prompts=[];
+  const {el,paste,pasteRaw,raw}=mount(async(msg,options)=>{prompts.push({msg,options});return decisions.shift();});
+  paste('검증키워드'); el.bmReadTargetText.onclick(); await raw(); await el.bmMatch.onclick();
+  el.bmRows.events.input({target:{dataset:{index:'0'},value:'570',setAttribute(){}}});
+  el.bmPageSize.onchange();
+  const review=el.bmRows.innerHTML;
+  assert.match(review,/value="570"/);
+  pasteRaw('잘못된표\n머리글없음'); await el.bmReadRawText.onclick();
+  assert.match(el.bmRawTextStatus.textContent,/열을 찾지 못했어요/);
+  assert.equal(el.bmRows.innerHTML,review); assert.equal(prompts.length,0);
+  pasteRaw(rawTxt.replace('400','460')); await el.bmReadRawText.onclick();
+  assert.equal(el.bmRows.innerHTML,review); assert.equal(prompts.length,1); assert.equal(prompts[0].options.focusCancel,true);
+  await el.bmReadRawText.onclick();
+  assert.equal(prompts.length,2); assert.equal(el.bmRows.innerHTML,'');
+  await el.bmMatch.onclick(); assert.match(el.bmRows.innerHTML,/460원/); assert.doesNotMatch(el.bmRows.innerHTML,/value="570"/);
 });
 
 test('조정 화면은 이전 입찰가 트래킹 탭을 만들거나 이전 UI 스크립트를 가져오지 않는다',()=>{

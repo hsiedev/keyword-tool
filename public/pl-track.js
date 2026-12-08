@@ -1200,8 +1200,8 @@
       <label class="plt-f plt-form-name">이름 <input class="inp" id="pfName" maxlength="60" placeholder="비우면 날짜와 시간으로 지정 (예: 1202 11:49)" value="${e2(f.name)}"></label>
       <div class="grid g2 plt-fgrid">
         <div>
-          <div class="plt-f">키워드 파일 <span class="muted" style="font-size:12px">이 칸에서 선택한 파일은 RAW가 아니라 <b>추적 키워드</b>에 추가해요. 광고관리 키워드 다운로드나 입찰 조정 현황 같은 엑셀에서 키워드와 <b>공통 기존 입찰가</b>를 읽어요 ('노출가능'만). DRM으로 못 열면 아래 키워드 칸에 표를 붙여넣으세요 (머리글 없어도 돼요).</span>
-            <div style="margin-top:4px"><label class="btn sm" style="cursor:pointer">파일 선택<input type="file" id="pfFile" accept=".xlsx,.xlsm,.csv,.txt" hidden multiple></label> <span class="muted" id="pfBidN" style="font-size:12px"></span></div></div>
+          <div class="plt-f fd-box" data-file-drop>키워드 파일 <span class="muted" style="font-size:12px">파일을 이 칸에 놓거나 선택하면 RAW가 아니라 <b>추적 키워드</b>에 추가해요. 광고관리 키워드 다운로드나 입찰 조정 현황 같은 엑셀에서 키워드와 <b>공통 기존 입찰가</b>를 읽어요 ('노출가능'만). DRM으로 못 열면 아래 키워드 칸에 표를 붙여넣으세요 (머리글 없어도 돼요).</span>
+            <div style="margin-top:4px"><label class="btn sm" style="cursor:pointer">파일 선택<input type="file" id="pfFile" accept=".xlsx,.xlsm,.csv,.tsv,.txt" hidden multiple></label> <span class="muted" id="pfBidN" style="font-size:12px"></span></div></div>
           <label class="plt-f">키워드 <span class="muted" style="font-size:12px">한 줄에 하나 · 목표 "키워드, 3" (PC·모바일 같게) 또는 "키워드, 3, 2" (PC, 모바일 · 없으면 -) · 공통 기존 입찰가 "키워드, 1200원"</span><textarea class="inp" id="pfKws" rows="7" aria-describedby="pfEst" placeholder="비씨카드발급, 3, 1200원&#10;비씨바로카드신청, 3, 2&#10;BC카드캐시백이벤트, -, 2, 800원&#10;비씨카드온라인발급">${e2(f.kws)}</textarea></label>
         </div>
         <div>

@@ -423,7 +423,7 @@ ${window.WorkTitle.field('aiTitle')}
               <details class="ai-plan hidden" id="aiPlan" open><summary>AI 탐색 계획</summary><div id="aiPlanBody"></div></details>
             </div>
             <div class="card"><h3>② 기존 키워드 (중복 검사용) <span class="muted" id="exCount"></span></h3>
-              <div class="drop" id="aiDrop">엑셀(xlsx), CSV, 메모장(txt) 파일을 끌어다 놓거나 <label class="ext" style="cursor:pointer">파일 선택<input type="file" id="aiFile" accept=".xlsx,.xlsm,.csv,.txt,.tsv,.xls" multiple hidden></label><div class="muted" style="margin-top:4px">파일은 이 PC 안에서만 읽어요</div></div>
+              <div class="drop" id="aiDrop" data-file-drop>엑셀(xlsx), CSV, 메모장(txt) 파일을 끌어다 놓거나 <label class="ext" style="cursor:pointer">파일 선택<input type="file" id="aiFile" accept=".xlsx,.xlsm,.csv,.txt,.tsv,.xls" multiple hidden></label><div class="muted" style="margin-top:4px">파일은 이 PC 안에서만 읽어요</div></div>
               <div id="aiPick"></div>
               <div style="margin-top:10px">
                 <label class="muted" style="font-size:12px">직접 붙여넣기</label>
@@ -564,10 +564,6 @@ ${window.WorkTitle.field('aiTitle')}
     $('#aiMethod').onchange = () => { localStorage.setItem('aiMethod', $('#aiMethod').value); setMethod(); saveNow(); };
     ['aiPoolMax', 'aiDataHop', 'aiDataGap'].forEach((id) => { $('#' + id).onchange = saveNow; });
     $('#aiFile').onchange = (e) => handleFiles([...e.target.files]);
-    const drop = $('#aiDrop');
-    drop.ondragover = (e) => { e.preventDefault(); drop.classList.add('over'); };
-    drop.ondragleave = () => drop.classList.remove('over');
-    drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove('over'); handleFiles([...e.dataTransfer.files]); };
     $('#aiPasteAdd').onclick = async () => {
       const button=$('#aiPasteAdd'), paste=$('#aiPaste'), input=$('#aiPasteName');
       const raw=paste.value, rawName=input.value, ks=splitList(raw);

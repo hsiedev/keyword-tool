@@ -120,6 +120,20 @@
     return rows;
   }
 
+  function tableText(text, { raw = false, csvHeader } = {}) {
+    if (csvHeader) {
+      let best, score = 0;
+      for (const delimiter of [',','\t',';']) {
+        if (!text.includes(delimiter)) continue;
+        const rows = parseCsv(text, raw, delimiter);
+        const fit = rows.reduce((max, row) => row.length > max && row.length > 1 && csvHeader(row) ? row.length : max, 0);
+        if (fit > score) { best = rows; score = fit; }
+      }
+      if (best) return best;
+    }
+    return parseCsv(text, raw);
+  }
+
   async function readFile(file, { raw = false, buffer, csvHeader, rejectFormulas = false } = {}) {
     const buf = buffer || await file.arrayBuffer();
     const name = file.name.toLowerCase();
@@ -130,14 +144,7 @@
       const words = decodeText(buf).split(/[\r\n,\t]+/).map((s) => s.trim()).filter(Boolean);
       return [{ name: file.name, rows: words.map((w) => [w]) }];
     }
-    const text = decodeText(buf);
-    if (csvHeader) {
-      const proposals = [',','\t',';'].map(d => parseCsv(text, raw, d));
-      const fit = rows => rows.reduce((max, row) => row.length > 1 && csvHeader(row) ? Math.max(max, row.length) : max, 0);
-      proposals.sort((a,b) => fit(b) - fit(a));
-      if (fit(proposals[0])) return [{ name: file.name, rows: proposals[0] }];
-    }
-    return [{ name: file.name, rows: parseCsv(text, raw) }];
+    return [{ name: file.name, rows: tableText(decodeText(buf), { raw, csvHeader }) }];
   }
 
   // ---------------------------------------------------------------- XLSX 쓰기 (무압축 ZIP)
@@ -267,5 +274,5 @@
     window.toast?.(`엑셀 표에서 '${k.col}' 열의 키워드 ${k.list.length.toLocaleString('ko-KR')}개를 넣었어요`, 'ok');
   }, true);
 
-  window.XlsxLite = { readFile, readXlsx, parseCsv, writeXlsx, parseTsv, clipRows, pickKeywords };
+  window.XlsxLite = { readFile, readXlsx, parseCsv, tableText, writeXlsx, parseTsv, clipRows, pickKeywords };
 })();

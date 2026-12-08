@@ -35,8 +35,9 @@
         ${Array.from({length:manualLimit},(_,i)=>`<label class="plc-id"><span aria-hidden="true">${i+1}</span><input class="inp" type="text" data-manual="${k}" aria-label="${title} 소재 ID ${i+1}" aria-describedby="pfCreativeManualHelp pfCreativeManualStatus-${k}" maxlength="320" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="${i===0?'nad-a001-01-…':''}"></label>`).join('')}
         <small id="pfCreativeManualStatus-${k}" data-manual-status="${k}" aria-live="polite"></small>
       </fieldset>
-      <fieldset class="plc-raw-set" data-raw-set="${k}"><legend>키워드·소재 RAW</legend>
+      <fieldset class="plc-raw-set" data-raw-set="${k}" data-file-drop><legend>키워드·소재 RAW</legend>
         <label class="btn sm plc-file">${title} RAW 파일 선택<input type="file" data-files="${k}" multiple accept=".xlsx,.xlsm,.csv,.tsv,.txt" aria-describedby="pfCreativeRawHelp"></label>
+        <span class="fd-hint">또는 이 영역에 RAW 파일을 놓으세요.</span>
         <textarea class="inp" data-paste="${k}" rows="2" aria-label="${title} RAW 붙여넣기" aria-describedby="pfCreativeRawHelp" placeholder="엑셀에서 복사한 표를 붙여넣으세요"></textarea>
         <button type="button" class="btn sm plc-self" data-add="${k}">${title} 표 추가</button>
         <div class="plc-sources" data-sources="${k}"></div>

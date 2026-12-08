@@ -1272,3 +1272,11 @@ table.rel.plt tr.plt-drop-a td.plt-pin2{box-shadow:inset 0 -2px 0 var(--accent),
   .plt-head .plt-acts{grid-column:1;grid-row:auto;justify-content:flex-start}
   .plt-title b{min-width:0;overflow-wrap:anywhere}
 }
+
+/* 파일 선택과 같은 입력 경로를 쓰는 공통 드롭 영역 */
+.fd-box{min-width:0;padding:8px;border:1px dashed var(--border);border-radius:var(--radius-sm)}
+.fd-inline{display:inline-flex;gap:6px;align-items:center;flex-wrap:wrap}
+.fd-hint{color:var(--muted-fg);font-size:11px;font-weight:400}
+.fd-box>.fd-hint{margin-right:6px}
+[data-file-drop].fd-over{outline:2px solid var(--ring,var(--foreground));outline-offset:2px}
+[data-file-drop].fd-block{outline:2px dashed var(--warn-fg,var(--foreground));outline-offset:2px}
