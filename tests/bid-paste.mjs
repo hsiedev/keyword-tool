@@ -22,6 +22,7 @@ class Element {
   after() {}
   replaceChildren() { this.innerHTML=''; }
   addEventListener(event,fn) { this.events[event]=fn; }
+  closest() { return this; }
 }
 function mount(uiConfirm = async () => { throw Error('Unexpected replacement prompt'); }) {
   const el = Object.fromEntries([...js.matchAll(/\bid="([a-zA-Z][\w-]*)"/g)].map(([,id])=>[id,new Element()]));
@@ -47,7 +48,7 @@ test('붙여넣기와 TXT 파일은 같은 파서를 쓰고, 명시적으로 불
   paste('\ufeff키워드\r\n검증 키워드\r\n\n없는키워드');
   assert.equal(el.bmReadTargetText.disabled,false);
   assert.equal(el.bmTargetStatus.textContent,'');
-  el.bmReadTargetText.onclick();
+  await el.bmReadTargetText.onclick();
   assert.equal(el.bmReadTargetText.disabled,true);
   assert.match(el.bmTargetStatus.textContent,/붙여넣은 키워드 · 대상 2행/);
   await raw();
@@ -57,13 +58,13 @@ test('붙여넣기와 TXT 파일은 같은 파서를 쓰고, 명시적으로 불
   const review=el.bmRows.innerHTML;
   assert.match(review,/검증키워드/);
   paste('키워드\n\n');
-  el.bmReadTargetText.onclick();
+  await el.bmReadTargetText.onclick();
   assert.match(el.bmTargetTextStatus.textContent,/키워드가 있는 행이 없어요/);
   assert.equal(el.bmRows.innerHTML,review);
   assert.match(el.bmTargetStatus.textContent,/대상 2행/);
   paste('검증키워드');
   assert.equal(el.bmRows.innerHTML,review);
-  el.bmReadTargetText.onclick();
+  await el.bmReadTargetText.onclick();
   assert.match(el.bmTargetStatus.textContent,/대상 1행/);
   assert.equal(el.bmRows.innerHTML,'');
   assert.equal(el.bmMatch.disabled,false);
@@ -76,7 +77,7 @@ test('먼저 시작한 TXT 업로드는 뒤에 성공한 붙여넣기를 덮어�
   el.bmTargetFile.files = [{name:'느린목록.txt',size:32,arrayBuffer:()=>bytes}];
   const pending = el.bmTargetFile.onchange({target:el.bmTargetFile});
   paste('새키워드\n다른키워드');
-  el.bmReadTargetText.onclick();
+  await el.bmReadTargetText.onclick();
   const before=el.bmTargetStatus.textContent;
   done(new TextEncoder().encode('느린목록').buffer);
   await pending;
@@ -88,7 +89,7 @@ test('대상 표의 선택 열과 RAW TXT·CSV·TSV의 머리글을 읽어서 �
   for (const type of ['paste','txt','tsv','csv']) {
     const {el,paste,pasteRaw,raw}=mount();
     paste('키워드\t변경입찰가\t광고그룹ID\t키워드ID\n검증키워드\t530\tgrp-test-1\tnkw-test-1');
-    el.bmReadTargetText.onclick();
+    await el.bmReadTargetText.onclick();
     if(type==='paste') {
       el.bmFileTab.onclick();
       pasteRaw('조회조건,요약\r\n'+rawTxt); // 첫 줄의 쉼표를 머리글 구분자로 착각하지 않는다.
@@ -109,7 +110,7 @@ test('대상 표의 선택 열과 RAW TXT·CSV·TSV의 머리글을 읽어서 �
 test('잘못된 RAW 붙여넣기와 교체 취소는 검토·입찰가를 그대로 두고, 확인한 교체만 반영한다',async()=>{
   const decisions=[false,true], prompts=[];
   const {el,paste,pasteRaw,raw}=mount(async(msg,options)=>{prompts.push({msg,options});return decisions.shift();});
-  paste('검증키워드'); el.bmReadTargetText.onclick(); await raw(); await el.bmMatch.onclick();
+  paste('검증키워드'); await el.bmReadTargetText.onclick(); await raw(); await el.bmMatch.onclick();
   el.bmRows.events.input({target:{dataset:{index:'0'},value:'570',setAttribute(){}}});
   el.bmPageSize.onchange();
   const review=el.bmRows.innerHTML;
@@ -126,7 +127,7 @@ test('잘못된 RAW 붙여넣기와 교체 취소는 검토·입찰가를 그대
 
 test('광고그룹이 없는 RAW는 사용자 확인 뒤에만 적용되며 CSV에서도 그룹을 다시 알린다',async()=>{
   const prompts=[]; const {el,paste,pasteRaw,raw}=mount(async(msg,options)=>{prompts.push({msg,options});return false;});
-  paste('키워드\t변경입찰가\n검증키워드\t530'); el.bmReadTargetText.onclick();
+  paste('키워드\t변경입찰가\n검증키워드\t530'); await el.bmReadTargetText.onclick();
   await raw('등록키워드.txt','보고서 제목\n키워드\t키워드 ID\t입찰가\t입찰가 유형\t노출수\n전체 결과\t\t\t\t30\n검증키워드\tnkw-test-1\t400\t키워드\t10');
   assert.match(el.bmRawGroupBasis.textContent,/키워드 1행 · 요약 1행 제외/);
   assert.equal(el.bmRawGroupBox.hidden,false); assert.equal(el.bmMatch.disabled,true);

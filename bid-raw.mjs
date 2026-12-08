@@ -101,7 +101,7 @@ function readableError(error) {
 export function createBidRaw(options) {
   const { adRequest } = options;
   const secret = randomBytes(32);
-  const bindingFor = account => createHmac('sha256', secret).update(account, 'utf8').digest('hex');
+  const bindingFor = options.bindingFor || (account => createHmac('sha256', secret).update(account, 'utf8').digest('hex'));
 
   return async function bidRaw(req, res, u, send) {
     if (res.destroyed || res.writableEnded) return;

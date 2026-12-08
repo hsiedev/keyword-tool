@@ -56,5 +56,9 @@
 #bidView .bm-pages{justify-content:flex-end;margin-top:8px;color:var(--muted-fg);font-size:12px}
 #bidView .bm-pages select{margin-left:4px}
 #bidView .bm-parts{margin-top:8px}
+#bidView .bm-downloads{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:10px 0}
+#bidView .bm-downloads>div{padding:12px;border:1px solid var(--border);border-radius:var(--radius-sm);min-width:0}
+#bidView .bm-downloads h4{margin:0;font-size:14px}
+@media(max-width:720px){#bidView .bm-downloads{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:1080px){#bidView .bm-shell{padding-inline:16px} #bidView .bm-inputs{grid-template-columns:1fr}}
 @media(max-width:560px){#bidView .bm-shell{padding:12px 10px 26px} #bidView .bm-card{padding:12px} #bidView .bm-scopes{grid-template-columns:minmax(0,1fr)} #bidView .bm-table-wrap{max-height:65vh} #bidView .bm-pages{justify-content:flex-start}}

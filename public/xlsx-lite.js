@@ -54,7 +54,7 @@
   const xml = (s) => new DOMParser().parseFromString(s, 'application/xml');
   const byTag = (node, tag) => [...node.getElementsByTagName('*')].filter((e) => e.localName === tag);
 
-  async function readXlsx(buf, raw = false, rejectFormulas = false) {
+  async function readXlsx(buf, raw = false, rejectFormulas = false, trackFormulas = false) {
     const z = await unzip(buf);
     const wb = xml(await z.text('xl/workbook.xml'));
     const relsTxt = await z.text('xl/_rels/workbook.xml.rels');
@@ -69,15 +69,21 @@
       target = target.replace(/^\/?xl\//, '').replace(/^\//, '');
       const sx = await z.text('xl/' + target);
       if (!sx) { if (raw) throw new Error('워크시트 내용을 읽지 못했어요: ' + s.getAttribute('name')); continue; }
-      const rows = [];
-      for (const row of byTag(xml(sx), 'row')) {
-        const r = [];
+      const rows = [], formulas = trackFormulas ? new Set() : null;
+      const doc = xml(sx);
+      if (doc.documentElement.localName === 'parsererror') throw new Error(`‘${s.getAttribute('name')}’ 시트가 손상됐어요. 엑셀에서 열어 새 .xlsx 파일로 저장해 주세요.`);
+      for (const row of byTag(doc, 'row')) {
+        const r = [], rn = Number(row.getAttribute('r') || rows.length + 1);
+        if (!Number.isInteger(rn) || rn < 1 || rn > 1048576) throw new Error('엑셀 행 번호가 올바르지 않아요.');
         let auto = 0;
         for (const c of byTag(row, 'c')) {
-          if (rejectFormulas && byTag(c, 'f').length) throw new Error(`‘${s.getAttribute('name')}’ 시트 ${c.getAttribute('r') || ''}에 수식이 있어요. 계산한 값을 붙여넣어 저장한 뒤 넣어 주세요.`);
+          const hasFormula = (rejectFormulas || trackFormulas) && byTag(c, 'f').length > 0;
+          if (rejectFormulas && hasFormula) throw new Error(`‘${s.getAttribute('name')}’ 시트 ${c.getAttribute('r') || ''}에 수식이 있어요. 계산한 값을 붙여넣어 저장한 뒤 넣어 주세요.`);
           let ci = colIndex(c.getAttribute('r'));
           if (ci < 0) ci = auto;
+          if (ci >= 16384) throw new Error('엑셀 열 번호가 올바르지 않아요.');
           auto = ci + 1;
+          if (hasFormula) formulas?.add(`${rn}:${ci}`);
           const t = c.getAttribute('t');
           let v = '';
           if (t === 's') v = shared[Number(byTag(c, 'v')[0]?.textContent)] ?? '';
@@ -85,9 +91,9 @@
           else v = byTag(c, 'v')[0]?.textContent ?? '';
           r[ci] = raw ? ((!t || t === 'n') && v !== '' && Number.isFinite(Number(v)) ? Number(v) : String(v)) : String(v).trim();
         }
-        rows[Number(row.getAttribute('r') || rows.length + 1) - 1] = r;
+        rows[rn - 1] = r;
       }
-      sheets.push({ name: s.getAttribute('name'), rows: Array.from(rows, (r) => Array.from(r || [], (x) => x ?? '')) });
+      sheets.push({ name: s.getAttribute('name'), rows: Array.from(rows, (r) => Array.from(r || [], (x) => x ?? '')), ...(formulas ? {formulas, hidden:/^hidden$|^veryHidden$/.test(s.getAttribute('state') || '')} : {}) });
     }
     return sheets;
   }
@@ -120,7 +126,7 @@
     return rows;
   }
 
-  function tableText(text, { raw = false, csvHeader } = {}) {
+  function tableText(text, { raw = false, csvHeader, delimiter: fallback } = {}) {
     if (csvHeader) {
       let best, score = 0;
       for (const delimiter of [',','\t',';']) {
@@ -131,13 +137,13 @@
       }
       if (best) return best;
     }
-    return parseCsv(text, raw);
+    return parseCsv(text, raw, fallback);
   }
 
-  async function readFile(file, { raw = false, buffer, csvHeader, rejectFormulas = false } = {}) {
+  async function readFile(file, { raw = false, buffer, csvHeader, rejectFormulas = false, trackFormulas = false } = {}) {
     const buf = buffer || await file.arrayBuffer();
     const name = file.name.toLowerCase();
-    if (name.endsWith('.xlsx') || name.endsWith('.xlsm')) return readXlsx(buf, raw, rejectFormulas);
+    if (name.endsWith('.xlsx') || name.endsWith('.xlsm')) return readXlsx(buf, raw, rejectFormulas, trackFormulas);
     if (name.endsWith('.xls')) throw new Error('예전 .xls 형식은 읽을 수 없어요. 엑셀에서 "다른 이름으로 저장 > Excel 통합 문서(.xlsx)"로 저장해 주세요.');
     if (name.endsWith('.txt')) {
       // 메모장 파일: 줄바꿈, 쉼표, 탭 어느 것으로 구분해도 키워드 하나씩 한 열로 읽음
@@ -183,7 +189,7 @@
   const colName = (i) => { let s = ''; i++; while (i > 0) { const m = (i - 1) % 26; s = String.fromCharCode(65 + m) + s; i = Math.floor((i - 1) / 26); } return s; };
   const escX = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '');
 
-  // sheets: [{ name, rows: [[...]], widths: [..] }]
+  // sheets: [{ name, rows: [[...]], widths: [..], headerRow, secondaryHeaderFrom, filter }] (row/column options are 1-based).
   function writeXlsx(sheets) {
     const M = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
     const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
@@ -192,18 +198,22 @@
     files.push({ name: '_rels/.rels', data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${R}/officeDocument" Target="xl/workbook.xml"/></Relationships>` });
     files.push({ name: 'xl/workbook.xml', data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="${M}" xmlns:r="${R}"><sheets>${sheets.map((s, i) => `<sheet name="${escX(s.name).slice(0, 31)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join('')}</sheets></workbook>` });
     files.push({ name: 'xl/_rels/workbook.xml.rels', data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${sheets.map((_, i) => `<Relationship Id="rId${i + 1}" Type="${R}/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join('')}<Relationship Id="rId${sheets.length + 1}" Type="${R}/styles" Target="styles.xml"/></Relationships>` });
-    // 스타일: 0 기본, 1 굵은 제목(회색 배경)
-    files.push({ name: 'xl/styles.xml', data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="${M}"><fonts count="2"><font><sz val="11"/><name val="맑은 고딕"/></font><font><b/><sz val="11"/><name val="맑은 고딕"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFE5E7EB"/></patternFill></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf/></cellStyleXfs><cellXfs count="2"><xf fontId="0" fillId="0"/><xf fontId="1" fillId="2" applyFont="1" applyFill="1"/></cellXfs></styleSheet>` });
+    // 스타일: 0 기본, 1 제목, 2 별도 검토용 제목, 3 정수 천 단위 표시.
+    files.push({ name: 'xl/styles.xml', data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="${M}"><fonts count="2"><font><sz val="11"/><name val="맑은 고딕"/></font><font><b/><sz val="11"/><name val="맑은 고딕"/></font></fonts><fills count="4"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFE5E7EB"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFFFEDBC"/></patternFill></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf/></cellStyleXfs><cellXfs count="4"><xf fontId="0" fillId="0"/><xf fontId="1" fillId="2" applyFont="1" applyFill="1"/><xf fontId="1" fillId="3" applyFont="1" applyFill="1"/><xf numFmtId="3" applyNumberFormat="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>` });
     sheets.forEach((s, si) => {
       const cols = (s.widths || []).map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join('');
+      const head = Number.isSafeInteger(s.headerRow) && s.headerRow > 0 ? s.headerRow : 1;
+      const secondary = Number.isSafeInteger(s.secondaryHeaderFrom) && s.secondaryHeaderFrom > 0 ? s.secondaryHeaderFrom : Infinity;
       const rows = s.rows.map((r, ri) => `<row r="${ri + 1}">${r.map((v, ci) => {
         const ref = colName(ci) + (ri + 1);
-        const st = ri === 0 ? ' s="1"' : '';
+        const st = ri + 1 === head ? (ci + 1 >= secondary ? ' s="2"' : ' s="1"') : ri + 1 > head && ci + 1 >= secondary && typeof v === 'number' ? ' s="3"' : '';
         if (typeof v === 'number' && isFinite(v)) return `<c r="${ref}"${st}><v>${v}</v></c>`;
         if (v == null || v === '') return '';
         return `<c r="${ref}" t="inlineStr"${st}><is><t xml:space="preserve">${escX(v)}</t></is></c>`;
       }).join('')}</row>`).join('');
-      files.push({ name: `xl/worksheets/sheet${si + 1}.xml`, data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="${M}"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>${cols ? `<cols>${cols}</cols>` : ''}<sheetData>${rows}</sheetData></worksheet>` });
+      const colsInHead = s.rows[head - 1]?.length;
+      const filter = s.filter && colsInHead && s.rows.length > head ? `<autoFilter ref="A${head}:${colName(colsInHead - 1)}${s.rows.length}"/>` : '';
+      files.push({ name: `xl/worksheets/sheet${si + 1}.xml`, data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="${M}"><sheetViews><sheetView workbookViewId="0"><pane ySplit="${head}" topLeftCell="A${head + 1}" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>${cols ? `<cols>${cols}</cols>` : ''}<sheetData>${rows}</sheetData>${filter}</worksheet>` });
     });
     return zipStore(files);
   }

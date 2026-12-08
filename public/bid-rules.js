@@ -21,6 +21,13 @@
   const TYPE = ['입찰가유형', '입찰유형', '기본입찰가사용', 'usegroupbidamt'];
   const GROUP = ['광고그룹명', '광고그룹', 'adgroupname'];
   const CAMPAIGN = ['캠페인명', '캠페인', 'campaignname'];
+  const PC_URL = ['pcurl','pc연결url','pc랜딩url'];
+  const MOBILE_URL = ['mobileurl','mobile연결url','모바일url','모바일연결url','모바일랜딩url'];
+  function explicitUrl(value) {
+    if (typeof value !== 'string' || !/^https?:\/\//i.test(value) || /[\s\x00-\x1f\x7f\\\ufffd]/.test(value)) return '';
+    try { const u = new URL(value); return u.hostname && !u.username && !u.password ? value : ''; }
+    catch { return ''; }
+  }
   const DETAIL = [...ID,...GID,...NEW_BID,...CURRENT,...OWN,...GROUP_BID,...TYPE,...GROUP,...CAMPAIGN,'상태','키워드상태','등록시각','수정시각','등록일','수정일'];
   const REPORT_METRICS = ['노출수','클릭수','총비용'];
   const SUMMARY = /^(?:전체결과|삭제된키워드결과|키워드[\d,]+개결과|합계|전체합계|총합계|총계|소계)$/;
@@ -33,6 +40,7 @@
     return cells[0] ?? -1;
   }
   const hasColumn = (row, names) => matches(row, names).length > 0;
+  function isTargetHeader(row) { return hasColumn(row,KW); }
   function isRawHeader(row) { return Object.values(rawNames).every(a => hasColumn(row,a)); }
   function isFileRawHeader(row) {
     return isRawHeader(row) || (hasColumn(row,KW) && hasColumn(row,ID) && hasColumn(row,[...CURRENT,...OWN,...GROUP_BID]));
@@ -53,7 +61,12 @@
   }
   function rawBid(r) { return typeof r?.bid === 'number' && Number.isSafeInteger(r.bid) && r.bid > 0 ? r.bid : null; }
 
-  function readTargets(rows, {plain = false} = {}) {
+  function literalCells(formulas, line, columns) {
+    if (formulas?.size && columns.some(col => col >= 0 && formulas.has(`${line}:${col}`))) {
+      throw Error(`${line}행의 키워드·ID 또는 입찰가에 수식이 있어요. 그 셀을 복사해 ‘값 붙여넣기’ 한 뒤 파일을 넣어 주세요.`);
+    }
+  }
+  function readTargets(rows, {plain = false, formulas} = {}) {
     const first = rows.findIndex(any);
     if (first < 0) throw Error('키워드가 있는 행이 없어요.');
     // Move past report titles only when another header column confirms this is a table, not a free-form list.
@@ -65,9 +78,12 @@
     const id = withHeader ? index(h, ID, '키워드ID') : -1;
     const bid = withHeader ? index(h, NEW_BID, '변경 입찰가') : -1;
     const detail = matches(h,DETAIL), report = withHeader && (id >= 0 || hasColumn(h,REPORT_METRICS));
+    const used = [withHeader ? kw : 0,gid,id,bid];
+    if (withHeader) literalCells(formulas,at+1,used);
     const result = []; let skippedSummary = 0;
     for (let i = at + Number(withHeader); i < rows.length; i++) {
       const r = rows[i];
+      literalCells(formulas,i+1,used);
       if (!any(r)) continue;
       if (!withHeader && r.slice(1).some(has)) throw Error('열이 여러 개면 ‘키워드’ 머리글을 넣어 주세요. 새 입찰가를 가져오려면 ‘변경입찰가’ 열을 사용해 주세요.');
       if (report && isSummary(r,kw,detail)) { skippedSummary++; continue; }
@@ -75,7 +91,7 @@
       result.push({ line:i+1, kw:text(w), id:text(r[id]), gid:text(r[gid]), bid:text(r[bid]), ...(typeof w === 'number' ? {inputError:'숫자로 저장된 키워드예요. 원문을 확인해 텍스트로 저장해 주세요.'} : {}) });
     }
     if (!result.length) throw Error('키워드가 있는 행이 없어요.');
-    return {rows:result,skippedSummary};
+    return {rows:result,skippedSummary,withHeader};
   }
   function readTargetText(source) {
     const rows = String(source ?? '').replace(/^\ufeff/, '').split(/\r\n|\r|\n/).map(s => [s]);
@@ -84,7 +100,7 @@
   const parseTargets = rows => readTargets(rows).rows;
   const parseTargetText = source => readTargetText(source).rows;
 
-  function inspectRaw(rows) {
+  function inspectRaw(rows, {formulas} = {}) {
     const at = rows.slice(0, 50).findIndex(isFileRawHeader);
     if (at < 0) throw Error('네이버 광고다운로드 원본에서 ‘키워드 · 키워드ID’와 광고그룹ID 또는 기존 입찰가 열을 찾지 못했어요.');
     if (rows.slice(0, at).some(r => r?.some(v => /7\s*행부터\s*입력값/.test(text(v))))) throw Error('수정용 양식이 아닌 네이버 광고다운로드 원본을 넣어 주세요.');
@@ -92,12 +108,17 @@
     const col = (names, label) => index(h, names, label);
     const gid = col(GID, '광고그룹ID'), id = col(ID, '키워드ID'), kw = col(KW, '키워드');
     const group = col(GROUP, '광고그룹명'), campaign = col(CAMPAIGN, '캠페인명');
+    const urlColumn = names => { const cols = matches(h,names); return cols.length === 1 && !formulas?.has(`${at+1}:${cols[0]}`) ? cols[0] : -1; };
+    const pc = urlColumn(PC_URL), mobile = urlColumn(MOBILE_URL);
     const amount = col(CURRENT, '현재 입찰가'), keywordBid = col(OWN, '키워드 입찰가');
     const normalBid = col(GROUP_BID, '그룹 기본 입찰가'), type = col(TYPE, '입찰가 유형');
     const detail = matches(h,DETAIL), needsGroup = gid < 0;
+    const used = [kw,gid,id,campaign,group,amount,keywordBid,normalBid,type];
+    literalCells(formulas,at+1,used);
     const parsed = []; let skippedSummary = 0;
     for (let i = at + 1; i < rows.length; i++) {
       const r = rows[i];
+      literalCells(formulas,i+1,used);
       if (!any(r)) continue;
       const w = r[kw], a = text(r[gid]), b = text(r[id]);
       if (isSummary(r,kw,detail)) { skippedSummary++; continue; }
@@ -105,7 +126,9 @@
       const value = header(r[type]);
       const bidMode = /^(그룹|기본|기본입찰가|그룹입찰가|광고그룹입찰가|true|y|사용)$/.test(value) ? 'group' : /^(키워드|키워드입찰가|개별|false|n|미사용)$/.test(value) ? 'keyword' : '';
       const current = observedBid(r[amount]) ?? (bidMode === 'group' ? observedBid(r[normalBid]) : bidMode === 'keyword' || (type < 0 && normalBid < 0) ? observedBid(r[keywordBid]) : null);
-      parsed.push({line:i+1,gid:a,id:b,kw:w,group:text(r[group]),campaign:text(r[campaign]),bid:current,bidMode});
+      const pcUrl = formulas?.has(`${i+1}:${pc}`) ? '' : explicitUrl(r[pc]);
+      const mobileUrl = formulas?.has(`${i+1}:${mobile}`) ? '' : explicitUrl(r[mobile]);
+      parsed.push({line:i+1,gid:a,id:b,kw:w,group:text(r[group]),campaign:text(r[campaign]),bid:current,bidMode,...(pcUrl ? {pcUrl} : {}),...(mobileUrl ? {mobileUrl} : {})});
     }
     if (!parsed.length) throw Error('네이버 RAW에 키워드 데이터가 없어요.');
     if (needsGroup && ['group','campaign'].some(k => new Set(parsed.map(r=>r[k]).filter(Boolean)).size > 1)) {
@@ -213,14 +236,38 @@
     return new Uint8Array(out);
   }
   const quote = s => /[",\r\n]/.test(String(s)) ? '"' + String(s).replaceAll('"', '""') + '"' : String(s);
+  function templateLines(template, registration = false) {
+    const bytes = new Uint8Array(template);
+    const expectedHeader = registration
+      ? '광고그룹ID(필수),키워드(필수),PC URL(선택),모바일 URL(선택),"키워드입찰가(선택,숫자만)"'
+      : '광고그룹ID (선택),키워드ID (필수),키워드 (선택),"키워드입찰가 (필수,숫자만)"';
+    const templateError = () => Error(`네이버 키워드 ${registration ? '등록' : '입찰가 수정'} 원본 양식을 확인할 수 없어요.`);
+    if (bytes.length !== (registration ? 713 : 538)) throw templateError();
+    let lines;
+    try { lines = new TextDecoder('euc-kr', {fatal:true}).decode(bytes).split(registration ? /\r+\n/ : '\r\n'); } catch { throw templateError(); }
+    if (lines.length !== 7 || lines[5] !== expectedHeader || lines[6] !== '') throw templateError();
+    return lines.slice(0,6);
+  }
+  const referenceBid = v => Number.isSafeInteger(v) && v > 0;
+  function reviewWorkbookRows(template, parseCsv, selected, quotes, notes = []) {
+    if (!selected.length) throw Error('검토할 1:1 일치 행이 없어요.');
+    const rows = parseCsv(templateLines(template,true).join('\r\n'),true,',');
+    for (let i = 0; i < 5; i++) if (notes[i]) rows[i][5] = notes[i];
+    rows[5].push('PC 3순위 평균 입찰가 (원) · 검토용','모바일 3순위 평균 입찰가 (원) · 검토용');
+    const seen = new Set();
+    for (const r of selected) {
+      const item = r.raw;
+      if (!item || !gidOk(item.gid) || !idOk(item.id) || !outputKw(item.kw) || seen.has(item.id)) throw Error('검토 엑셀의 1:1 일치 행과 ID를 확인해 주세요.');
+      seen.add(item.id);
+      const q = quotes.get(key(item.kw));
+      const cell = dev => referenceBid(q?.[dev]) ? q[dev] : q?.[dev] === '조회 실패' || q?.[dev] === '응답 없음' ? q[dev] : '미조회';
+      rows.push([item.gid,item.kw,explicitUrl(item.pcUrl),explicitUrl(item.mobileUrl),parseBid(r.newBid),cell('pc'),cell('mobile')]);
+    }
+    return rows;
+  }
   function csvFiles(template, rows) {
     const bytes = new Uint8Array(template);
-    const expectedHeader = '광고그룹ID (선택),키워드ID (필수),키워드 (선택),"키워드입찰가 (필수,숫자만)"';
-    const templateError = () => Error('네이버 입찰가 변경 원본 양식을 확인할 수 없어요.');
-    if (bytes.length !== 538) throw templateError();
-    let lines;
-    try { lines = new TextDecoder('euc-kr', {fatal:true}).decode(bytes).split('\r\n'); } catch { throw templateError(); }
-    if (lines.length !== 7 || lines[5] !== expectedHeader || lines[6] !== '') throw templateError();
+    templateLines(bytes);
     if (!rows.length) throw Error('내보낼 행이 없어요.');
     const used = new Set();
     for (const r of rows) {
@@ -237,7 +284,7 @@
     }
     return files;
   }
-  const api = { MIN_BID, MAX_BID, BID_STEP, MAX_CSV_ROWS, parseBid, readTargets, readTargetText, parseTargets, parseTargetText, inspectRaw, bindRawGroup, parseRaw, isRawHeader, isFileRawHeader, match, review, validateExport, csvFiles };
+  const api = { MIN_BID, MAX_BID, BID_STEP, MAX_CSV_ROWS, parseBid, readTargets, readTargetText, parseTargets, parseTargetText, inspectRaw, bindRawGroup, parseRaw, isTargetHeader, isRawHeader, isFileRawHeader, match, review, validateExport, csvFiles, referenceBid, reviewWorkbookRows, keywordKey:key };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else window.BidMatch = api;
 })();

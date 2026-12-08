@@ -7,20 +7,22 @@
   const modeName = m => ({group:'그룹 기본',keyword:'키워드 개별'}[m] || '유형 미확인');
   const labels = {ready:'변경 준비',noBid:'입찰가 미입력',badBid:'입찰가 오류',same:'변경 없음',missing:'일치 없음',ambiguous:'RAW 복수 일치',duplicate:'대상 중복',invalid:'값 오류',conflict:'키워드·ID 불일치'};
   const priceHelp = BM ? `${n(BM.MIN_BID)}~${n(BM.MAX_BID)}원 · ${n(BM.BID_STEP)}원 단위 · 숫자만` : '';
-  const maxCsv = BM?.MAX_CSV_ROWS ?? 10000, maxFile = 30 * 1024 * 1024;
+  const maxCsv = BM?.MAX_CSV_ROWS ?? 10000, maxFile = 30 * 1024 * 1024, quoteBatchSize = 50;
+  const csvName = 'ko_edit_keyword_bid_template', fileAccept = '.txt,.csv,.tsv,.xlsx';
   const view = document.createElement('div');
   view.id = 'bidView'; view.className = 'hidden';
   view.innerHTML = `<div class="bm-shell">
     <main id="bidReviewPane">
       <header class="bm-hero"><h2>키워드 입찰가 조정</h2><p>등록된 키워드를 정확히 찾아, 내가 입력한 가격만 네이버 수정용 CSV로 만들어요. 네이버에 자동으로 변경하거나 업로드하지 않아요.</p></header>
       <div class="bm-inputs">
-        <section class="bm-card" aria-labelledby="bmTargetTitle">
+        <section class="bm-card" aria-labelledby="bmTargetTitle" data-file-drop>
           <h3 id="bmTargetTitle"><span class="bm-step">1</span>대상 키워드 올리기</h3>
-          <p class="bm-sub" id="bmTargetHelp">TXT는 한 줄에 키워드 하나씩 넣으세요. 엑셀이나 탭으로 나뉜 표는 ‘키워드’ 머리글이 필요해요. ‘변경입찰가’, ‘광고그룹ID’, ‘키워드ID’ 열은 선택이에요.</p>
-          <label class="bm-file bm-spaced fd-box" data-file-drop>대상 TXT / 엑셀 선택 또는 드롭<input id="bmTargetFile" type="file" accept=".txt,.xlsx" aria-describedby="bmTargetHelp"></label>
+          <p class="bm-sub" id="bmTargetHelp">TXT는 한 줄에 키워드 하나씩, 여러 열짜리 표는 ‘키워드’ 머리글을 넣어 주세요. ‘변경입찰가’, ‘광고그룹ID’, ‘키워드ID’ 열은 선택이에요.</p>
+          <label class="bm-file bm-spaced fd-box">대상 파일 선택 또는 드롭 (XLSX, CSV, TSV, TXT)<input id="bmTargetFile" type="file" accept="${fileAccept}" aria-describedby="bmTargetHelp"></label>
+          <p class="bm-status" id="bmTargetFileStatus" role="status"></p>
           <label class="bm-field bm-spaced hidden" id="bmTargetSheetBox">대상 엑셀 시트<select class="inp" id="bmTargetSheet"></select></label>
           <div class="bm-paste bm-spaced">
-            <label class="bm-field">TXT 키워드 붙여넣기<textarea class="inp" id="bmTargetText" rows="3" spellcheck="false" placeholder="한 줄에 키워드 하나 또는 머리글이 있는 표" aria-describedby="bmTargetHelp"></textarea></label>
+            <label class="bm-field">키워드·표 붙여넣기<textarea class="inp" id="bmTargetText" rows="3" spellcheck="false" placeholder="한 줄에 키워드 하나 또는 머리글이 있는 표" aria-describedby="bmTargetHelp"></textarea></label>
             <div class="bm-line"><button class="btn sm" id="bmReadTargetText" type="button" disabled>붙여넣은 키워드 불러오기</button><span class="bm-status" id="bmTargetTextStatus" role="status"></span></div>
           </div>
           <div class="bm-line bm-spaced"><button class="btn sm hidden" id="bmRemoveTarget" type="button">대상 빼기</button><span class="bm-status" id="bmTargetStatus" role="status"></span></div>
@@ -44,9 +46,9 @@
               <button class="btn hidden" id="bmStopApi" type="button">읽기 중지</button>
             </div>
           </div>
-          <div id="bmFilePane" class="hidden">
+          <div id="bmFilePane" class="hidden" data-file-drop>
             <p class="bm-sub" id="bmRawHelp">네이버 검색광고 ‘광고다운로드’ 원본을 넣으세요. 키워드·키워드ID와 머리글이 필요해요. 광고그룹 ID 열이 없는 키워드 목록은 기존 입찰가 열이 있어야 하고, 한 광고그룹에서 내려받은 파일만 사용할 수 있어요.</p>
-            <label class="bm-file fd-box" data-file-drop>RAW 파일 선택 또는 드롭 (TXT / TSV / CSV / XLSX)<input id="bmRawFile" type="file" accept=".txt,.csv,.tsv,.xlsx" aria-describedby="bmRawHelp"></label>
+            <label class="bm-file fd-box">RAW 파일 선택 또는 드롭 (TXT / TSV / CSV / XLSX)<input id="bmRawFile" type="file" accept="${fileAccept}" aria-describedby="bmRawHelp"></label>
             <label class="bm-field bm-spaced hidden" id="bmRawSheetBox">광고다운로드 시트<select class="inp" id="bmRawSheet"></select></label>
             <p class="bm-status" id="bmRawFileStatus" role="status"></p>
             <div class="bm-paste bm-spaced">
@@ -91,15 +93,15 @@
         </div>
       </section>
       <section class="bm-card hidden" id="bmExport" aria-labelledby="bmExportTitle">
-        <h3 id="bmExportTitle"><span class="bm-step">4</span>재검증 후 CSV 다운로드</h3>
+        <h3 id="bmExportTitle"><span class="bm-step">4</span>검토 엑셀 · 네이버 수정용 CSV</h3>
         <p class="bm-summary" id="bmExportScope"></p>
-        <p class="bm-sub" id="bmExportBasis"></p>
-        <p class="bm-sub">네이버 양식의 1~6행을 유지해요. 변경 대상이 ${n(maxCsv)}행을 넘으면 CSV를 여러 파일로 나눠요. 최종 적용은 네이버에서 직접 확인하고 진행하세요.</p>
-        <div class="bm-actions">
-          <button type="button" class="btn pri" id="bmCsv">재검증 후 CSV 받기</button>
-          <button type="button" class="btn" id="bmTxt">검증 결과 TXT</button>
-          <button type="button" class="btn hidden" id="bmStopExport">재검증 중지</button>
+        <div class="bm-downloads">
+          <div><h4>검토용 엑셀</h4><p class="bm-sub">1:1 일치한 행을 네이버 키워드 등록 양식 순서로 담아요. 새 입찰가를 입력하지 않아도 받을 수 있어요. 오른쪽 F·G열은 삭제 가능한 PC·모바일 3순위 평균 입찰가예요. 최근 4주 참고값이며, 새 입찰가에는 넣지 않아요.</p>
+          <div class="bm-actions"><button type="button" class="btn pri" id="bmXlsx">3순위 포함 검토 엑셀 받기</button><button type="button" class="btn hidden" id="bmSkipQuotes">조회를 건너뛰고 받기</button></div></div>
+          <div><h4>네이버에 적용할 파일</h4><p class="bm-sub" id="bmExportBasis"></p><p class="bm-sub">업로드는 검토 엑셀이 아닌 아래 CSV를 사용하세요. 양식의 1~6행을 유지하고 변경 대상 ${n(maxCsv)}행마다 파일을 나눠요. 검토 열은 CSV에 넣지 않아요.</p>
+          <div class="bm-actions"><button type="button" class="btn" id="bmCsv">재검증 후 CSV 받기</button><button type="button" class="btn" id="bmTxt">검증 결과 TXT</button></div></div>
         </div>
+        <div class="bm-actions"><button type="button" class="btn hidden" id="bmStopExport">내보내기 중지</button></div>
         <p class="bm-status" id="bmExportStatus" role="status"></p>
         <div class="bm-parts" id="bmParts"></div>
       </section>
@@ -115,7 +117,7 @@
   const immutable = rows => Object.freeze(rows.map(r => Object.freeze({...r})));
   const allGroups = '*';
   let source = 'api', targets = [], targetLabel = '', pastedTargetText = null, raw = null, pastedRawText = null, confirmingRaw = false;
-  let targetBook = null, rawBook = null, targetEpoch = 0, fileEpoch = 0;
+  let targetBook = null, rawBook = null, targetEpoch = 0, fileEpoch = 0, readingTarget = false;
   let pendingRaw = null, readingRaw = false;
   let apiTask = null, account = '', campaigns = [], campaignId = '', groups = [], groupKey = '', groupFailed = false;
   let matches = null, reviewed = [], matchEpoch = 0, matching = false, pageIndex = 0;
@@ -130,7 +132,7 @@
   function cancelExport() {
     exportTask?.controller.abort(); exportTask = null;
     clearTimeout(preparedTimer); preparedTimer = 0;
-    show('bmStopExport', false); $('bmParts').replaceChildren(); say('bmExportStatus');
+    show('bmStopExport', false); show('bmSkipQuotes', false); $('bmParts').replaceChildren(); say('bmExportStatus');
   }
   function resetReview() {
     matchEpoch++; matching = false; matches = null; reviewed = []; edits.clear(); pageIndex = 0;
@@ -148,7 +150,7 @@
     $('bmReadTargetText').disabled = input === pastedTargetText || !input.trim();
     $('bmReadRawText').disabled = source !== 'file' || confirmingRaw || rawInput === pastedRawText || rawInput === pendingRaw?.meta.pastedText || !rawInput.trim();
     $('bmApplyRawGroup').disabled = !pendingRaw || confirmingRaw || !$('bmManualGroup').value.trim() || !$('bmManualGroupAck').checked;
-    $('bmMatch').disabled = matching || rawIsPending() || Boolean(matches) || !targets.length || !raw?.rows.length;
+    $('bmMatch').disabled = matching || readingTarget || rawIsPending() || Boolean(matches) || !targets.length || !raw?.rows.length;
     $('bmGetCampaigns').disabled = Boolean(apiTask);
     $('bmCampaign').disabled = !campaigns.length;
     $('bmGroup').disabled = !groups.length;
@@ -194,56 +196,95 @@
   function textSize(input, label) {
     if (input.length > maxFile || new Blob([input]).size > maxFile) throw Error(`${label}을 30MB 이하로 나눠서 넣어 주세요.`);
   }
-  const targetText = input => input.includes('\t') ? BM.readTargets(window.XlsxLite.parseTsv(input, {raw:true})) : BM.readTargetText(input);
-  const rawTable = text => window.XlsxLite.tableText(text, {raw:true,csvHeader:BM.isFileRawHeader});
+  const targetTable = (text, delimiter) => window.XlsxLite.tableText(text, {raw:true,csvHeader:BM.isTargetHeader,delimiter});
+  const rawTable = (text, delimiter) => window.XlsxLite.tableText(text, {raw:true,csvHeader:BM.isFileRawHeader,delimiter});
+  function targetText(input) {
+    if (input.includes('\t')) return BM.readTargets(targetTable(input,'\t'));
+    if (/[,;]/.test(input)) {
+      const table = targetTable(input);
+      if (table.slice(0,50).some(row => row.length > 1 && BM.isTargetHeader(row))) return BM.readTargets(table);
+    }
+    return BM.readTargetText(input);
+  }
+  async function readFileReports(f, kind) {
+    fileSize(f);
+    const ext = /\.(txt|csv|tsv|xlsx)$/i.exec(f.name)?.[1].toLowerCase();
+    if (!ext) throw Error('XLSX, CSV, TSV, TXT만 읽을 수 있어요. .xls는 엑셀에서 .xlsx로 다시 저장해 주세요.');
+    const target = kind === 'Target', inspect = target ? BM.readTargets : BM.inspectRaw;
+    if (ext !== 'xlsx') {
+      const text = decodeTxt(await f.arrayBuffer()).replace(/^\ufeff/,'');
+      if (/[\x00-\x08\x0b\x0c\x0e-\x1f\ufffd]/.test(text)) throw Error('표의 글자를 읽을 수 없어요. TXT/CSV는 UTF-8이나 CP949로 저장해 주세요.');
+      const delimiter = ext === 'tsv' ? '\t' : undefined;
+      const report = target && ext === 'txt' ? targetText(text) : inspect((target ? targetTable : rawTable)(text,delimiter));
+      return {name:f.name,sheets:[{name:f.name,report}]};
+    }
+    const sheets = [], errors = [];
+    let hasTargetHeader = false;
+    for (const s of await window.XlsxLite.readFile(f,{raw:true,trackFormulas:true})) {
+      if (s.hidden) continue;
+      if (target && s.rows.slice(0,50).some((row,i)=>BM.isTargetHeader(row) && (row.filter(v=>String(v).trim()).length > 1 || i === 0))) hasTargetHeader = true;
+      try { sheets.push({name:s.name,report:inspect(s.rows,{formulas:s.formulas})}); }
+      catch(e) { errors.push(`${s.name}: ${message(e)}`); }
+    }
+    const candidates = target && (hasTargetHeader || sheets.some(s=>s.report.withHeader)) ? sheets.filter(s=>s.report.withHeader) : sheets;
+    if (!candidates.length) throw Error(errors.join('\n') || '읽을 수 있는 엑셀 시트가 없어요. 숨긴 시트는 표시한 뒤 넣어 주세요.');
+    return {name:f.name,excel:true,sheets:candidates,ignored:errors.length+sheets.length-candidates.length};
+  }
   const sheetName = (book, sheet) => book.excel ? `${book.name} · ${sheet.name}` : book.name;
   function sheetOptions(kind, book) {
     const many = book.sheets.length > 1;
-    fillOptions(`bm${kind}Sheet`, '사용할 시트 선택', book.sheets.map((s,i) => [s.name || `${i + 1}번 시트`, String(i)]));
+    fillOptions(`bm${kind}Sheet`, '사용할 시트 선택', book.sheets.map((s,i) => [`${s.name || `${i + 1}번 시트`} (${n(s.report.rows.length)}행)`, String(i)]));
     show(`bm${kind}SheetBox`, many); return many;
   }
-  function useTarget(report, name) {
-    targets = immutable(report.rows); targetLabel = name; updateControls();
+  const chooseSheet = book => `${book.name} · 읽을 수 있는 시트 ${n(book.sheets.length)}개. 사용할 시트를 선택해 주세요.${book.ignored ? ` · 다른 시트 ${n(book.ignored)}개 제외` : ''}`;
+  function finishTargetRead(token) {
+    if (token !== targetEpoch) return;
+    readingTarget = false; refreshRawControls();
+  }
+  async function applyTarget(report, name, token, input = null) {
+    const current = () => token === targetEpoch && (input == null || input === $('bmTargetText').value);
+    if (!current()) return;
+    if (edits.size && !await window.uiConfirm('새 대상을 적용하면 기존 검토와 직접 입력한 입찰가가 초기화돼요. 적용할까요?', {ok:'새 대상 적용',focusCancel:true})) {
+      if (current()) say(input == null ? 'bmTargetFileStatus' : 'bmTargetTextStatus','교체하지 않았어요. 기존 검토를 유지했어요.');
+      return;
+    }
+    if (!current()) return;
+    clearTarget(); targets = immutable(report.rows); targetLabel = name; pastedTargetText = input;
+    if (input != null) { targetBook = null; show('bmTargetSheetBox', false); }
+    show('bmRemoveTarget', true); say('bmTargetTextStatus'); say('bmTargetFileStatus');
     say('bmTargetStatus', `${name} · 대상 ${n(targets.length)}행${summaryNote(report)}`, 'ok');
+    updateControls();
   }
   $('bmTargetText').oninput = () => { say('bmTargetTextStatus'); updateControls(); };
-  $('bmReadTargetText').onclick = () => {
+  $('bmReadTargetText').onclick = async () => {
     const input = $('bmTargetText').value;
     if (input === pastedTargetText || !input.trim()) return;
-    let rows;
+    const token = ++targetEpoch; readingTarget = true; refreshRawControls();
+    try { textSize(input, '키워드 목록'); await applyTarget(targetText(input),'붙여넣은 키워드',token,input); }
+    catch(e) { if (token === targetEpoch) say('bmTargetTextStatus',message(e),'error'); }
+    finally { finishTargetRead(token); }
+  };
+  async function loadTargetFile(f) {
+    const token = ++targetEpoch; readingTarget = true; refreshRawControls();
+    say('bmTargetFileStatus',`${f.name} 읽는 중…`); say('bmTargetTextStatus');
     try {
-      textSize(input, '키워드 목록');
-      rows = targetText(input);
-    } catch(e) { say('bmTargetTextStatus', message(e), 'error'); return; }
-    targetEpoch++; targetBook = null; clearTarget(); pastedTargetText = input;
-    show('bmTargetSheetBox', false); show('bmRemoveTarget', true); say('bmTargetTextStatus');
-    useTarget(rows, '붙여넣은 키워드');
+      const book = await readFileReports(f,'Target'); if (token !== targetEpoch) return;
+      targetBook = book;
+      if (sheetOptions('Target',book)) return say('bmTargetFileStatus',chooseSheet(book));
+      const sheet = book.sheets[0];
+      await applyTarget(sheet.report,sheetName(book,sheet),token);
+    } catch(e) { if (token === targetEpoch) say('bmTargetFileStatus',`${f.name} · ${message(e)}${targets.length ? ' 기존 검토는 유지했어요.' : ''}`,'error'); }
+    finally { finishTargetRead(token); }
+  }
+  $('bmTargetSheet').onchange = async e => {
+    if (!targetBook) return;
+    const book = targetBook, token = ++targetEpoch, sheet = e.target.value === '' ? null : book.sheets[Number(e.target.value)];
+    if (!sheet) { say('bmTargetFileStatus',chooseSheet(book)); finishTargetRead(token); return; }
+    readingTarget = true; refreshRawControls();
+    try { await applyTarget(sheet.report,sheetName(book,sheet),token); }
+    finally { finishTargetRead(token); }
   };
-  $('bmTargetFile').onchange = async e => {
-    const f = e.target.files[0]; e.target.value = ''; if (!f) return;
-    const token = ++targetEpoch; targetBook = null; clearTarget(); show('bmTargetSheetBox', false); show('bmRemoveTarget', true); say('bmTargetTextStatus');
-    say('bmTargetStatus', `${f.name} 읽는 중…`);
-    try {
-      fileSize(f);
-      if (/\.txt$/i.test(f.name)) {
-        const bytes = await f.arrayBuffer(); if (token !== targetEpoch) return;
-        useTarget(targetText(decodeTxt(bytes)), f.name); return;
-      }
-      if (!/\.xlsx$/i.test(f.name)) throw Error('대상 목록은 TXT 또는 Excel 통합 문서(.xlsx)로 넣어 주세요.');
-      const sheets = await window.XlsxLite.readFile(f, {raw:true,rejectFormulas:true}); if (token !== targetEpoch) return;
-      if (!sheets.length) throw Error('엑셀 시트를 찾지 못했어요.');
-      targetBook = {sheets, name:f.name, excel:true};
-      if (sheetOptions('Target', targetBook)) return say('bmTargetStatus', `${f.name} · 사용할 시트를 선택해 주세요.`);
-      useTarget(BM.readTargets(sheets[0].rows), sheetName(targetBook,sheets[0]));
-    } catch(e) { if (token === targetEpoch) say('bmTargetStatus', message(e), 'error'); }
-  };
-  $('bmTargetSheet').onchange = e => {
-    targetEpoch++; clearTarget(); if (!targetBook) return;
-    const sheet = e.target.value === '' ? null : targetBook.sheets[Number(e.target.value)];
-    if (!sheet) return say('bmTargetStatus', `${targetBook.name} · 사용할 시트를 선택해 주세요.`);
-    try { useTarget(BM.readTargets(sheet.rows), sheetName(targetBook,sheet)); } catch(e) { say('bmTargetStatus', message(e), 'error'); }
-  };
-  $('bmRemoveTarget').onclick = () => { targetEpoch++; targetBook = null; clearTarget(); show('bmTargetSheetBox', false); show('bmRemoveTarget', false); say('bmTargetTextStatus'); say('bmTargetStatus'); };
+  $('bmRemoveTarget').onclick = () => { targetEpoch++; readingTarget = false; targetBook = null; clearTarget(); show('bmTargetSheetBox', false); show('bmRemoveTarget', false); say('bmTargetTextStatus'); say('bmTargetFileStatus'); say('bmTargetStatus'); };
   const currentFile = (token, meta = {}) => source === 'file' && token === fileEpoch && (meta.pastedText == null || meta.pastedText === $('bmRawText').value);
   async function applyRaw(report, meta, token, manualGroup = '') {
     if (!currentFile(token,meta) || confirmingRaw) return;
@@ -293,34 +334,55 @@
     catch(e) { if (currentFile(token)) say('bmRawTextStatus',message(e),'error'); }
     finally { if (currentFile(token)) refreshRawControls(); }
   };
-  $('bmRawFile').onchange = async e => {
-    const f = e.target.files[0]; e.target.value = ''; if (!f || source !== 'file') return;
-    const token = beginFileRaw(); rawBook = null; readingRaw = true; show('bmRawSheetBox',false); say('bmRawTextStatus'); refreshRawControls();
+  async function loadRawFile(f) {
+    if (source !== 'file' || confirmingRaw) return;
+    const token = beginFileRaw(); readingRaw = true; say('bmRawTextStatus'); refreshRawControls();
     say('bmRawFileStatus', `${f.name} 읽는 중…`);
     try {
-      fileSize(f);
-      if (!/\.(txt|csv|tsv|xlsx)$/i.test(f.name)) throw Error('광고다운로드 원본은 TXT, CSV, TSV 또는 XLSX로 넣어 주세요.');
-      const sheets = /\.txt$/i.test(f.name) ? [{name:f.name,rows:rawTable(decodeTxt(await f.arrayBuffer()))}]
-        : await window.XlsxLite.readFile(f, {raw:true,csvHeader:BM.isFileRawHeader,rejectFormulas:true});
-      if (!currentFile(token)) return;
-      if (!sheets.length) throw Error('파일에 읽을 시트가 없어요.');
-      rawBook = {sheets, name:f.name, excel:/\.xlsx$/i.test(f.name)};
-      if (sheetOptions('Raw',rawBook)) return say('bmRawFileStatus', `${f.name} · 사용할 시트를 선택해 주세요.`);
+      const book = await readFileReports(f,'Raw'); if (!currentFile(token)) return;
+      rawBook = book;
+      if (sheetOptions('Raw',book)) return say('bmRawFileStatus',chooseSheet(book));
+      const sheet = book.sheets[0];
       say('bmRawFileStatus');
-      await readRawCandidate(BM.inspectRaw(sheets[0].rows),{name:sheetName(rawBook,sheets[0])},token);
-    } catch(e) { if (currentFile(token)) say('bmRawFileStatus',message(e),'error'); }
+      await readRawCandidate(sheet.report,{name:sheetName(book,sheet)},token);
+    } catch(e) { if (currentFile(token)) say('bmRawFileStatus',`${f.name} · ${message(e)}${raw ? ' 기존 검토는 유지했어요.' : ''}`,'error'); }
     finally { if (currentFile(token)) { readingRaw = false; refreshRawControls(); } }
-  };
+  }
   $('bmRawSheet').onchange = async e => {
     if (!rawBook || source !== 'file') return;
     const token = beginFileRaw(), sheet = e.target.value === '' ? null : rawBook.sheets[Number(e.target.value)];
     refreshRawControls();
-    if (!sheet) return say('bmRawFileStatus', `${rawBook.name} · 사용할 시트를 선택해 주세요.`);
+    if (!sheet) return say('bmRawFileStatus',chooseSheet(rawBook));
     say('bmRawFileStatus');
-    try { await readRawCandidate(BM.inspectRaw(sheet.rows),{name:sheetName(rawBook,sheet)},token); }
+    try { await readRawCandidate(sheet.report,{name:sheetName(rawBook,sheet)},token); }
     catch(e) { if (currentFile(token)) say('bmRawFileStatus',message(e),'error'); }
   };
   $('bmRemoveRaw').onclick = () => { beginFileRaw(); rawBook = null; clearRaw(); show('bmRawSheetBox',false); show('bmRemoveRaw',false); say('bmRawTextStatus'); say('bmRawStatus'); say('bmRawFileStatus'); };
+
+  function fileIngress(kind, load, enabled = () => true) {
+    const input = $(`bm${kind}File`), box = $(`bm${kind}Text`), area = input.closest('.bm-card');
+    const handle = files => {
+      if (files.length === 1) return load(files[0]);
+      else say(`bm${kind}FileStatus`,files.length ? '파일은 한 번에 하나만 넣어 주세요.' : '붙여넣은 파일을 읽을 수 없어요. 파일 선택으로 다시 넣어 주세요.','error');
+    };
+    input.onchange = e => {
+      const files = Array.from(e.target.files || []); e.target.value = '';
+      if (files.length && enabled()) return handle(files);
+    };
+    area.addEventListener('paste',e => {
+      if (!enabled()) return;
+      const dt = e.clipboardData, files = Array.from(dt?.files || []);
+      if (!files.length) for (const x of dt?.items || []) if (x.kind === 'file') { const f = x.getAsFile(); if (f) files.push(f); }
+      if (files.length) { e.preventDefault(); handle(files); return; }
+      if (e.target !== box || dt?.getData('text/plain')?.trim()) return;
+      const rows = window.XlsxLite.clipRows(dt,{raw:true});
+      if (!rows) return;
+      const tsv = rows.map(r=>r.map(c=>`"${String(c).replaceAll('"','""')}"`).join('\t')).join('\n');
+      e.preventDefault(); box.setRangeText(tsv,box.selectionStart,box.selectionEnd,'end'); box.dispatchEvent(new Event('input',{bubbles:true}));
+    });
+  }
+  fileIngress('Target',loadTargetFile);
+  fileIngress('Raw',loadRawFile,() => source === 'file' && !confirmingRaw);
 
   async function getApi(path, params, signal) {
     const q = new URLSearchParams(params), suffix = q.size ? `?${q}` : '';
@@ -435,9 +497,12 @@
     return !q && !status ? reviewed : reviewed.filter(r => (!q || searchText(r).includes(q)) && (!status || (status === 'unresolved' ? isUnresolved(r) : r.status === status)));
   }
   function scopeInfo(rows = filtered()) {
-    const ready = []; let same = 0, unresolved = 0;
-    for (const r of rows) { if (r.status === 'ready') ready.push(r); else if (r.status === 'same') same++; else unresolved++; }
-    return {rows,ready,same,unresolved,outside:reviewed.length - rows.length,filtered:filterActive(),count:ready.length};
+    const ready = [], matched = []; let same = 0, unresolved = 0;
+    for (const r of rows) {
+      if (r.raw) matched.push(r);
+      if (r.status === 'ready') ready.push(r); else if (r.status === 'same') same++; else unresolved++;
+    }
+    return {rows,ready,matched,same,unresolved,outside:reviewed.length - rows.length,filtered:filterActive(),count:ready.length};
   }
   const scopeLabel = s => s.filtered ? '검색·필터 범위 (모든 페이지)' : '대상 전체 (모든 페이지)';
   const editText = r => edits.get(r.index) ?? r.target.bid ?? '';
@@ -459,9 +524,10 @@
     const s = scopeInfo(rows); let ready = 0, same = 0;
     for (const r of reviewed) { if (r.status === 'ready') ready++; else if (r.status === 'same') same++; }
     $('bmSummary').textContent = `대상 ${n(reviewed.length)}행 · 변경 준비 ${n(ready)}행 · 미해결 ${n(reviewed.length - ready - same)}행 · 변경 없음 ${n(same)}행`;
-    $('bmExportScope').textContent = `${scopeLabel(s)} ${n(rows.length)}행 중 CSV ${n(s.count)}행 · 미해결 ${n(s.unresolved)}행 · 변경 없음 ${n(s.same)}행${s.outside ? ` · 범위 밖 ${n(s.outside)}행` : ''}`;
+    $('bmExportScope').textContent = `${scopeLabel(s)} ${n(rows.length)}행 중 검토 엑셀 ${n(s.matched.length)}행 · 변경 CSV ${n(s.count)}행${s.outside ? ` · 범위 밖 ${n(s.outside)}행` : ''}`;
     $('bmExportBasis').textContent = raw?.source === 'api' ? `공식 API · ${raw.name}. CSV를 만들기 직전에 같은 범위의 키워드·ID·현재 입찰가를 다시 읽어요.` : `${raw?.pasted ? '붙여넣기 기준' : '파일 기준'} · ${raw?.name ?? ''}. ${raw?.manualGroup ? `광고그룹 ID: ${raw.manualGroup} (직접 입력). ` : ''}가져온 원본으로만 재검증하며, 네이버의 현재 상태나 실제 광고그룹 소속을 조회하지 않아요.`;
-    $('bmCsv').disabled = !s.count || rawIsPending() || Boolean(exportTask);
+    $('bmXlsx').disabled = !s.matched.length || readingTarget || rawIsPending() || Boolean(exportTask);
+    $('bmCsv').disabled = !s.count || readingTarget || rawIsPending() || Boolean(exportTask);
     $('bmTxt').disabled = !rows.length || Boolean(exportTask);
     $('bmBulkApply').disabled = !rows.some(r => r.raw && !String(editText(r)).trim());
     return s;
@@ -478,7 +544,7 @@
   }
   for (const [k,v] of Object.entries(labels)) $('bmFilter').add(new Option(v,k));
   $('bmMatch').onclick = async () => {
-    if (matching || rawIsPending() || matches || !raw?.rows.length || !targets.length) return;
+    if (matching || readingTarget || rawIsPending() || matches || !raw?.rows.length || !targets.length) return;
     resetReview(); const token = matchEpoch; matching = true; updateControls(); say('bmMatchStatus', '대상과 RAW의 정확 일치 여부 확인 중…');
     try {
       await new Promise(resolve => setTimeout(resolve,20)); if (token !== matchEpoch) return;
@@ -516,7 +582,6 @@
     a.href = u; a.download = filename; document.body.append(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(u),10000);
   }
-  const csvName = 'ko_edit_keyword_bid_template';
   function downloadCsv(bytes, i = null) { saveBlob(new Blob([bytes],{type:'text/csv;charset=windows-949'}), `${csvName}${i == null ? '' : `_${i + 1}`}.csv`); }
   const txtCell = v => String(v ?? '').replace(/[\t\r\n]/g,' ');
   $('bmTxt').onclick = () => {
@@ -537,7 +602,99 @@
     });
   }
   const currentExport = t => exportTask === t && !t.controller.signal.aborted;
-  $('bmStopExport').onclick = () => { if (!exportTask) return; cancelExport(); renderSummary(); say('bmExportStatus', '재검증을 중지했어요. CSV를 만들지 않았어요.', 'warn'); };
+  $('bmStopExport').onclick = () => { if (!exportTask) return; cancelExport(); renderSummary(); say('bmExportStatus', '내보내기를 중지했어요. 파일을 만들지 않았어요.', 'warn'); };
+  async function getTemplate(signal, registration = false) {
+    const filename = registration ? 'ko_add_keyword_template.csv' : `${csvName}.csv`;
+    const response = await fetch(filename,{cache:'no-store',signal});
+    if (!response.ok) throw Error(`네이버 ${registration ? '키워드 등록' : '입찰가 수정'} 원본 양식을 불러오지 못했어요.`);
+    return new Uint8Array(await response.arrayBuffer());
+  }
+  async function getPosition3(keywords, scope, signal) {
+    const response = await fetch('/api/bid-review/position3',{
+      method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({keywords,scope}),cache:'no-store',signal
+    });
+    const j = await response.json().catch(() => null);
+    if (!response.ok) throw Object.assign(Error(j?.error || '3순위 응답을 읽지 못했어요.'),{status:response.status});
+    if (j?.position !== 3 || !Array.isArray(j.rows) || !/^[a-f0-9]{64}$/.test(j.scope)) throw Error('3순위 응답을 확인하지 못했어요.');
+    if (scope && j.scope !== scope) throw Object.assign(Error('다른 계정의 3순위 응답이에요.'),{status:409});
+    const rows = new Map(), allowed = new Set(keywords.map(BM.keywordKey));
+    for (const row of j.rows) {
+      const key = BM.keywordKey(row?.keyword);
+      if (!allowed.has(key) || rows.has(key)) throw Error('요청과 다른 3순위 키워드 응답이에요.');
+      rows.set(key,Object.fromEntries(['pc','mobile'].map(dev=>[dev,BM.referenceBid(row[dev]) ? row[dev] : j.errors?.[dev] ? '조회 실패' : '응답 없음'])));
+    }
+    for (const key of allowed) if (!rows.has(key)) rows.set(key,{pc:'응답 없음',mobile:'응답 없음'});
+    return {rows,scope:j.scope,errors:j.errors || {},checkedAt:typeof j.checkedAt === 'string' && Number.isFinite(Date.parse(j.checkedAt)) ? j.checkedAt : null};
+  }
+  async function collectQuotes(selected, snapshot, t, progress) {
+    const keys = [...new Map(selected.map(r => [BM.keywordKey(r.raw.kw),r.raw.kw])).values()];
+    const quotes = new Map(), signal = AbortSignal.any([t.controller.signal,t.skipQuotes.signal]);
+    let scope = snapshot.scope?.account, hint = '', checkedAt = null;
+    progress(0,keys.length);
+    for (let i = 0; i < keys.length && !signal.aborted; i += quoteBatchSize) {
+      const keysNow = keys.slice(i,i+quoteBatchSize);
+      try {
+        const result = await getPosition3(keysNow,scope,signal);
+        if (signal.aborted) break;
+        scope = result.scope; checkedAt = result.checkedAt || checkedAt;
+        for (const [key,value] of result.rows) quotes.set(key,value);
+        const errors = Object.values(result.errors);
+        if (errors.includes('rate')) { hint = '네이버 API 호출 한도로 남은 조회를 멈췄어요.'; break; }
+        if (errors.includes('auth')) { hint = '네이버 API 연결 권한을 확인해 주세요.'; break; }
+        if (errors.length === 2) { hint = 'PC·모바일 모두 응답하지 않아 남은 조회를 멈췄어요.'; break; }
+      } catch(e) {
+        if (signal.aborted) break;
+        if (e.status === 409) { quotes.clear(); checkedAt = null; hint = '연결된 광고 계정이 바뀌어 3순위 참고값을 넣지 않았어요.'; }
+        else if (e.status === 404) hint = '서버를 다시 시작하면 3순위 조회를 사용할 수 있어요.';
+        else if (e.status === 503) hint = '검색광고 API가 연결되지 않았어요. 설정에서 연결해 주세요.';
+        else if (e.status === 429) hint = message(e);
+        else {
+          for (const key of keysNow) quotes.set(BM.keywordKey(key),{pc:'조회 실패',mobile:'조회 실패'});
+          hint = '3순위 조회에 실패해 남은 조회를 멈췄어요.';
+        }
+        break;
+      }
+      progress(Math.min(i+keysNow.length,keys.length),keys.length);
+      if (i+keysNow.length < keys.length) await new Promise(resolve=>setTimeout(resolve,150));
+    }
+    if (t.skipQuotes.signal.aborted && !hint) hint = '남은 3순위 조회를 건너뛰었어요.';
+    return {quotes,hint,checkedAt};
+  }
+  $('bmSkipQuotes').onclick = () => { exportTask?.skipQuotes?.abort(); show('bmSkipQuotes',false); };
+  $('bmXlsx').onclick = async () => {
+    if (exportTask || readingTarget || rawIsPending() || !matches || !raw) return;
+    const s = scopeInfo(), selected = s.matched, snapshot = raw; if (!selected.length) return;
+    cancelExport();
+    const t = {controller:new AbortController(),skipQuotes:new AbortController(),at:Date.now()};
+    exportTask = t; renderSummary(s.rows); show('bmStopExport',true); show('bmSkipQuotes',true);
+    let done = 0, total = 0;
+    const progress = (a = done,b = total) => {
+      done=a; total=b;
+      if (currentExport(t)) say('bmExportStatus',`${total ? `PC·모바일 3순위 조회: 키워드 ${n(done)} / ${n(total)}` : '검토 엑셀 양식 확인 중'} · ${between(t.at)}`);
+    };
+    progress(); const timer = setInterval(progress,1000);
+    try {
+      const bytes = await getTemplate(t.controller.signal,true); if (!currentExport(t)) return;
+      const {quotes,hint,checkedAt} = await collectQuotes(selected,snapshot,t,progress); if (!currentExport(t)) return;
+      const notes = [
+        '검토용 엑셀 · F·G열은 필요 없으면 삭제하세요.',
+        '출처: 네이버 검색광고 API · 최근 4주 해당 순위의 평균 (3순위 보장 아님)',
+        checkedAt ? `조회 기준: ${new Date(checkedAt).toLocaleString('ko-KR',{timeZone:'Asia/Seoul'})} (한국 시간)` : '3순위 조회값 없음',
+        '이미 등록된 키워드예요. E열은 직접 정한 입찰가만 담아요. 변경은 앱의 재검증 후 CSV를 쓰세요.',
+        snapshot.manualGroup ? '그룹 ID는 직접 입력한 값이며 실제 소속은 확인하지 않았어요.' : hint
+      ];
+      const rows = BM.reviewWorkbookRows(bytes,window.XlsxLite.parseCsv,selected,quotes,notes);
+      const blob = window.XlsxLite.writeXlsx([{name:'입찰가 검토',rows,widths:[32,32,30,30,34,39,43],headerRow:6,secondaryHeaderFrom:6,filter:true}]);
+      const count = dev => selected.reduce((a,r)=>a+Number(BM.referenceBid(quotes.get(BM.keywordKey(r.raw.kw))?.[dev])),0);
+      const pc = count('pc'), mobile = count('mobile');
+      saveBlob(blob,'키워드_입찰가_검토.xlsx');
+      say('bmExportStatus',`검토 엑셀 ${n(selected.length)}행을 만들었어요. PC 참고값 ${n(pc)}행 · 모바일 참고값 ${n(mobile)}행${hint ? ` · ${hint}` : ''}`,pc === selected.length && mobile === selected.length ? 'ok' : 'warn');
+    } catch(e) { if (currentExport(t)) say('bmExportStatus',message(e),'error'); }
+    finally {
+      clearInterval(timer);
+      if (currentExport(t)) { exportTask = null; show('bmStopExport',false); show('bmSkipQuotes',false); renderSummary(); }
+    }
+  };
   function prepareParts(files, verifiedAt) {
     const expires = verifiedAt + 3 * 60 * 1000;
     const expire = () => { $('bmParts').replaceChildren(); say('bmExportStatus', '검증 시간이 지나 분할 파일을 닫았어요. 남은 파일은 다시 재검증해 주세요.', 'warn'); };
@@ -548,7 +705,7 @@
     preparedTimer = setTimeout(expire,Math.max(0,expires - Date.now()));
   }
   $('bmCsv').onclick = async () => {
-    if (exportTask || rawIsPending() || !matches || !raw) return;
+    if (exportTask || readingTarget || rawIsPending() || !matches || !raw) return;
     const s = scopeInfo(), selected = s.ready; if (!selected.length) return;
     cancelExport(); const snapshot = raw, input = targets;
     const t = {controller:new AbortController(),at:Date.now()}; exportTask = t; renderSummary(s.rows);
@@ -564,9 +721,7 @@
         if (!(await window.uiConfirm(lines.join('\n'),{ok:'확인하고 재검증',cancel:'돌아가기',focusCancel:Boolean(snapshot.manualGroup)})) || !currentExport(t)) return;
       }
       show('bmStopExport', true); say('bmExportStatus','CSV 대상 재검증 중…');
-      const template = await fetch('ko_edit_keyword_bid_template.csv',{cache:'no-store',signal:t.controller.signal});
-      if (!template.ok) throw Error('네이버 CSV 양식 원본을 불러오지 못했어요.');
-      const bytes = new Uint8Array(await template.arrayBuffer()); if (!currentExport(t)) return;
+      const bytes = await getTemplate(t.controller.signal); if (!currentExport(t)) return;
       const live = await freshRows(snapshot,t); if (!currentExport(t)) return;
       const verified = await BM.validateExport(input,live,selected); if (!currentExport(t)) return;
       const files = await BM.csvFiles(bytes,verified); if (!currentExport(t)) return;
