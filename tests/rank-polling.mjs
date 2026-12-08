@@ -127,13 +127,14 @@ test('bounded poll, revision, legacy API, and server rank/alert behavior', async
 
 test('browser switches selection, ignores stale replies, suspends pane work and keeps alerts', async () => {
   const requests = [], intervals = new Map(), callbacks = new Map(), storage = new Map([['pltSel', 'a']]);
-  let nextId = 0, react, paneHidden = false, renders = 0;
+  let nextId = 0, react, paneHidden = false, renders = 0, finds = 0;
   const newNode = () => ({ dataset: {}, classList: { toggle() {} }, querySelector: () => null, querySelectorAll: () => [] });
   const root = { isConnected: true, contains: () => false, parentElement: null,
     set innerHTML(value) {
       this.html = value; renders++; this.nodes = new Map();
       for (const s of ['.plt-chips', '#pltHead', '#pltBulkW', 'table.plt', 'table.plt thead', 'table.plt tbody', '.plt-tbl', '#pltNew', '#pltChart']) this.nodes.set(s, newNode());
       this.nodes.get('table.plt tbody').rows = [];
+      if (value.includes('id="pltFind"')) this.nodes.set('#pltFind', newNode());
       this.chips = Array.from(value.matchAll(/data-tid="([^"]+)"/g), ([, tid]) => ({ dataset: { tid } }));
     },
     querySelector(s) { return this.nodes?.get(s); },
@@ -168,7 +169,7 @@ test('browser switches selection, ignores stale replies, suspends pane work and 
     assert.equal(r.url.searchParams.get('id'), id);
     return r;
   };
-  window.__PLT.mount(root);
+  window.__PLT.mount(root, () => { finds++; });
   assert.equal(requests.length, 0);
   assert.deepEqual([...intervals.values()].map((t) => t.ms), [15000]);
   document.hidden = false; callbacks.get('visibilitychange')();
@@ -183,6 +184,8 @@ test('browser switches selection, ignores stale replies, suspends pane work and 
   assert.equal(bRequest.url.searchParams.has('rev'), false);
   bRequest.send(payload('b')); await settle();
   assert.match(root.html, /data-cid="b"/);
+  root.querySelector('#pltFind').onclick();
+  assert.equal(finds, 1, 'the current tracker connects its find button to the shared finder');
   stale.send(payload('a')); await settle();
   assert.equal(storage.get('pltSel'), 'b');
   assert.match(root.html, /data-cid="b"/);

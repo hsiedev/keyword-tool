@@ -19,11 +19,11 @@
     nPc: +localStorage.getItem('plNPc') || 3, nMo: +localStorage.getItem('plNMo') || 3,
     dev: localStorage.getItem('plDev') === 'mo' ? 'mo' : 'pc',
     thread: [], prev: null, band: 0,
-    q: '', onlyMiss: false, sort: { key: 'i', dir: 1 }, page: 1, timer: 0, perfBusy: false,
+    q: '', onlyMiss: false, sort: { key: 'i', dir: 1 }, page: 1, draftPage: 1, timer: 0, perfBusy: false,
     reportView: null, columnEdit: null,
     track: localStorage.getItem('plTrack') === '1', // 순위 추적 화면 (pl-track.js)
   };
-  const PG = 100;
+  const PG = 100, DRAFT_PG = 300;
   const BANDS = { pc: [['', '전체'], ['1-3', '1~3위'], ['4-10', '4~10위'], ['11-', '11위~']], mo: [['', '전체'], ['1-3', '1~3위'], ['4-5', '4~5위'], ['6-', '6위~']] };
   const inBand = (x, band) => { if (!band) return true; if (!x?.seen) return false; const v = Math.round(x.avg), [a, b] = band.split('-').map((n) => (n === '' ? Infinity : +n)); return v >= a && v <= b; };
   const runs = () => window.SETTINGS?.rules?.powerlink?.runs || 4;
@@ -520,7 +520,7 @@
         catch (e) { toast(e.message, 'warn'); }
         finally { avg.disabled = false; }
       };
-      window.__PLT.mount($('#pltRoot'));
+      window.__PLT.mount($('#pltRoot'), Finder.open);
       return;
     }
     box.innerHTML = `<div class="sec"><h2>파워링크 분석기 <span class="muted" style="font-size:13px;font-weight:500">내 파워링크가 실제 네이버 검색 화면(로그아웃 상태)에서 몇 위인지 · AI 없이 이 PC에서 직접 검색</span></h2>
@@ -533,8 +533,9 @@
   const etaOf = (sec) => (sec < 60 ? `약 ${Math.ceil(sec)}초` : sec < 3600 ? `약 ${Math.round(sec / 60)}분` : `약 ${Math.floor(sec / 3600)}시간 ${Math.round((sec % 3600) / 60)}분`);
   const cntTxt = () => { const rows = S.draft.rows, on = rows.filter((r) => r.on).length; return { head: rows.length ? `${rows.length.toLocaleString('ko-KR')}개 중 ${on.toLocaleString('ko-KR')}개 체크` : '', bar: `체크한 ${on.toLocaleString('ko-KR')}개 × ${S.devices.map((d) => DEVN[d]).join('·')} · 예상 ${etaOf(on * S.devices.length * (runs() + 0.2) * gapS())}` }; };
   function newHTML() {
-    const rows = S.draft.rows, on = rows.filter((r) => r.on).length, C = cntTxt();
-    const view = rows.slice(0, 300);
+    const rows = S.draft.rows, C = cntTxt(), pages = Math.max(1, Math.ceil(rows.length / DRAFT_PG));
+    S.draftPage = Math.min(S.draftPage, pages);
+    const start = (S.draftPage - 1) * DRAFT_PG, view = rows.slice(start, start + DRAFT_PG);
     return `${window.WorkTitle.field('plName')}
     <div class="grid g2">
       <div class="card"><h3>① 내 광고 · 조건</h3>
@@ -562,9 +563,9 @@
       <div class="pl-bar"><button class="btn" data-pick="ok">노출가능만</button><button class="btn" data-pick="all">전체</button><button class="btn" data-pick="none">모두 해제</button><button class="btn" data-find title="키워드 찾기 (Ctrl+F)">⌕ 키워드 찾기</button>
         <span class="muted" id="plEta">${C.bar}</span><span style="flex:1"></span>
         <button class="btn" id="plClr">목록 비우기</button><button class="btn pri" id="plGo">분석 시작</button></div>
-      <div class="tbl-wrap" style="max-height:420px;margin-top:10px"><table class="rel"><thead><tr><th style="width:34px"><input type="checkbox" id="plAll" ${rows.every((r) => r.on) ? 'checked' : ''}></th><th>#</th><th class="l">키워드</th><th class="l">상태</th><th>현재 입찰가</th><th>계정 PC 평균순위</th><th>계정 모바일 평균순위</th></tr></thead>
-      <tbody>${view.map((r, i) => `<tr data-kw="${e2(r.kw)}"><td><input type="checkbox" data-on="${i}" ${r.on ? 'checked' : ''}></td><td class="muted">${i + 1}</td><td class="l"><b>${e2(r.kw)}</b></td><td class="l ${r.state && r.state !== '노출가능' ? 'muted' : ''}">${e2(r.state || '')}</td><td>${r.bid == null ? '' : n0(r.bid) + '원'}</td><td>${r.acctPc || ''}</td><td>${r.acctMo || ''}</td></tr>`).join('')}</tbody></table>
-      ${rows.length > view.length ? `<div class="muted" style="padding:8px">… 나머지 ${(rows.length - view.length).toLocaleString('ko-KR')}개는 표에서 생략 (체크 상태는 그대로 반영)</div>` : ''}</div></div>` : ''}`;
+      <div class="tbl-wrap" id="plDraftWrap" style="max-height:420px;margin-top:10px"><table class="rel"><thead><tr><th style="width:34px"><input type="checkbox" id="plAll" ${rows.every((r) => r.on) ? 'checked' : ''}></th><th>#</th><th class="l">키워드</th><th class="l">상태</th><th>현재 입찰가</th><th>계정 PC 평균순위</th><th>계정 모바일 평균순위</th></tr></thead>
+      <tbody>${view.map((r, i) => `<tr data-find-row="${start + i}"><td><input type="checkbox" data-on="${start + i}" ${r.on ? 'checked' : ''}></td><td class="muted">${start + i + 1}</td><td class="l"><b>${e2(r.kw)}</b></td><td class="l ${r.state && r.state !== '노출가능' ? 'muted' : ''}">${e2(r.state || '')}</td><td>${r.bid == null ? '' : n0(r.bid) + '원'}</td><td>${r.acctPc || ''}</td><td>${r.acctMo || ''}</td></tr>`).join('')}</tbody></table></div>
+      ${pages > 1 ? `<div class="pager"><button type="button" data-draft-pg="${S.draftPage - 1}" ${S.draftPage === 1 ? 'disabled' : ''}>이전</button><span class="muted" id="plDraftPage">${S.draftPage} / ${pages} 페이지</span><button type="button" data-draft-pg="${S.draftPage + 1}" ${S.draftPage === pages ? 'disabled' : ''}>다음</button></div>` : ''}</div>` : ''}`;
   }
   function bindNew() {
     $('#plName').value = S.draft.title || '';
@@ -598,6 +599,13 @@
     $$('[data-on]').forEach((c) => (c.onchange = () => { S.draft.rows[+c.dataset.on].on = c.checked; const C = cntTxt(); $('#plCnt').textContent = C.head; $('#plEta').textContent = C.bar; $('#plAll').checked = S.draft.rows.every((r) => r.on); }));
     $('#plClr').onclick = () => { S.draft = { title: S.draft.title, rows: [], file: '', paste: '', reports: [], period: {} }; draw(); };
     $('#plGo').onclick = start;
+    $$('[data-draft-pg]').forEach(b => b.onclick = () => { showDraftPage(+b.dataset.draftPg); $('#plDraftWrap').scrollIntoView({ block: 'nearest' }); });
+  }
+
+  function showDraftPage(page) {
+    const pending = $('#plPaste').value;
+    S.draftPage = page; draw();
+    $('#plPaste').value = pending;
   }
 
   // ---- 작업 결과
@@ -802,7 +810,7 @@
           const v = raw?.[c.raw];
           return '<td class="pl-raw-cell">' + (v === null ? '<span class="muted" title="같은 키워드와 열에 값이 여러 개라 확인이 필요해요">중복</span>' : v === undefined ? '<span class="muted" title="보고서에 값이 없어요">-</span>' : '<span title="' + e2(v) + '">' + e2(v) + '</span>') + '</td>';
         };
-        return `<tr data-kw="${e2(r.kw)}"><td class="l pl-key-col"><b>${e2(r.kw)}</b></td>${layout.map(c => c.raw == null ? cells[c.id] : rawCell(c)).join('')}</tr>`;
+        return `<tr data-find-row="${e2(r.i)}"><td class="l pl-key-col"><b>${e2(r.kw)}</b></td>${layout.map(c => c.raw == null ? cells[c.id] : rawCell(c)).join('')}</tr>`;
       }).join('')}</tbody></table>`;
   }
 
@@ -891,71 +899,106 @@
     if (S.job === j) draw();
   }
 
-  // ---------------------------------------------------------------- 키워드 찾기 (작은 창)
-  const nk = (v) => String(v || '').replace(/\s+/g, '').toUpperCase();
-  var Finder = (() => {
+  // ---------------------------------------------------------------- 현재 화면의 키워드 찾기
+  function findScope() {
+    const pane = $('#plView');
+    if (!pane || pane.classList.contains('hidden')) return null;
+    if (S.track) return window.__PLT?.findScope();
+    const job = S.job, wrap = job ? '#plTblWrap' : '#plDraftWrap';
+    if (!$(wrap, pane)) return null;
+    const pageKey = job ? 'page' : 'draftPage', pageSize = job ? PG : DRAFT_PG;
+    return {
+      id: job ? ['job', job.id, S.dev, S.band, S.onlyMiss].join(':') : 'draft',
+      label: job ? '현재 분석 결과 · ' + DEVN[S.dev] : '새 분석 키워드 목록',
+      rows: () => (job ? rowsView() : S.draft.rows).map((r, i) => ({ id: String(job ? r.i : i), kw: r.kw })),
+      locate: id => $$(wrap + ' tr[data-find-row]', pane).find(tr => tr.dataset.findRow === id),
+      reveal(i) {
+        const page = Math.floor(i / pageSize) + 1;
+        if (S[pageKey] === page) return;
+        if (job) { S.page = page; draw(); } else showDraftPage(page);
+      },
+    };
+  }
+  const findKey = v => String(v ?? '').normalize('NFC').replace(/\s+/g, '').toUpperCase();
+  const Finder = (() => {
     const box = document.createElement('div');
     box.className = 'pl-find hidden';
-    box.innerHTML = '<span class="pl-find-ic">⌕</span><input id="plFindQ" placeholder="찾을 키워드 · Enter" autocomplete="off"><span class="muted" id="plFindN"></span><button title="이전 (Shift+Enter)" data-fd="-1">▲</button><button title="다음 (Enter)" data-fd="1">▼</button><button title="닫기 (Esc)" data-fd="x">✕</button>';
+    box.setAttribute('role', 'search');
+    box.setAttribute('aria-label', '키워드 찾기');
+    box.innerHTML = '<div class="muted" id="plFindScope"></div><div class="pl-find-line"><span class="pl-find-ic" aria-hidden="true">⌕</span><input type="search" id="plFindQ" aria-label="찾을 키워드" aria-describedby="plFindScope" placeholder="찾을 키워드 · Enter" autocomplete="off"><span class="muted" role="status" id="plFindN"></span><button type="button" title="이전 (Shift+Enter)" aria-label="이전 결과" data-fd="-1">▲</button><button type="button" title="다음 (Enter)" aria-label="다음 결과" data-fd="1">▼</button><button type="button" title="닫기 (Esc)" aria-label="검색 닫기" data-fd="x">✕</button></div>';
     document.body.appendChild(box);
-    const inp = box.querySelector('input'), cnt = box.querySelector('#plFindN');
-    let hits = [], at = -1, lastQ = '', curKw = '';
-    const list = () => (S.job ? rowsView() : S.draft.rows);
-    function search() {
-      const q = nk(inp.value);
-      lastQ = inp.value;
-      if (!q) { hits = []; at = -1; cnt.textContent = ''; return; }
-      const rows = list();
-      const exact = [], part = [];
-      rows.forEach((r, i) => { const k = nk(r.kw); if (k === q) exact.push(i); else if (k.includes(q)) part.push(i); });
-      hits = [...exact, ...part]; // 정확히 같은 키워드를 먼저
-      at = -1;
+    const inp = $('#plFindQ', box), cnt = $('#plFindN', box), name = $('#plFindScope', box);
+    let scopeId, current, mark, opener;
+    function highlight(row) {
+      if (mark === row) return;
+      mark?.classList.remove('pl-hit');
+      mark = row; mark?.classList.add('pl-hit');
     }
+    function clearResult() {
+      current = null; highlight(null); cnt.textContent = ''; box.classList.remove('none');
+    }
+    function sync() {
+      const scope = findScope();
+      if (!scope) { close(); return null; }
+      if (scopeId !== scope.id) { scopeId = scope.id; name.textContent = scope.label; clearResult(); }
+      return scope;
+    }
+    // 갱신 중 결과 행이 교체돼도 같은 행에 표시만 복원해요 (스크롤은 그대로).
+    const observer = new MutationObserver(() => {
+      const scope = sync();
+      if (scope && current && !mark?.isConnected) highlight(scope.locate(current));
+    });
     function go(dir) {
-      const qChanged = inp.value !== lastQ;
-      search(); // 표가 바뀌었을 수 있어서 매번 새로 찾고, 같은 검색어면 지금 위치 다음부터
-      if (!qChanged && curKw) { const rows = list(); at = hits.findIndex((i) => rows[i].kw === curKw); }
-      if (!hits.length) { cnt.textContent = inp.value.trim() ? '없음' : ''; box.classList.toggle('none', !!inp.value.trim()); return; }
-      box.classList.remove('none');
-      at = (at + dir + hits.length) % hits.length;
-      cnt.textContent = `${at + 1}/${hits.length}`;
-      const idx = hits[at], r = list()[idx];
-      curKw = r.kw;
-      if (S.job) { const pg = Math.floor(idx / PG) + 1; if (pg !== S.page) { S.page = pg; draw(); } }
-      else if (idx >= 300) { toast(`'${r.kw}'는 ${idx + 1}번째라 표에 안 보여요 (300개까지만 표시). 체크 상태는 그대로예요`, 'warn'); return; }
-      const tr = [...document.querySelectorAll('#plBody tr[data-kw]')].find((t) => t.dataset.kw === r.kw);
-      if (!tr) return;
-      document.querySelectorAll('#plBody tr.pl-hit').forEach((t) => t.classList.remove('pl-hit'));
-      tr.classList.add('pl-hit');
-      tr.scrollIntoView({ block: 'center', behavior: 'instant' });
-      // 위쪽 캡처 그림이 늦게 뜨면 줄이 밀려남 → 잠깐 동안 다시 가운데로 (사용자가 스크롤하면 멈춤)
-      const job = (Finder._job = (Finder._job || 0) + 1);
-      let stop = false;
-      const halt = () => { stop = true; ['wheel', 'mousedown', 'touchstart'].forEach((ev) => removeEventListener(ev, halt)); };
-      ['wheel', 'mousedown', 'touchstart'].forEach((ev) => addEventListener(ev, halt, { passive: true, once: true }));
-      const again = () => { if (stop || job !== Finder._job) return; const r = tr.getBoundingClientRect(); if (Math.abs(r.top + r.height / 2 - innerHeight / 2) > 4) tr.scrollIntoView({ block: 'center', behavior: 'instant' }); };
-      [120, 300, 600, 1000, 1600].forEach((ms) => setTimeout(again, ms));
-      setTimeout(halt, 1700);
-      clearTimeout(tr._hl); tr._hl = setTimeout(() => tr.classList.remove('pl-hit'), 3000);
+      const scope = sync(), q = findKey(inp.value);
+      if (!scope || !q) { clearResult(); return; }
+      const exact = [], part = [];
+      scope.rows().forEach((r, i) => {
+        const k = findKey(r.kw);
+        if (k === q) exact.push({ ...r, i }); else if (k.includes(q)) part.push({ ...r, i });
+      });
+      const hits = exact.concat(part);
+      if (!hits.length) { clearResult(); cnt.textContent = '없음'; box.classList.add('none'); return; }
+      const at = hits.findIndex(r => r.id === current);
+      const next = at < 0 ? (dir > 0 ? 0 : hits.length - 1) : (at + dir + hits.length) % hits.length;
+      current = hits[next].id;
+      box.classList.remove('none'); cnt.textContent = (next + 1) + '/' + hits.length;
+      scope.reveal?.(hits[next].i);
+      const tr = scope.locate(current);
+      highlight(tr);
+      tr?.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
     }
-    inp.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); go(e.shiftKey ? -1 : 1); }
-      if (e.key === 'Escape') { e.preventDefault(); close(); }
-    });
-    inp.addEventListener('input', () => { cnt.textContent = ''; box.classList.remove('none'); });
-    box.querySelectorAll('[data-fd]').forEach((b) => (b.onclick = () => (b.dataset.fd === 'x' ? close() : go(+b.dataset.fd))));
-    function open() { box.classList.remove('hidden'); inp.focus(); inp.select(); }
-    function close() { box.classList.add('hidden'); }
-    // 파워링크 분석기 화면에서 Ctrl+F → 이 찾기 창 (다른 화면에서는 브라우저 기본 찾기)
-    addEventListener('keydown', (e) => {
-      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'f' && !$('#plView')?.classList.contains('hidden')) {
-        e.preventDefault();
-        const dialog = S.columnEdit?.dialog;
-        if (dialog?.open) { const search = $('#plColumnsSearch', dialog); search.focus(); search.select(); }
-        else open();
+    function open() {
+      if (!sync()) return false;
+      if (box.classList.contains('hidden')) {
+        opener = document.activeElement;
+        observer.observe($('#plBody'), { childList: true, subtree: true });
+        box.classList.remove('hidden');
       }
+      inp.focus({ preventScroll: true }); inp.select();
+      return true;
+    }
+    function close(restore = false) {
+      observer.disconnect(); clearResult(); box.classList.add('hidden');
+      if (restore && opener?.isConnected && opener.getClientRects().length) opener.focus({ preventScroll: true });
+      opener = null;
+    }
+    box.addEventListener('keydown', e => {
+      if (e.key === 'Escape' && !e.isComposing) { e.preventDefault(); close(true); }
+      if (e.target === inp && e.key === 'Enter' && !e.isComposing) { e.preventDefault(); go(e.shiftKey ? -1 : 1); }
     });
-    return { open, close, reset: () => { hits = []; at = -1; lastQ = ''; cnt.textContent = ''; } };
+    inp.addEventListener('input', clearResult);
+    $$('[data-fd]', box).forEach(b => b.onclick = () => b.dataset.fd === 'x' ? close(true) : go(+b.dataset.fd));
+    addEventListener('keydown', e => {
+      if (e.defaultPrevented || !(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || (e.key?.toLowerCase() !== 'f' && e.code !== 'KeyF')) return;
+      if (!$('#plView') || $('#plView').classList.contains('hidden')) return;
+      const columns = S.columnEdit?.dialog;
+      if ($$('dialog[open],[aria-modal="true"],#plImg:not(.hidden)').some(el => el !== columns && el.getClientRects().length)) return;
+      if (columns?.open) {
+        const search = $('#plColumnsSearch', columns);
+        if (search) { e.preventDefault(); search.focus(); search.select(); }
+      } else if (open()) e.preventDefault(); // 검색할 표가 없는 화면은 브라우저의 기본 찾기를 그대로 사용
+    });
+    return { open, close };
   })();
 
   // ---------------------------------------------------------------- 메뉴 열기·닫기
@@ -963,7 +1006,7 @@
   function showPl(on) {
     if (on) { $('#aiView')?.classList.add('hidden'); window.__hideDup?.(); window.__hideBulk?.(); window.__hideCopy?.(); window.__hideMock?.(); }
     $('#plView').classList.toggle('hidden', !on);
-    if (!on) closeColumnEditor();
+    if (!on) { Finder.close(); closeColumnEditor(); }
     if (on) {
       $('#main').classList.add('hidden'); $('#banners')?.classList.add('hidden'); $('#tabs')?.classList.add('hidden');
       history.replaceState(null, '', location.pathname + location.search + '#pl');
@@ -1010,7 +1053,7 @@
   const others = ['aiView', 'dupView', 'bulkView', 'copyView', 'mockView', 'main'];
   const watch = new MutationObserver(() => {
     if (!$('#plView').classList.contains('hidden') && others.some(id => { const el = document.getElementById(id); return el && !el.classList.contains('hidden'); })) {
-      $('#plView').classList.add('hidden'); closeColumnEditor();
+      $('#plView').classList.add('hidden'); Finder.close(); closeColumnEditor();
     }
   });
   others.forEach((id) => { const el = document.getElementById(id); if (el) watch.observe(el, { attributes: true, attributeFilter: ['class'] }); });

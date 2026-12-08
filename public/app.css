@@ -660,11 +660,13 @@ table.rel.pl-tbl{min-width:0}
 .pl-chg.up{color:#16a34a}.pl-chg.dn{color:#dc2626}
 
 /* 파워링크 분석기: 키워드 찾기 창 */
-.pl-find{position:fixed;top:82px;right:28px;z-index:120;display:flex;align-items:center;gap:4px;background:var(--popover,var(--card));border:1px solid var(--border);border-radius:10px;box-shadow:var(--shadow-lg);padding:6px 6px 6px 10px}
+.pl-find{position:fixed;top:82px;right:min(28px,4vw);z-index:120;max-width:calc(100vw - 8vw);background:var(--popover,var(--card));border:1px solid var(--border);border-radius:10px;box-shadow:var(--shadow-lg);padding:6px 6px 6px 10px}
 .pl-find.hidden{display:none}
+.pl-find #plFindScope{font-size:11px;padding:0 2px 3px}
+.pl-find-line{display:flex;align-items:center;gap:4px}
 .pl-find-ic{color:var(--muted-fg);font-size:15px}
-.pl-find input{width:220px;border:0;outline:none;background:transparent;font-size:14px;color:var(--foreground);padding:4px 2px}
-.pl-find #plFindN{font-size:12px;min-width:34px;text-align:right}
+.pl-find input{width:min(220px,38vw);min-width:0;border:0;outline:none;background:transparent;font-size:14px;color:var(--foreground);padding:4px 2px}
+.pl-find #plFindN{font-size:12px;min-width:34px;text-align:right;white-space:nowrap}
 .pl-find.none input{color:#dc2626}
 .pl-find button{border:0;background:none;color:var(--muted-fg);width:26px;height:26px;border-radius:6px;font-size:12px}
 .pl-find button:hover{background:var(--muted);color:var(--foreground)}

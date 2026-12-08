@@ -56,6 +56,19 @@
     const rows = t?.rows || [], device = deviceView(t);
     return device === 'all' ? rows : rows.filter(r => r.dev === device);
   };
+  // 현재 추적 탭·기기 보기에 보이는 키워드 행만 찾아요. 추적 상태는 바꾸지 않아요.
+  function findScope() {
+    const t = cur(), card = S.root?.querySelector('.plt-card'), body = card?.querySelector('#pltDeviceRows');
+    if (!t || S.edit || !S.root?.isConnected || !body || card.dataset.cid !== t.id) return null;
+    const device = deviceView(t);
+    if (card.dataset.device !== device) return null;
+    return {
+      id: 'track:' + t.id + ':' + device,
+      label: '현재 추적 · ' + (device === 'all' ? t.devices.map(d => DEVN[d]).join('·') : DEVN[device]),
+      rows: () => tableRows(t).map(r => ({ id: rowId(r), kw: r.kw })),
+      locate: id => [...body.rows].find(tr => tr.dataset.row === id),
+    };
+  }
   const pickedIn = rows => rows.filter(r => S.pick.has(rowId(r)));
   const pickedRows = t => pickedIn(tableRows(t));
   const switchId = (t, k) => t.id + '|' + k;
@@ -310,6 +323,7 @@
       <div class="plt-title"><span class="plt-dot big ${t.on ? (t.waiting ? 'wait' : 'on') : ''}"></span><b>${e2(t.name)}</b>${t.matchMode==='creative'?'<span class="plt-tag">소재 ID 기준</span>':''}${statusHTML(t)}</div>
       <div class="plt-meta muted">${t.interval}분마다 · ${t.devices.map((d) => DEVN[d]).join('·')} · 키워드 ${kwN}개 · 한 바퀴 ${per}번 검색(약 ${dur(load.ms)}) · ${schedText(t)}${t.roundMs ? ` · 지난 바퀴 ${dur(t.roundMs)}` : ''}${warningHTML(load.warnings)}</div>
       <div class="plt-acts">
+        <button type="button" class="btn" id="pltFind" title="키워드 찾기 (Ctrl+F)">⌕ 키워드 찾기</button>
         <label class="inl" title="목표 순위 도달·이탈, 미노출일 때 화면 알림과 윈도 알림"><input type="checkbox" id="pltNotify" ${t.notify ? 'checked' : ''}> 알림</label>
         <button class="btn" id="pltNow" ${t.on && !t.waiting && !searchPaused() && per ? '' : 'disabled'} title="보기와 상관없이 이 추적의 켜진 모든 기기 행을 지금 확인">지금 확인</button>
         <button type="button" class="btn" id="pltAdd" title="${t.matchMode==='creative'?'설정에서 키워드 RAW와 소재 ID를 검증':'추적 설정과 기록은 그대로 두고 새 키워드만 추가'}">${t.matchMode==='creative'?'키워드·소재 검증':'+ 키워드 추가'}</button>
@@ -634,6 +648,7 @@
   }
   function bindHead() {
     const t = cur(); if (!t || !S.root) return;
+    const find = $('#pltFind', S.root); if (find) find.onclick = S.openFinder;
     const on = $('#pltOn', S.root);
     if (on) on.onclick = async () => {
       try { await api('/api/pl/track/' + (t.on ? 'stop' : 'start'), { id: t.id }); toast(t.on ? '추적을 멈췄어요' : '추적을 시작했어요. 첫 확인을 바로 해요', 'ok'); } catch (e) { toast(e.message, 'warn'); }
@@ -1399,8 +1414,8 @@
     window.__PL_OPEN_TRACK?.();
   }
   window.__PLT = {
-    mount(el) {
-      S.root = el; S.redraw = true; draw();
+    mount(el, openFinder) {
+      S.root = el; S.openFinder = openFinder; S.redraw = true; draw();
       if (!observer) {
         observer = new MutationObserver(() => syncRefresh());
         const pane = $('#plView'), body = $('#plBody');
@@ -1410,6 +1425,7 @@
       syncRefresh(true);
     },
     summary: () => ({ on: S.onCount }),
+    findScope,
     searchGuard: paintSearchGuard,
     open,
     _rows: { lineOf, fmtLine, parseKws, keywordError, readTable },
