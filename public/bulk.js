@@ -519,6 +519,7 @@ ${window.WorkTitle.field('bTitle')}
   const satCls = (s) => { const b = RULES().analysis?.satBands || [30, 100, 300, 500]; return s < b[0] ? 'l1' : s < b[1] ? 'l2' : s < b[2] ? 'l3' : s < b[3] ? 'l4' : 'l5'; };
   const sat = (r) => (r.blog != null && lb(r) ? Math.round((r.blog / lb(r)) * 100) : null);
   const vs = (r) => window.__AI?.vsum?.(r) || { n: 0, p: 0, label: '미검증', cls: 'none', group: '미검증' };
+  const matchesV=(r,value)=>value==='적합만'?['일관 적합','적합 (1회)'].includes(vs(r).group):vs(r).group===value;
   const COLS = [
     ['keyword', '키워드', (r) => r.keyword],
     ['verify', 'AI 판정', (r) => { const v = vs(r); return v.n ? v.p / v.n + v.n / 1000 : -1; }],
@@ -548,7 +549,7 @@ ${window.WorkTitle.field('bTitle')}
     if (B.fb) rows = rows.filter((r) => B.fb.pass(r.keyword, (k) => (k === 'len' ? [...r.keyword.replace(/\s+/g, '')].length : r.pending || r.error || r.notFound || r.skipped ? null : getV(k, r) ?? null)));
     if (f.comp) rows = rows.filter((r) => r.comp === f.comp);
     if (f.hideEmpty) rows = rows.filter((r) => lb(r) != null);
-    if (f.v) rows = rows.filter((r) => vs(r).group === f.v);
+    if (f.v) rows = rows.filter((r) => matchesV(r,f.v));
     const { key, dir } = B.sort;
     rows.sort((a, b) => {
       if (key === 'keyword') return a.keyword.localeCompare(b.keyword, 'ko') * dir;
@@ -620,7 +621,7 @@ ${window.WorkTitle.field('bTitle')}
     tools.innerHTML = `
       <select id="bfComp"><option value="">경쟁 전체</option>${['높음', '중간', '낮음'].map((x) => `<option ${B.f.comp === x ? 'selected' : ''}>${x}</option>`).join('')}</select>
       <label class="muted" style="display:flex;gap:4px;align-items:center"><input type="checkbox" id="bfEmpty" ${B.f.hideEmpty ? 'checked' : ''}> 데이터 없는 키워드 숨기기</label>
-      ${hasChecks ? `<select id="bfV">${['', '일관 적합', '적합 (1회)', '엇갈림', '부적합', '미검증'].map((x) => `<option value="${x}" ${B.f.v === x ? 'selected' : ''}>${x ? 'AI 판정: ' + x + ' (' + all.filter((r) => vs(r).group === x).length + ')' : 'AI 판정 전체'}</option>`).join('')}</select>` : ''}
+      ${hasChecks ? `<select id="bfV">${['', '적합만', '일관 적합', '적합 (1회)', '엇갈림', '부적합', '미검증'].map((x) => `<option value="${x}" ${B.f.v === x ? 'selected' : ''}>${x ? 'AI 판정: ' + x + ' (' + all.filter((r) => matchesV(r,x)).length + ')' : 'AI 판정 전체'}</option>`).join('')}</select>` : ''}
       <span style="flex:1"></span>
       <span class="muted" id="bSelInfo"></span>
       ${hasChecks ? '<button class="btn" data-proxy="bvMix" title="AI 판정이 엇갈린 키워드를 적합/부적합/보류로 직접 정해요">엇갈림 정리</button><button class="btn danger-btn" data-proxy="bvBad">부적합만 체크</button>' : ''}
@@ -868,8 +869,9 @@ ${window.WorkTitle.field('bTitle')}
     try { fetch('/api/bulk-history', { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ vcOnly: true, session: { id: H.cur.id, vc: { ...B.vc } } }) }); } catch {}
   });
   // 다른 화면(중복 검사 등)에서 키워드를 넘겨받아 입력칸에 채움
-  function setInput(list, note) {
+  function setInput(list, note, {protectDraft=false}={}) {
     if (B.busy || B.vbusy) return alert('진행 중인 대량 작업을 끝낸 뒤 보내주세요.');
+    if(protectDraft&&H.cur?.draft&&(B.paste.trim()||B.files.length))return toast('대량 분석에 작업 중인 초안이 있어 그대로 뒀어요. 초안을 저장하거나 비운 뒤 다시 보내 주세요.', 'warn');
     if (B.order.length || !H.cur?.draft) newTab();
     B.files = []; B.paste = list.join('\n'); $('#bPaste').value = B.paste;
     drawInput(); showBulk(true);

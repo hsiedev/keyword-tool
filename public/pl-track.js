@@ -21,7 +21,7 @@
   const rankText = (r, dev) => (r == null ? '미노출' : r > MAXN[dev] ? `더보기 ${r}위` : `${r}위`);
   const gapS = () => (Math.max(500, Number(window.SETTINGS?.rules?.powerlink?.gapMs) || 1200) + 150) / 1000;
   const INTERVALS = [1, 3, 5, 10, 15, 30, 60];
-  const deviceEnabled = (it, dev) => typeof it?.deviceOn?.[dev] === 'boolean' ? it.deviceOn[dev] : it?.on !== false;
+  const deviceEnabled = (it, dev) => !it?.creativeExcluded?.[dev] && (typeof it?.deviceOn?.[dev] === 'boolean' ? it.deviceOn[dev] : it?.on !== false);
   const asMinutes = s => { const [h, m] = String(s).split(':').map(Number); return h * 60 + m; };
   function roundEstimate(pairs, interval, sched) {
     const ms = Math.round(pairs * gapS() * 1000);
@@ -105,7 +105,7 @@
     if (j.searchGuard) paintSearchGuard(j.searchGuard);
     const pause = j.pauseUntil || 0, onCount = j.on || 0, onKw = j.onKw || 0;
     if (S.pause !== pause || S.onCount !== onCount || S.onKw !== onKw) S.redraw = true;
-    Object.assign(S, { pause, onCount, onKw });
+    Object.assign(S, { pause, onCount, onKw, reviewRemainder:j.reviewRemainder===true });
     sideBadge();
   }
 
@@ -421,7 +421,7 @@
     const how = r.partial ? '읽은 광고 '+r.partial.checked+'개'+(r.partial.listed!=null?' / 전체 '+r.partial.listed+'개':'')+'. '+(r.partial.reason||'') : '이전 방식은 첫 목록만 확인했어요. 다음 확인에서 다시 판단해요.';
     const last = r.at ? `마지막 정상: ${rankText(r.r, r.dev)} · ${dayClock(r.at)}` : '';
     const withLast = (text, why = '') => `<span class="plt-observation" title="${e2(why)}">${text}</span>${last ? `<div class="plt-last-good muted">${last}</div>` : ''}`;
-    const now = !r.on ? `<span class="muted" title="${e2(last)}">꺼짐</span>`
+    const now = r.reviewExcluded ? `<span class="plt-st wait" title="${e2(r.reviewExcluded)} · 설정에서 RAW를 다시 확인해 주세요">검수 제외</span>` : !r.on ? `<span class="muted" title="${e2(last)}">꺼짐</span>`
       : r.failure ? withLast('최근 조회 실패', r.failure.reason)
       : r.ambiguous ? withLast('매칭 미확인', r.ambiguous.reason)
       : r.blank ? withLast('확인 불가', '광고가 하나도 안 읽혀 순위로 기록하지 않았어요.')
@@ -433,7 +433,7 @@
           <td class="plt-pin"><span class="plt-grip" title="끌어서 키워드 순서 바꾸기 (PC·모바일 공통 순서) · 보이는 선택만 같이 옮겨요">⠿</span><input type="checkbox" data-pick="${e2(k)}" ${S.pick.has(k) ? 'checked' : ''} aria-label="${e2(r.kw)} · ${DEVN[r.dev]} 선택" title="이 행만 일괄 적용 대상으로 선택"></td>
           <td class="l plt-pin2"><button type="button" class="plt-kw-copy" title="클릭해서 키워드 복사" aria-label="${e2(r.kw)} 복사">${e2(r.kw)}</button>${r.focus ? ' <span class="plt-tag" title="입찰가 기록 뒤 20분 동안 1분마다 확인">집중 확인</span>' : ''}</td>
           <td class="l muted">${DEVN[r.dev]}</td>
-          <td class="plt-swc"><input type="checkbox" class="sw" data-onkey="${e2(r.key)}" data-dev="${r.dev}" ${(S.switches.get(lock) ?? r.on) ? 'checked' : ''} ${S.switches.has(lock) ? 'disabled' : ''} title="${e2(r.kw)} · ${DEVN[r.dev]} 추적 ${r.on ? '끄기' : '켜기'}"></td>
+          <td class="plt-swc"><input type="checkbox" class="sw" data-onkey="${e2(r.key)}" data-dev="${r.dev}" ${(S.switches.get(lock) ?? r.on) ? 'checked' : ''} ${S.switches.has(lock)||r.reviewExcluded ? 'disabled' : ''} title="${r.reviewExcluded ? '다시 추적하려면 설정에서 소재 ID와 기존 입찰가를 검증해 주세요' : e2(r.kw)+' · '+DEVN[r.dev]+' 추적 '+(r.on?'끄기':'켜기')}"></td>
           <td>${now}</td><td>${ch}</td>
           <td class="plt-tg">${stepHTML(r.target, `data-tg="${e2(r.key)}" data-dev="${r.dev}"`, !uncertain && r.r != null && r.r <= 25 ? r.r : 3)}위 ${r.target ? `<span class="${hit ? 'plt-up' : 'muted'}" style="font-size:12px">${uncertain ? '' : hit ? '달성' : r.at && r.on ? '미달' : ''}</span>` : ''}</td>
           <td>${posCell(t, r)}</td>
@@ -727,7 +727,7 @@
       if (!(await uiConfirm(`${t.name} · 선택한 ${counts}에 ${what}를 입찰가 기록으로 남길까요?\n이 화면은 네이버 광고 계정의 실제 입찰가를 바꾸지 않아요.`, { ok: '기록', danger: false }))) return;
       bulk(t, rows, { bid: { mode: m, rank, value, focus: true } }, (j) => `${j.bids}개 기록했어요${j.skipped.length ? ` · ${j.skipped.length}개 건너뜀 (${j.skipped.slice(0, 3).join(', ')}${j.skipped.length > 3 ? ' …' : ''})` : ''}${j.focus === 'focus' ? ' · 선택한 기기만 20분 동안 1분마다 확인해요' : j.focus === 'once' ? ' · 선택한 기기만 한 번 더 확인해요' : ''}`);
     };
-    const set = on => { const t = cur(); return bulk(t, pickedRows(t), { on }, j => j.on ? `선택한 ${j.on}개 행의 추적을 ${on ? '켰어요' : '껐어요'}` : '이미 같은 상태예요'); };
+    const set = on => { const t = cur(); return bulk(t, pickedRows(t), { on }, j => j.skipped.length ? (j.on ? '추적을 켰어요: '+j.on+'행 · ' : '')+'검수 제외 '+j.skipped.length+'행은 설정에서 다시 검증해 주세요.' : j.on ? '선택한 '+j.on+'개 행의 추적을 '+(on?'켰어요':'껐어요') : '이미 같은 상태예요'); };
     $('#pbkOn', bar).onclick = () => set(true);
     $('#pbkOff', bar).onclick = () => set(false);
   }
@@ -1261,7 +1261,7 @@
     const r = S.root, form = $('#pltForm', r), session = S.edit, kwInput = $('#pfKws', r);
     const current = () => S.edit === session && form.isConnected;
     let pending = false;
-    const creative = window.PlCreativeUI?.mount($('#pfCreative',r),{getItems:()=>parseKws(kwInput.value),getDevices:()=>formDevices(r),initialMode:session.matchMode,existing:session.creativeExisting,urlFields:$('#pfUrlFields',r),canEdit:()=>current()&&!pending});
+    const creative = window.PlCreativeUI?.mount($('#pfCreative',r),{getItems:()=>parseKws(kwInput.value),getDevices:()=>formDevices(r),initialMode:session.matchMode,existing:session.creativeExisting,urlFields:$('#pfUrlFields',r),canEdit:()=>current()&&!pending,canStartPartial:()=>S.reviewRemainder,onPartialStart:()=>save(true,true)});
     const signature = () => { const f = readForm(); return JSON.stringify([f.name, f.urls, f.deviceUrls, f.kws, f.devices, f.interval, f.sched, f.notify,creative?.draftKey()]); };
     const original = session.original ??= signature();
     kwInput.addEventListener('input',()=>creative?.keywordsChanged());
@@ -1291,26 +1291,31 @@
       if (signature() !== original && !(await uiConfirm('아직 저장하지 않은 추적 설정이 있어요. 변경을 취소할까요?', { ok: '변경 취소', danger: false, focusCancel: true }))) return;
       if (current() && !pending) { S.edit = null; draw(); }
     };
-    const save = async (start) => {
+    const numReview=n=>n.toLocaleString('ko-KR');
+    const save = async (start,partial=false) => {
       if (pending || !current()) return;
       const f = readForm(), problem = keywordError(f.kws);
-      if (problem) { estimate(); kwInput.focus(); return toast(problem, 'warn'); }
+      if (problem && !partial) { estimate(); kwInput.focus(); return toast(problem, 'warn'); }
       const items = parseKws(f.kws);
-      let fields;
-      try { fields = creative?.saveFields() || {}; } catch (e) { toast(e.message, 'warn'); $('#pfCreative',r)?.scrollIntoView({block:'nearest'}); return; }
+      let fields, plan;
+      try { if (partial) ({fields,plan}=creative.saveFields(true)); else fields=creative?.saveFields() || {}; } catch (e) { toast(e.message, 'warn'); $('#pfCreative',r)?.scrollIntoView({block:'nearest'}); return; }
       const body = { id: f.id || undefined, baseKeys: f.baseKeys, baseCreative: f.baseCreative, name: f.name, urls: f.urls, deviceUrls: { ...f.deviceUrls }, devices: [...f.devices], interval: f.interval, items, sched: { ...f.sched }, notify: f.notify, start, ...fields }; 
       pending = true;
       const controls = $$('button,textarea,input,select', form), prior = controls.map(x => x.disabled);
       controls.forEach(x => x.disabled = true);
       try {
-        if (f.id && fields.matchMode && fields.matchMode!==f.matchMode && !(await uiConfirm('순위 추적 기준을 바꿀까요? 이전 순위·입찰 기록은 보존하고, 다음 확인부터 새 기준으로 순위를 기록해요.',{ok:'기준 변경',danger:false,focusCancel:true}))) return;
+        if (plan) {
+          const lines=[`확인 필요한 ${numReview(plan.skip)}행 (${plan.skipText})만 빼고, 정상 ${numReview(plan.run)}행 (${plan.runText})으로 ${f.on?'추적을 계속할까요?':'시작할까요?'}`,f.id?'이전에 저장한 검수 제외 행과 기록은 남겨요. 제외 행은 다시 검증해야 켤 수 있어요.':'한 기기만 검수가 필요하면 같은 키워드의 다른 기기는 그대로 추적해요.'];
+          if (f.id && fields.matchMode!==f.matchMode) lines.push('추적 기준도 바뀌어요. 이전 순위·입찰 기록은 보존해요.');
+          if (!(await uiConfirm(lines.join('\n'),{ok:f.on?'제외하고 계속':'제외하고 시작',cancel:'돌아가기',danger:false,focusCancel:true}))) return;
+        } else if (f.id && fields.matchMode && fields.matchMode!==f.matchMode && !(await uiConfirm('순위 추적 기준을 바꿀까요? 이전 순위·입찰 기록은 보존하고, 다음 확인부터 새 기준으로 순위를 기록해요.',{ok:'기준 변경',danger:false,focusCancel:true}))) return;
         if (body.notify) await askPermission();
         if (!current()) return;
-        const j = await api('/api/pl/track/save', body);
+        const j = await api(partial?'/api/pl/track/save-reviewed':'/api/pl/track/save', body);
         if (body.urls.trim()) localStorage.setItem('plUrls', body.urls.trim());
         if (!current()) return;
         S.edit = null; select(j.id); S.row = ''; S.ptsKey = '';
-        toast(start && !f.on ? '추적을 시작했어요. 첫 확인을 바로 해요' : '저장했어요', 'ok');
+        toast(plan ? `검수 필요 ${numReview(plan.skip)}행 제외 · ${numReview(plan.run)}행 추적 ${f.on?'계속':'시작'}` : start && !f.on ? '추적을 시작했어요. 첫 확인을 바로 해요' : '저장했어요', 'ok');
         await refresh(true); draw();
       } catch (e) { if (current()) toast(e.message, 'warn'); }
       finally { pending = false; controls.forEach((x, i) => x.disabled = prior[i]); }

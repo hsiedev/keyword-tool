@@ -21,7 +21,7 @@
   };
 
   const H = { list: [], cur: null, cache: new Map(), err: '', ready: null, revision: 0 };
-  const C = { busy: '', ctrl: null, filter: 'all', issuesOnly: false, sel: new Set(), preview: false, compBusy: false };
+  const C = { busy: '', ctrl: null, filter: 'all', issueFilter: '', sel: new Set(), preview: false, compBusy: false };
   const defaultForm = () => ({ ch: 'pl', format: 'pl_ad', brand: { name: '', site: '', url: '', product: '', usp: '', facts: '', tone: '' }, keywords: '', angles: ['가격·혜택', '불안 해소', '질문형'], perAngle: RC().perAngle || 3, extra: '', refs: '' });
   const newDoc = () => ({ id: uid(), name: '새 카피', custom: false, pinned: false, createdAt: Date.now(), updatedAt: Date.now(), form: defaultForm(), items: [], rejected: [], comp: null, draft: true });
   const D = () => H.cur;
@@ -204,7 +204,7 @@ ${window.WorkTitle.field('cpTitle')}
         <div class="cp-right">
           <div class="cp-bar">
             <div class="seg" id="cpFilter"></div>
-            <label class="cp-chk"><input type="checkbox" id="cpIssues"> 문제 있는 것만</label>
+            <label class="cp-chk">규격·표현 검사 <select class="hsel" id="cpIssues"><option value="">전체</option><option value="issues">문제 있는 것만</option><option value="ok">문제 있는 것 제외</option></select></label>
             <label class="cp-chk"><input type="checkbox" id="cpPrev"> 네이버 모양으로 보기</label>
             <span class="cp-sp"></span>
             <button class="btn sm" id="cpRules" title="주의어 · 최상급 검사">검사 규칙</button>
@@ -247,7 +247,7 @@ ${window.WorkTitle.field('cpTitle')}
     $('#cpMore').onclick = () => generate(true);
     $('#cpStop').onclick = () => C.ctrl?.abort();
     $('#cpCompBtn').onclick = () => loadComp(true);
-    $('#cpIssues').onchange = (e) => { C.issuesOnly = e.target.checked; drawList(); };
+    $('#cpIssues').onchange = (e) => { C.issueFilter = e.target.value; drawList(); };
     $('#cpPrev').onchange = (e) => { C.preview = e.target.checked; localStorage.setItem('copyPreview', C.preview ? '1' : '0'); drawList(); };
     $('#cpAll').onchange = () => {
       const vis = visible(), on = !vis.every(x => C.sel.has(x.id));
@@ -386,7 +386,7 @@ ${window.WorkTitle.field('cpTitle')}
 
   // ---------------------------------------------------------------- 결과 목록
   function visible() {
-    return D().items.filter((it) => (C.filter === 'all' ? it.status !== 'drop' : it.status === C.filter) && (!C.issuesOnly || it._lv !== 'ok'));
+    return D().items.filter((it) => (C.filter === 'all' ? it.status !== 'drop' : it.status === C.filter) && (!C.issueFilter || (C.issueFilter==='ok' ? it._lv==='ok' && it.status!=='drop' : it._lv!=='ok')));
   }
   function drawFilter() {
     const its = D().items;

@@ -333,8 +333,9 @@
     if (p === 0) return n >= cN ? { n, p, label: '일관 부적합', cls: 'bad', group: '부적합' } : { n, p, label: '부적합', cls: 'bad1', group: '부적합' };
     return { n, p, label: '판정 엇갈림', cls: 'mix', group: '엇갈림' };
   }
-  const VGROUPS = ['전체', '일관 적합', '적합 (1회)', '엇갈림', '부적합', '미검증'];
-  const BRIEF_LABEL = {'적합':'관련 있음','일관 적합':'일관 관련 있음','부적합':'관련성 낮음','일관 부적합':'일관 관련성 낮음','판정 엇갈림':'관련성 엇갈림','미검증':'미검토','적합 (1회)':'관련 있음 (1회)','엇갈림':'관련성 엇갈림'};
+  const verdictMatches=(group,filter)=>!filter||filter==='전체'||(filter==='적합만'?['일관 적합','적합 (1회)'].includes(group):group===filter);
+  const VGROUPS = ['전체', '적합만', '일관 적합', '적합 (1회)', '엇갈림', '부적합', '미검증'];
+  const BRIEF_LABEL = {'적합만':'관련 있음만','적합':'관련 있음','일관 적합':'일관 관련 있음','부적합':'관련성 낮음','일관 부적합':'일관 관련성 낮음','판정 엇갈림':'관련성 엇갈림','미검증':'미검토','적합 (1회)':'관련 있음 (1회)','엇갈림':'관련성 엇갈림'};
   const briefChecks = it => (it.checks || []).filter(c => c.scope === 'brief');
   const historicalChecks = it => (it.checks || []).filter(c => c.scope !== 'brief');
   const activeChecks = it => {
@@ -1700,7 +1701,7 @@ ${window.WorkTitle.field('aiTitle')}
     const directHelp = '체크한 키워드만, 체크가 없으면 전체를 이 탭의 주제·예시·요청 사항과 월간 검색량으로 다시 판정해요. 여러 번 눌러 판정이 계속 같으면 "일관 적합"이 돼요.';
     const briefHelp = 'AI는 브리프 관련성만 판단해요. 월간 검색량(PC+모바일)은 별도 표시하며, 확인된 0회, 10회 미만, 미확인을 구분해요. 검색량 기준 미달·미확인 후보도 남겨요.';
     $('#aiVHelp').textContent = mode === 'direct' ? directHelp : briefHelp + (mode === 'mixed' ? ' 직접 입력 후보는 기존처럼 조건과 검색량을 함께 판정해요. 기존 판정은 그대로 표시해요.' : ' 체크한 후보만, 체크가 없으면 전체를 검토해요.');
-    const vcounts = Object.fromEntries(VGROUPS.map((g) => [g, g === '전체' ? AI.items.length : AI.items.filter((it) => vsum(it).group === g).length]));
+    const vcounts = Object.fromEntries(VGROUPS.map((g) => [g, g === '전체' ? AI.items.length : AI.items.filter((it) => verdictMatches(vsum(it).group,g)).length]));
     $('#aiVFilters').innerHTML = VGROUPS.map((g) => `<span class="chip click ${AI.vfilter === g ? 'on' : ''}" data-v="${g}">${mode === 'brief' ? BRIEF_LABEL[g] || g : g} (${vcounts[g]})</span>`).join('');
     $$('#aiVFilters [data-v]').forEach((c) => (c.onclick = () => { AI.vfilter = c.dataset.v; draw(); }));
     // 실제 데이터 우선 방식 결과가 있을 때만: 핵심 · 주변 · AI 새 표현으로 나눠 보기
@@ -1814,7 +1815,7 @@ ${window.WorkTitle.field('aiTitle')}
       (!AI.reviewFilter || isPersonaItem(it) && (AI.reviewFilter === 'hold' ? isHeld(it) : !isHeld(it))) &&
       (!AI.volumeFilter || isPersonaItem(it) && volumeReview(it,minVol).group === AI.volumeFilter);
     const limits=trendLimits(minVol);
-    return AI.items.filter(it=>(!AI.trendOnly||(hasTrend(it)&&trendVerdict(it,limits).key==='recommended'))&&(AI.filter==='전체'||it.status===AI.filter)&&(AI.vfilter==='전체'||vsum(it).group===AI.vfilter)&&personaMatch(it)&&(!AI.fitFilter||fitOf(it)===AI.fitFilter)&&(!AI.fb||AI.fb.pass(it.keyword,k=>fval(it,k))));
+    return AI.items.filter(it=>(!AI.trendOnly||(hasTrend(it)&&trendVerdict(it,limits).key==='recommended'))&&(AI.filter==='전체'||it.status===AI.filter)&&verdictMatches(vsum(it).group,AI.vfilter)&&personaMatch(it)&&(!AI.fitFilter||fitOf(it)===AI.fitFilter)&&(!AI.fb||AI.fb.pass(it.keyword,k=>fval(it,k))));
   }
 
   function exportXlsx() {

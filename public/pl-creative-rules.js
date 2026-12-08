@@ -398,7 +398,11 @@
     const signature=chosen.map(d=>[d,byDevice[d].signature]);
     return {byDevice,rows,ready,ignored:all.ignored,manual,signature:JSON.stringify(Object.keys(manual).length?['manual-v1',manual,signature]:signature)};
   }
-  const api={key,validGid,validKid,validAdId,validRawBid,bidIssues,isHeader,parseText,parseRaw,mergeRaw,rawDevices,verifyMappings,resolve,resolveDevices,parseManualIds,normalizeManual,MANUAL_LIMIT};
+  // 금액 열 자체가 없는 자료와, 금액을 명시했지만 확인이 필요한 행을 구분한다.
+  const needsReview = row => row.status !== 'ready' || Boolean(row.rawBidIssue);
+  const reviewExclusions = data => data.rows.filter(needsReview);
+  const reviewSignature = (issues, active) => JSON.stringify([issues.map(r=>[r.dev,r.key,r.status,r.rawBidIssue||'']),active]);
+  const api={needsReview,reviewExclusions,reviewSignature,key,validGid,validKid,validAdId,validRawBid,bidIssues,isHeader,parseText,parseRaw,mergeRaw,rawDevices,verifyMappings,resolve,resolveDevices,parseManualIds,normalizeManual,MANUAL_LIMIT};
   if(typeof module!=='undefined'&&module.exports)module.exports=api;
   else window.PlCreativeRules=api;
 })();

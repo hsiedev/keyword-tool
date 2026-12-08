@@ -19,11 +19,12 @@
   const count = (raw,type) => raw?.[type]?.length||0;
   const anyRows = raw => Object.keys(rawTypes).some(type=>count(raw,type));
   const summary = raw => [...Object.entries(rawTypes).filter(([type])=>count(raw,type)).map(([type,label])=>`${label} ${num(count(raw,type))}행`),...(raw.ignored?[`다른 광고 유형 ${num(raw.ignored)}행 제외`]:[])].join(' · ');
-  function mount(container,{getItems,getDevices=()=>deviceKeys,initialMode='creative',existing=null,urlFields=null,canEdit=()=>true}={}) {
+  function mount(container,{getItems,getDevices=()=>deviceKeys,initialMode='creative',existing=null,urlFields=null,canEdit=()=>true,canStartPartial=()=>false,onPartialStart}={}) {
     const R=window.PlCreativeRules, $=s=>container.querySelector(s), alive=()=>container.isConnected;
     const editable=()=>alive()&&canEdit();
     let sources=[], verified=null, busy='', rev=0, page=0, nextPaste=1;
-    const oldByKey=new Map(existing?.matchMode==='creative'?(existing.items||[]).map(i=>[R.key(i.kw),i]):[]);
+    const priorByKey=new Map((existing?.items||[]).map(i=>[R.key(i.kw),i]));
+    const oldByKey=existing?.matchMode==='creative'?priorByKey:new Map();
     const savedScopes=existing?.creativeGroups;
     const hasScopedGroups=deviceKeys.some(d=>Object.hasOwn(savedScopes??{},d));
     const oldGroups=Object.fromEntries(deviceKeys.map(d=>[d,(hasScopedGroups?savedScopes[d]:existing?.creativeGroup)||'']));
@@ -55,7 +56,7 @@
       <p class="plc-muted" id="pfCreativeGroupHelp">키워드가 여러 광고그룹에 있으면 해당 기기의 그룹을 선택하고 다시 검증하세요.</p>
       <div class="plc-group-row"><button type="button" class="btn pri" data-validate>소재 ID·기존 입찰가 확인</button></div>
       <p class="plc-status" data-status role="status"></p>
-      <div data-results hidden><div class="plc-group-row"><label>검증 결과 <select class="hsel" data-filter><option value="all">전체</option><option value="issues">확인 필요만</option></select></label></div><div class="plc-table-wrap" tabindex="0" role="region" aria-label="기기별 소재 ID 검증 결과"><table class="plc-table"><thead><tr><th scope="col">기기</th><th scope="col">키워드</th><th scope="col">검증 상태</th><th scope="col">광고그룹 ID</th><th scope="col">소재 ID</th><th scope="col">기존 입찰가</th><th scope="col">사유</th></tr></thead><tbody data-rows></tbody></table></div><div class="plc-group-row"><button type="button" class="btn sm" data-plc-prev>이전</button><span data-page></span><button type="button" class="btn sm" data-plc-next>다음</button></div></div></div>`;
+      <div data-results hidden><div class="plc-group-row"><label>검증 결과 <select class="hsel" data-filter><option value="all">전체</option><option value="issues">확인 필요만</option></select></label></div><div class="plc-group-row" data-partial hidden><button type="button" class="btn pri" data-partial-start>검수 필요만 제외하고 시작</button><span class="plc-muted" data-partial-summary></span></div><div class="plc-table-wrap" tabindex="0" role="region" aria-label="기기별 소재 ID 검증 결과"><table class="plc-table"><thead><tr><th scope="col">기기</th><th scope="col">키워드</th><th scope="col">검증 상태</th><th scope="col">광고그룹 ID</th><th scope="col">소재 ID</th><th scope="col">기존 입찰가</th><th scope="col">사유</th></tr></thead><tbody data-rows></tbody></table></div><div class="plc-group-row"><button type="button" class="btn sm" data-plc-prev>이전</button><span data-page></span><button type="button" class="btn sm" data-plc-next>다음</button></div></div></div>`;
     const chooser=$('#pfCreativeMode'), panel=$('[data-panel]'), validateBtn=$('[data-validate]'), status=$('[data-status]'), resultPane=$('[data-results]');
     const groups=Object.fromEntries(deviceKeys.map(d=>[d,$(`[data-group="${d}"]`)]));
     const mapScope=fn=>Object.fromEntries(scopeKeys.map(k=>[k,fn(k)]));
@@ -75,7 +76,7 @@
     const manualSig=manual=>JSON.stringify(scopeKeys.map(k=>manual[k]||[]));
     const activeScope=(k,devs)=>k==='shared'||devs.includes(k);
     const pendingPaste=devs=>scopeKeys.find(k=>activeScope(k,devs)&&pasteFields[k].value.trim());
-    const verificationKey=()=>JSON.stringify([itemSig(),groupValues(),manualTexts()]);
+    const verificationKey=()=>JSON.stringify([itemSig(),devices(),groupValues(),manualTexts()]);
     const readDraft=()=>JSON.stringify([mode(),sources.map(s=>[s.scope,s.label]),groupValues(),scopeKeys.map(k=>Boolean(pasteFields[k].value.trim())),manualTexts()]);
     const say=(msg,tone='')=>{status.textContent=msg;status.dataset.tone=tone;};
     let lastItems=itemSig(), lastDevices=JSON.stringify(devices());
@@ -104,10 +105,14 @@
       if(problem)throw Error(problem);
       return Object.keys(manual).length?R.normalizeManual(manual):manual;
     }
+    const oldItem=kw=>oldByKey.get(R.key(kw));
+    const excluded=(kw,dev)=>Boolean(oldItem(kw)?.creativeExcluded?.[dev]);
+    function storedMapping(kw,dev) {
+      const before=oldItem(kw);
+      return before&&Object.hasOwn(before,'creativeByDevice')?before.creativeByDevice?.[dev]:before?.creative;
+    }
     function hasStored(item,dev,manual) {
-      const before=oldByKey.get(R.key(item.kw));
-      const scoped=before?.creativeByDevice;
-      const found=before&&Object.hasOwn(before,'creativeByDevice')?(scoped&&Object.hasOwn(scoped,dev)?scoped[dev]:null):before?.creative;
+      const found=storedMapping(item.kw,dev);
       if(!Array.isArray(found?.ids)||!found.ids.length||!found.ids.every(R.validAdId))return false;
       const optionalKid=found.kid==null||found.kid===''||R.validKid(found.kid);
       // 그룹 ID가 없는 매칭은 키워드 RAW와 직접 입력 ID만 확인한 경우에만 재사용해요.
@@ -122,12 +127,15 @@
       const changed=devs.filter(d=>JSON.stringify(manual[d]||manual.shared||[])!==JSON.stringify(savedManual[d]||savedManual.shared||[]));
       if(changed.length||(!allowPartial&&manualSig(manual)!==manualSig(savedManual)))return `${(changed.length?changed:devs).map(d=>deviceLabels[d]).join('·')} 소재 ID가 바뀌었어요. 해당 기기의 키워드 RAW를 넣고 검증해 주세요.`;
       if(devs.some(d=>groups[d].value!==oldGroups[d]))return '광고그룹을 바꿨어요. 현재 그룹에 맞는 RAW를 넣고 다시 검증해 주세요.';
-      const lacking=devs.filter(d=>ks.some(i=>!hasStored(i,d,manual)));
+      const lacking=devs.filter(d=>ks.some(i=>!excluded(i.kw,d)&&!hasStored(i,d,manual)));
       return lacking.length?`${lacking.map(d=>deviceLabels[d]).join('·')}에 검증된 소재 ID가 없는 키워드가 있어요. 각 기기의 RAW를 넣고 다시 검증해 주세요.`:'';
     }
     function initial() {
       if(oldByKey.size){
-        try{return reuseError(items(),devices(),readManual())||`선택한 기기에서 키워드 ${num(items().length)}개의 기존 검증 결과를 그대로 쓸 수 있어요. 소재를 바꾸려면 새 RAW로 검증하세요.`;}
+        try{
+          const skipped=items().reduce((n,i)=>n+devices().filter(d=>excluded(i.kw,d)).length,0);
+          return reuseError(items(),devices(),readManual())||(skipped?`기존 설정을 유지하고 검수 제외 ${num(skipped)}행은 계속 추적하지 않아요. 다시 추적하려면 해당 기기의 RAW를 확인해 주세요.`:`선택한 기기에서 키워드 ${num(items().length)}개의 기존 검증 결과를 그대로 쓸 수 있어요. 소재를 바꾸려면 새 RAW로 검증하세요.`);
+        }
         catch(e){return e.message;}
       }
       return '기기별 키워드 RAW를 넣고 [소재 ID·기존 입찰가 확인]을 누르세요.';
@@ -216,14 +224,30 @@
         (sourceLists[selected].querySelector('[data-remove]')||files).focus();
       };
     }
+    function makePartial(data,ks,devs) {
+      const issues=R.reviewExclusions(data), active=[], counts={skip:{pc:0,mo:0},run:{pc:0,mo:0}};
+      for(const r of issues)counts.skip[r.dev]++;
+      for(const [n,i] of ks.entries())for(const d of devs){
+        const row=data.byDevice[d]?.rows[n], old=priorByKey.get(R.key(i.kw));
+        if(row?R.needsReview(row):excluded(i.kw,d))continue;
+        const on=typeof old?.deviceOn?.[d]==='boolean'?old.deviceOn[d]:old?.on!==false;
+        if(on){active.push([R.key(i.kw),d]);counts.run[d]++;}
+      }
+      return {issues,active,counts,signature:R.reviewSignature(issues,active)};
+    }
+    const countsText=counts=>`PC ${num(counts.pc)} · 모바일 ${num(counts.mo)}`;
     function paint() {
       if(!verified)return;
-      const rows=$('[data-filter]').value==='issues'?verified.data.rows.filter(r=>r.status!=='ready'||r.rawBidIssue):verified.data.rows;
+      const rows=$('[data-filter]').value==='issues'?verified.data.rows.filter(R.needsReview):verified.data.rows;
       const max=Math.max(1,Math.ceil(rows.length/size)); page=Math.max(0,Math.min(page,max-1));
-      const bid=r=>r.rawBid!=null?`${num(r.rawBid)}원${r.rawBidKind==='group-display'?' <small>(그룹 기본)</small>':''}`:r.rawBidIssue?`<span class="plc-warn">${esc(R.bidIssues[r.rawBidIssue])}</span>`:'<span class="plc-muted">RAW에 금액 없음</span>';
-      $('[data-rows]').innerHTML=rows.slice(page*size,(page+1)*size).map(r=>`<tr><td>${esc(deviceLabels[r.dev]||r.dev)}</td><td>${esc(r.kw)}</td><td><span class="plc-badge ${r.status==='ready'?'plc-ready':'plc-warn'}">${esc(r.status==='ready'&&r.manual===true?'직접 입력 적용':labels[r.status]||'확인 필요')}</span></td><td>${esc(r.gid||(r.manual===true?'미확인':''))}</td><td>${r.ids.length>1?`<details><summary>${num(r.ids.length)}개</summary>${r.ids.map(esc).join('<br>')}</details>`:esc(r.ids[0]||'')}</td><td>${bid(r)}</td><td>${esc(r.reason)}</td></tr>`).join('')||'<tr><td colspan="7">표시할 행이 없어요.</td></tr>';
+      const bid=r=>r.status!=='ready'?'<span class="plc-muted">미확인</span>':r.rawBid!=null?`${num(r.rawBid)}원${r.rawBidKind==='group-display'?' <small>(그룹 기본)</small>':''}`:r.rawBidIssue?`<span class="plc-warn">${esc(R.bidIssues[r.rawBidIssue])}</span>`:'<span class="plc-muted">RAW에 금액 없음</span>';
+      $('[data-rows]').innerHTML=rows.slice(page*size,(page+1)*size).map(r=>`<tr><td>${esc(deviceLabels[r.dev]||r.dev)}</td><td>${esc(r.kw)}</td><td><span class="plc-badge ${R.needsReview(r)?'plc-warn':'plc-ready'}">${esc(r.status==='ready'&&r.rawBidIssue?'소재 확인 · 입찰가 검수':r.status==='ready'&&r.manual===true?'직접 입력 적용':labels[r.status]||'확인 필요')}</span></td><td>${esc(r.gid||(r.manual===true?'미확인':''))}</td><td>${r.ids.length>1?`<details><summary>${num(r.ids.length)}개</summary>${r.ids.map(esc).join('<br>')}</details>`:esc(r.ids[0]||'')}</td><td>${bid(r)}</td><td>${esc(r.reason)}</td></tr>`).join('')||'<tr><td colspan="7">표시할 행이 없어요.</td></tr>';
       $('[data-page]').textContent=`${num(page+1)} / ${num(max)} · ${num(rows.length)}행`;
       $('[data-plc-prev]').disabled=page===0;$('[data-plc-next]').disabled=page+1>=max;
+      const p=verified.partial;
+      $('[data-partial]').hidden=!p?.issues.length;
+      $('[data-partial-start]').disabled=!p?.active.length;
+      $('[data-partial-summary]').textContent=p?.issues.length?`제외 ${num(p.issues.length)}행 (${countsText(p.counts.skip)}) · ${p.active.length?`시작 ${num(p.active.length)}행 (${countsText(p.counts.run)})`:'시작할 수 있는 행이 없어요.'}`:'';
     }
     async function validate() {
       if(busy||!editable()||mode()!=='creative')return;
@@ -252,18 +276,14 @@
         }
         for(const d of checked)setOptions(d,data.byDevice[d].groups,selected[d]);
         const reuseProblem=reuseError(ks,reused,manual,true);
-        if(!reuseProblem&&reused.length){
-          const storedRows=reused.flatMap(d=>ks.map(({kw})=>{
-            const old=oldByKey.get(R.key(kw));
-            return {...(old.creativeByDevice?.[d]||old.creative),key:R.key(kw)};
-          }));
-          R.verifyMappings([...data.rows.filter(r=>r.status==='ready'),...storedRows]);
-        }
-        verified={rawScopes,groups:selected,data,sig,rev};
+        const storedRows=reuseProblem?[]:reused.flatMap(d=>ks.filter(i=>!excluded(i.kw,d)).map(({kw})=>({...storedMapping(kw,d),key:R.key(kw)})));
+        R.verifyMappings([...data.rows.filter(r=>r.status==='ready'),...storedRows]);
+        const partial=reuseProblem||!canStartPartial()?null:makePartial(data,ks,devs);
+        verified={rawScopes,groups:selected,data,sig,rev,partial};
         const passed=data.ready===data.rows.length, bids=data.rows.filter(r=>r.status==='ready'&&r.rawBid!=null).length, bidProblems=data.rows.filter(r=>r.status==='ready'&&r.rawBidIssue).length;
-        $('[data-filter]').value=passed?'all':'issues';page=0;resultPane.hidden=false;paint();
+        $('[data-filter]').value=passed&&!bidProblems?'all':'issues';page=0;resultPane.hidden=false;paint();
         const perDevice=checked.map(d=>`${deviceLabels[d]} ${num(data.byDevice[d].ready)} / ${num(data.byDevice[d].rows.length)}행`).join(' · ');
-        say(`${perDevice} 확인${reused.length&&!reuseProblem?` · ${reused.map(d=>deviceLabels[d]).join('·')} 기존 설정 유지`:''} · RAW 입찰가 ${num(bids)}건${bidProblems?` · 금액 미적용 ${num(bidProblems)}건`:''}${reuseProblem?` · ${reuseProblem}`:passed?' · 저장할 수 있어요.':' · 확인 필요 행을 고치거나 추적 목록에서 빼 주세요.'}${data.ignored?` · 다른 광고 유형 ${num(data.ignored)}행 제외`:''}`,passed&&!bidProblems&&!reuseProblem?'ok':'warn');
+        say(`${perDevice} 확인${reused.length&&!reuseProblem?` · ${reused.map(d=>deviceLabels[d]).join('·')} 기존 설정 유지`:''} · RAW 입찰가 ${num(bids)}건${bidProblems?` · 금액 미적용 ${num(bidProblems)}건`:''}${reuseProblem?` · ${reuseProblem}`:partial?.active.length&&partial.issues.length?' · 확인 필요 행만 제외하고 시작할 수 있어요.':passed?' · 저장할 수 있어요.':' · 확인 필요 행을 수정한 뒤 다시 검증해 주세요.'}${data.ignored?` · 다른 광고 유형 ${num(data.ignored)}행 제외`:''}`,passed&&!bidProblems&&!reuseProblem?'ok':'warn');
       }catch(e){verified=null;resultPane.hidden=true;say(e.message,'warn');}
       finally{if(alive())busyState('');}
     }
@@ -296,19 +316,31 @@
     $('[data-plc-prev]').onclick=()=>{page--;paint();};$('[data-plc-next]').onclick=()=>{page++;paint();};
     function keywordsChanged(){const sig=itemSig();if(lastItems!==sig){lastItems=sig;mark(sources.length?'키워드가 바뀌었어요. 현재 목록으로 다시 검증해 주세요.':initial());}}
     function devicesChanged(){const sig=JSON.stringify(devices());if(lastDevices!==sig){lastDevices=sig;syncControls();mark(sources.length?'추적할 기기가 바뀌었어요. 다시 검증해 주세요.':initial());}}
-    function saveFields(){
-      if(mode()==='url')return {matchMode:'url'};
+    $('[data-partial-start]').onclick=()=>{if(editable()&&!busy)onPartialStart?.();};
+    function saveFields(partial=false){
+      if(mode()==='url'&&!partial)return {matchMode:'url'};
+      if(mode()!=='creative')throw Error('소재 ID 기준으로 다시 검증해 주세요.');
+      if(partial&&!canStartPartial())throw Error('서버를 정상적으로 다시 시작한 뒤 이 기능을 사용할 수 있어요.');
       if(busy)throw Error('RAW를 읽거나 검증 중이에요. 완료 뒤 저장해 주세요.');
       const devs=devices(), unadded=pendingPaste(devs);
       if(unadded)throw Error(`${scopeLabels[unadded]} 붙여넣은 표를 먼저 추가하고 검증해 주세요.`);
       if(!devs.length)throw Error('위에서 추적할 기기를 하나 이상 선택해 주세요.');
       const manual=readManual(true);
-      if(!sources.some(s=>activeScope(s.scope,devs))){const error=reuseError(items(),devs,manual);if(error)throw Error(error);return {matchMode:'creative',creativeManual:manual};}
+      if(!sources.some(s=>activeScope(s.scope,devs))){
+        if(partial)throw Error('현재 RAW로 다시 검증해 주세요.');
+        const error=reuseError(items(),devs,manual);if(error)throw Error(error);return {matchMode:'creative',creativeManual:manual};
+      }
       if(!verified||verified.rev!==rev||verified.sig!==verificationKey())throw Error('현재 키워드, 기기, 광고그룹, RAW와 소재 ID로 먼저 검증해 주세요.');
       const reuseProblem=reuseError(items(),devs.filter(d=>!Object.hasOwn(verified.data.byDevice,d)),manual,true);
       if(reuseProblem)throw Error(reuseProblem);
-      if(verified.data.ready!==verified.data.rows.length)throw Error('확인되지 않은 키워드가 있어요. 기기별 검증 결과를 확인해 주세요.');
-      return {matchMode:'creative',creativeRawScopes:verified.rawScopes,creativeGroups:verified.groups,creativeSignature:verified.data.signature,creativeManual:verified.data.manual};
+      const fields={matchMode:'creative',creativeRawScopes:verified.rawScopes,creativeGroups:verified.groups,creativeSignature:verified.data.signature,creativeManual:verified.data.manual};
+      if(partial){
+        const plan=makePartial(verified.data,items(),devs);
+        if(!plan.issues.length||!plan.active.length)throw Error('검수 대상을 제외하고 시작할 수 있는 행이 없어요.');
+        return {fields:{...fields,creativeReviewSignature:plan.signature},plan:{skip:plan.issues.length,run:plan.active.length,skipText:countsText(plan.counts.skip),runText:countsText(plan.counts.run)}};
+      }
+      if(verified.data.ready!==verified.data.rows.length)throw Error('확인되지 않은 키워드가 있어요. 검수 결과에서 수정하거나 확인 필요 행만 제외하고 시작해 주세요.');
+      return fields;
     }
     for(const d of deviceKeys)setOptions(d,[],oldGroups[d]);
     modeChange();renderSources();say(initial());

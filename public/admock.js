@@ -831,13 +831,16 @@ ${window.WorkTitle.field('mkTitle')}
     const kw = g.keyword;
     const isPL = d.type === 'pl';
     const dev = isPL ? M.device : TPL[g.tpl].dev;
-    const ads = isPL ? g.ads.filter((a) => a.on) : [];
+    const allAds = isPL ? g.ads.filter(a=>a.on) : [], clean = isPL&&M.cleanPreview;
+    const ads = clean ? allAds.filter(a=>verdict(checkAd(a))[0]==='ok') : allAds;
+    const ext = clean ? g.ext.filter(x=>x.on&&verdict(checkExt(x,g))[0]==='ok') : g.ext;
+    const skipped = clean ? allAds.length-ads.length+g.ext.filter(x=>x.on).length-ext.length : 0;
     const ad = ads.find((a) => a.id === M.adId) || ads[0];
     const comp = (M.comp[kw] || []).map(compAd);
     if (kw && !M.comp[kw] && !M.compBusy && (isPL ? M.showComp : M.below)) setTimeout(() => loadComp(kw), 0);
     let inner;
     if (isPL) {
-      const mine = myAd(g, ad);
+      const mine = myAd(clean?{...g,ext}:g, ad);
       const list = M.showComp ? [...comp] : [];
       if (mine) list.splice(Math.min(M.rank - 1, list.length), 0, mine);
       inner = searchBar(kw) + plSection(list.slice(0, M.showComp ? 11 : 1), kw, dev);
@@ -852,11 +855,14 @@ ${window.WorkTitle.field('mkTitle')}
         ${isPL ? `<label class="cp-chk"><input type="checkbox" id="mkMark" ${M.mark ? 'checked' : ''}> 내 광고 표시</label>` : ''}
         ${isPL ? '<button class="btn sm" id="mkCombo" title="반응형은 조합을, 확장 소재가 여러 개면 다른 것을 보여줘요">다른 조합</button>' : ''}
         <button class="btn sm" id="mkReComp" ${kw ? '' : 'disabled'}>경쟁 광고 다시 읽기</button>
-        <span class="cp-sp"></span><button class="btn sm" id="mkPng">PNG 저장</button><button class="btn sm" id="mkHtml">HTML 저장</button>
+        ${isPL?`<label class="cp-chk"><input type="checkbox" id="mkClean" ${clean?'checked':''}> 검수 필요 소재 제외</label>`:''}
+        <span class="cp-sp"></span><button class="btn sm" id="mkPng" ${clean&&!ad?'disabled':''}>PNG 저장</button><button class="btn sm" id="mkHtml" ${clean&&!ad?'disabled':''}>HTML 저장</button>
       </div>
       <div class="muted" style="margin:0 0 8px">${!kw ? '위 <b>미리보기 키워드</b>를 넣으면 지금 네이버에 노출 중인 경쟁 광고(PC 기준)를 불러와 같이 보여줘요. ' : M.compBusy ? '경쟁 광고를 읽는 중… ' : comp.length ? `'${e2(kw)}' 경쟁 광고 ${comp.length}개 (PC 검색 결과 기준, 이미지는 빼고 보여줘요). ` : ''}모양은 실제 네이버 화면을 재서 맞춘 근사치예요.</div>
+      ${clean?`<p class="muted" role="status">검수 필요 ${skipped}개 제외 · 원본 소재 그대로. ${ad?'파워링크 규격·표현 검사 기준이며 네이버 심사 결과는 아니에요.':'남은 내 광고 소재가 없어 저장할 수 없어요.'}</p>`:''}
       <div class="mk-stage"><div class="nvm ${dev === 'mo' ? 'mo' : ''}" id="mkFrame">${inner}</div></div>`;
     const name = `목업_${d.name}_${g.name}_${dev === 'pc' ? 'PC' : '모바일'}`;
+    $('#mkClean') && ($('#mkClean').onchange=e=>{M.cleanPreview=e.target.checked;drawTab();});
     $('#mkPng').onclick = async () => { try { await toPng($('#mkFrame'), name); } catch (e) { toast('PNG로 저장하지 못했어요: ' + e.message + ' (HTML 저장은 돼요)', 'err'); } };
     $('#mkHtml').onclick = () => toHtml($('#mkFrame'), name);
     $('#mkMark') && ($('#mkMark').onchange = (e) => { M.mark = e.target.checked; drawTab(); });

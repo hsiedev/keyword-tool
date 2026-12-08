@@ -9,7 +9,7 @@
     savingPaste: false,
     opt: { order: false, similar: false, selfDup: true, nospace: true },
     result: null,
-    filter: '전체',
+    filter: '전체', cleanOnly: false,
   };
 
   // ---------------------------------------------------------------- 파일 → 키워드
@@ -317,7 +317,7 @@
   const parts = () => {
     const R = D.result;
     const kept = R.rows.filter((r) => r.keep && fpass(r)), drop = R.rows.filter((r) => !r.keep && fpass(r)), warn = kept.filter((r) => r.warn);
-    return { kept, drop, warn };
+    return { kept: D.cleanOnly?kept.filter(r=>!r.warn):kept, drop, warn };
   };
   function drawResult() {
     const sec = $('#dResSec');
@@ -336,6 +336,7 @@
         <div id="dFbarHost"></div>
         <div class="toolbar">
           <div class="chips" id="dChips"></div>
+          <label class="muted" id="dCleanLabel"><input type="checkbox" id="dCleanOnly"> 확인 필요는 작업에서 제외</label>
           <span style="flex:1"></span>
           <span class="muted" id="dViewN"></span>
           <button class="btn pri" id="dXlsx">엑셀 다운로드</button>
@@ -349,6 +350,7 @@
         <div class="muted" style="margin-top:6px" id="dLimit"></div>
       </div>`;
     $('#dFbarHost').replaceWith(fbEl);
+    $('#dCleanOnly').checked=D.cleanOnly; $('#dCleanOnly').onchange=e=>{D.cleanOnly=e.target.checked;drawTable();};
     $('#dXlsx').onclick = () => {
       const { kept: kk, drop: dd, warn: ww } = parts();
       const k = keptList(kk);
@@ -371,7 +373,8 @@
       const k = keptList(parts().kept);
       if (!k.length) return alert('남은 키워드가 없어요');
       if (!window.__BULK?.setInput) return alert('대량 분석 화면을 불러오지 못했어요');
-      window.__BULK.setInput(k.slice(0, 1000), `중복 검사에서 남은 키워드 ${Math.min(k.length, 1000).toLocaleString('ko-KR')}개를 넣었어요${k.length > 1000 ? ' (최대 1,000개라 앞부분만)' : ''}. [분석 시작]을 누르세요.`);
+      if(k.length>1000)return toast('대량 분석은 한 번에 1,000개까지예요. 정상 목록을 내려받은 뒤 나눠 넣어 주세요.', 'warn');
+      window.__BULK.setInput(k, `중복 검사에서 ${D.cleanOnly?'확인 필요를 제외한 ':''}키워드 ${k.length.toLocaleString('ko-KR')}개를 넣었어요. [분석 시작]을 누르세요.`,{protectDraft:true});
     };
     drawTable();
   }
@@ -388,6 +391,12 @@
     $('#dNote').innerHTML = on
       ? '<b style="color:#b45309">필터 적용 중</b> · 다운로드·복사·대량 분석 보내기도 <b>필터에 맞는 남은 키워드</b>만 담아요. 엑셀에는 "제외된 키워드" 시트도 함께 들어가요.'
       : '다운로드는 <b>남은 키워드</b>만 담아요. 엑셀에는 "제외된 키워드" 시트(사유·겹친 기존 키워드)도 함께 들어가요.';
+    const scope=parts();
+    $('#dCleanLabel').hidden=!warn.length&&!D.cleanOnly;
+    if(D.cleanOnly)$('#dNote').textContent=`현재 조건에서 확인 필요 ${scope.warn.length.toLocaleString('ko-KR')}개 제외 · 작업 대상 ${keptList(scope.kept).length.toLocaleString('ko-KR')}개. 원본·검사 결과는 그대로예요. 검토 사유는 엑셀의 별도 시트에 남아요.`;
+    const canProceed=keptList(scope.kept).length>0;
+    for(const id of ['dTxt','dCsv','dCopy','dToBulk']) $('#'+id).disabled=!canProceed;
+    $('#dXlsx').disabled=D.cleanOnly&&!canProceed;
     const LIMIT = 2000;
     $('#dTblWrap').innerHTML = `<table class="rel" style="min-width:700px">
       <thead><tr><th style="width:60px">#</th><th class="l">신규 키워드</th><th style="width:60px">글자 수</th><th class="l">결과</th><th class="l">사유</th><th class="l">겹친 / 비슷한 기존 키워드</th></tr></thead>

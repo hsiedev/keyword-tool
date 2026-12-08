@@ -193,22 +193,31 @@
       return {...r,status:'ready',message:'내보내기 가능',newBid:n};
     });
   }
-  function validateExport(targets, freshRaw, selected) {
+  function assessExport(targets, freshRaw, selected) {
     if (!selected.length) throw Error('검증을 통과한 내보내기 대상이 없어요.');
-    const fresh = match(targets, freshRaw);
-    const selectedIds = new Set(), out = [];
+    const fresh = match(targets, freshRaw), counts = new Map();
+    for(const old of selected)if(old.raw?.id)counts.set(old.raw.id,(counts.get(old.raw.id)||0)+1);
+    const verified = [], excluded = [];
     for (const old of selected) {
       const r = fresh[old.index], before = old.raw, after = r?.raw;
-      const label = `${r?.target?.line ?? '?'}행 ${r?.target?.kw || ''}`;
+      const line = r?.target?.line ?? old.target?.line ?? '?', kw = r?.target?.kw || old.target?.kw || '';
       if (!before || r?.status !== 'matched' || !after || ['gid','id','kw'].some(k => before[k] !== after[k]) || rawBid(before) !== rawBid(after) || (before.bidMode || '') !== (after.bidMode || '')) {
-        throw Error(`${label}: RAW 재검증에서 키워드·ID·현재 입찰가가 달라졌거나 1:1 매칭되지 않아요. RAW를 다시 불러와 확인해 주세요.`);
+        excluded.push({line,kw,reason:'RAW 재검증에서 키워드·ID·현재 입찰가가 달라졌거나 1:1 매칭되지 않아요. RAW를 다시 불러와 확인해 주세요.'});
+        continue;
       }
       const bid = parseBid(old.newBid);
-      if (bid == null || bid === rawBid(after) || selectedIds.has(after.id)) throw Error(`${label}: 새 입찰가나 중복 여부를 다시 확인해 주세요.`);
-      selectedIds.add(after.id);
-      out.push({gid:after.gid,id:after.id,kw:after.kw,bid});
+      if (bid == null || bid === rawBid(after) || counts.get(after.id)!==1) {
+        excluded.push({line,kw,reason:'새 입찰가나 중복 여부를 다시 확인해 주세요.'});
+        continue;
+      }
+      verified.push({gid:after.gid,id:after.id,kw:after.kw,bid});
     }
-    return out;
+    return {verified,excluded};
+  }
+  function validateExport(targets, freshRaw, selected) {
+    const {verified,excluded}=assessExport(targets,freshRaw,selected);
+    if(excluded.length){const {line,kw,reason}=excluded[0];throw Error(line+'행 '+kw+': '+reason);}
+    return verified;
   }
 
   let legacyChars;
@@ -284,7 +293,7 @@
     }
     return files;
   }
-  const api = { MIN_BID, MAX_BID, BID_STEP, MAX_CSV_ROWS, parseBid, readTargets, readTargetText, parseTargets, parseTargetText, inspectRaw, bindRawGroup, parseRaw, isTargetHeader, isRawHeader, isFileRawHeader, match, review, validateExport, csvFiles, referenceBid, reviewWorkbookRows, keywordKey:key };
+  const api = { MIN_BID, MAX_BID, BID_STEP, MAX_CSV_ROWS, parseBid, readTargets, readTargetText, parseTargets, parseTargetText, inspectRaw, bindRawGroup, parseRaw, isTargetHeader, isRawHeader, isFileRawHeader, match, review, assessExport, validateExport, csvFiles, referenceBid, reviewWorkbookRows, keywordKey:key };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else window.BidMatch = api;
 })();

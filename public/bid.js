@@ -723,11 +723,21 @@
       show('bmStopExport', true); say('bmExportStatus','CSV 대상 재검증 중…');
       const bytes = await getTemplate(t.controller.signal); if (!currentExport(t)) return;
       const live = await freshRows(snapshot,t); if (!currentExport(t)) return;
-      const verified = await BM.validateExport(input,live,selected); if (!currentExport(t)) return;
+      const {verified,excluded}=BM.assessExport(input,live,selected), checkedAt=Date.now();
+      if (!currentExport(t)) return;
+      if (excluded.length) {
+        if (!verified.length) { const first=excluded[0]; throw Error(`재검증을 통과한 행이 없어요. ${first.line}행 ${first.kw.replace(/\s+/g,'')}: ${first.reason}`); }
+        const detail=excluded.slice(0,5).map(r=>`${r.line}행 ${r.kw.replace(/\s+/g,'')}: ${r.reason}`);
+        const lines=[`재검증에서 다시 확인할 ${n(excluded.length)}행을 빼고, 결과가 그대로인 ${n(verified.length)}행만 CSV로 받을까요?`,'기존 검토와 입력한 입찰가는 그대로예요.',...detail];
+        if(excluded.length>detail.length)lines.push(`외 ${n(excluded.length-detail.length)}행`);
+        if (!(await window.uiConfirm(lines.join('\n'),{ok:'제외하고 CSV 받기',cancel:'돌아가기',danger:false,focusCancel:true})) || !currentExport(t)) return;
+        if (Date.now()-checkedAt>=180000) throw Error('검증 시간이 지났어요. 다시 재검증해 주세요.');
+      }
       const files = await BM.csvFiles(bytes,verified); if (!currentExport(t)) return;
+      const skipped=excluded.length?` · 검수 필요 ${n(excluded.length)}행 제외`:'';
       const basis = snapshot.source === 'api' ? '같은 API 범위와 일치' : snapshot.manualGroup ? '가져온 RAW와 직접 입력한 그룹 기준' : '가져온 RAW와 일치';
-      if (files.length === 1) { downloadCsv(files[0]); say('bmExportStatus', `재검증 완료 · ${basis} · ${n(verified.length)}행 CSV를 만들었어요.`, 'ok'); }
-      else { prepareParts(files,Date.now()); say('bmExportStatus', `재검증 완료 · ${basis} · ${n(verified.length)}행 / ${n(files.length)}개 파일. 3분 안에 각 파일을 받아 주세요.`, 'ok'); }
+      if (files.length === 1) { downloadCsv(files[0]); say('bmExportStatus', `재검증 완료 · ${basis} · ${n(verified.length)}행 CSV를 만들었어요${skipped}.`, 'ok'); }
+      else { prepareParts(files,checkedAt); say('bmExportStatus', `재검증 완료 · ${basis} · ${n(verified.length)}행 / ${n(files.length)}개 파일${skipped}. 검증 시각부터 3분 안에 각 파일을 받아 주세요.`, 'ok'); }
     } catch(e) { if (currentExport(t)) say('bmExportStatus',message(e),'error'); }
     finally { if (currentExport(t)) { exportTask = null; show('bmStopExport',false); renderSummary(); } }
   };
