@@ -41,6 +41,42 @@ test('광고다운로드 RAW 원본은 필수 3개 열과 값이 있어야 하�
   assert.throws(()=>B.parseRaw([['[중요] 7행부터 입력값이 시스템에 반영됩니다.'],header,...body.slice(3)]),/수정용 양식이 아닌/);
 });
 
+test('네이버 키워드 목록: 제목 뒤 머리글 탐색, 요약 세 줄 제외, 키워드 ID와 실제 행 번호 보존',()=>{
+  const sheet=[['내려받은 결과'],[],['키워드','입찰가','입찰가 유형','상태','노출수','키워드 ID'],
+    ['전체 결과','','','',100,''],['삭제된 키워드 결과','','','',20,''],['키워드 2개 결과','','','',80,''],
+    ['검증키워드',450,'기본','노출가능',100,id(1)],['전체 결과',200,'키워드','노출가능',12,id(2)]];
+  const targets=B.readTargets(sheet), raw=B.inspectRaw(sheet);
+  assert.equal(raw.needsGroup,true);
+  assert.equal(targets.skippedSummary,3); assert.equal(raw.skippedSummary,3);
+  assert.deepEqual(targets.rows.map(x=>[x.line,x.kw,x.id,x.bid]),[[7,'검증키워드',id(1),''],[8,'전체 결과',id(2),'']]);
+  assert.deepEqual(raw.rows.map(x=>[x.line,x.gid,x.bid,x.bidMode]),[[7,'',450,'group'],[8,'',200,'keyword']]);
+  const bound=B.bindRawGroup(raw,` ${gid(1)} `);
+  assert.deepEqual(bound.map(x=>x.gid),[gid(1),gid(1)]);
+  assert.equal(raw.rows[0].gid,''); // does not mutate parsed source
+  const matched=B.match(targets.rows,bound);
+  assert.deepEqual(matched.map(x=>x.status),['matched','matched']);
+  const ready=B.review(matched,new Map([[0,'500']])).filter(r=>r.status==='ready');
+  const csv=B.csvFiles(template,B.validateExport(targets.rows,bound,ready));
+  assert.equal(decoder.decode(csv[0]).split('\r\n')[6],`${gid(1)},${id(1)},검증키워드,500`);
+  assert.equal(B.match([{...targets.rows[0],gid:gid(2)}],bound)[0].status,'conflict');
+  assert.throws(()=>B.bindRawGroup(raw,'nkw-fake-1'),/광고그룹 ID를 확인/);
+  assert.throws(()=>B.parseRaw(sheet),/직접 입력/);
+  assert.throws(()=>B.inspectRaw([...sheet,['키워드누락검증',500,'기본','노출가능',0,'']]),/RAW 9행의 키워드ID/);
+  assert.deepEqual(B.parseTargetText('전체결과\n기존키워드').map(r=>r.kw),['전체결과','기존키워드']);
+});
+
+test('그룹 ID 직접 입력으로 기존 그룹 ID를 덮어쓰거나 잘못된 원본을 채우지 않는다',()=>{
+  const head=['키워드','키워드ID','입찰가','광고그룹'];
+  assert.throws(()=>B.inspectRaw([head,['보험',id(1),500,'그룹1'],['카드',id(2),510,'그룹2']]),/여러 캠페인 또는 광고그룹/);
+  assert.throws(()=>B.inspectRaw([['키워드','키워드ID'],['보험',id(1)]]),/기존 입찰가 열/);
+  const withId=[...head,'광고그룹 ID'];
+  assert.throws(()=>B.inspectRaw([withId,['보험',id(1),500,'그룹1','']]),/광고그룹ID·키워드ID/);
+  const original=B.inspectRaw([withId,['보험',id(1),500,'그룹1',gid(2)]]);
+  assert.equal(original.needsGroup,false);
+  assert.equal(original.rows[0].gid,gid(2));
+  assert.throws(()=>B.bindRawGroup(original,gid(1)),/바꿀 수 없어요/);
+});
+
 test('그룹·키워드 ID 불일치, 여러 광고그룹, 중복 RAW ID, 입력 중복은 연결하지 않는다',()=>{
   const same=[raw(1,'보험'),raw(2,'보험',{gid:gid(2)})];
   assert.equal(B.match(B.parseTargetText('보험'),same)[0].status,'ambiguous');

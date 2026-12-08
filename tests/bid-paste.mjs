@@ -28,7 +28,7 @@ function mount(uiConfirm = async () => { throw Error('Unexpected replacement pro
   el.main = new Element(); el.bmPageSize.value = '50'; el['bmState-0'] = new Element();
   const window = {BidMatch,uiConfirm};
   const document = {createElement:()=>new Element(),getElementById:id=>el[id],addEventListener(){}};
-  const globals = {window,document,Blob,TextDecoder,TextEncoder,Option:function(){},setTimeout,clearTimeout,fetch:()=>{throw Error('파일과 붙여넣기는 네트워크를 쓰지 않아야 해요.');}};
+  const globals = {window,document,Blob,TextDecoder,TextEncoder,AbortController,Option:function(){},setTimeout,clearTimeout,fetch:()=>{throw Error('파일과 붙여넣기는 네트워크를 쓰지 않아야 해요.');}};
   vm.runInNewContext(tableJs,globals);
   vm.runInNewContext(js,globals);
   const paste = v => { el.bmTargetText.value = v; el.bmTargetText.oninput(); };
@@ -122,6 +122,35 @@ test('잘못된 RAW 붙여넣기와 교체 취소는 검토·입찰가를 그대
   await el.bmReadRawText.onclick();
   assert.equal(prompts.length,2); assert.equal(el.bmRows.innerHTML,'');
   await el.bmMatch.onclick(); assert.match(el.bmRows.innerHTML,/460원/); assert.doesNotMatch(el.bmRows.innerHTML,/value="570"/);
+});
+
+test('광고그룹이 없는 RAW는 사용자 확인 뒤에만 적용되며 CSV에서도 그룹을 다시 알린다',async()=>{
+  const prompts=[]; const {el,paste,pasteRaw,raw}=mount(async(msg,options)=>{prompts.push({msg,options});return false;});
+  paste('키워드\t변경입찰가\n검증키워드\t530'); el.bmReadTargetText.onclick();
+  await raw('등록키워드.txt','보고서 제목\n키워드\t키워드 ID\t입찰가\t입찰가 유형\t노출수\n전체 결과\t\t\t\t30\n검증키워드\tnkw-test-1\t400\t키워드\t10');
+  assert.match(el.bmRawGroupBasis.textContent,/키워드 1행 · 요약 1행 제외/);
+  assert.equal(el.bmRawGroupBox.hidden,false); assert.equal(el.bmMatch.disabled,true);
+  const fill = id => { el.bmManualGroup.value=id; el.bmManualGroup.oninput(); };
+  const ack = () => { el.bmManualGroupAck.checked=true;el.bmManualGroupAck.onchange(); };
+  fill('nkw-wrong-1'); assert.equal(el.bmApplyRawGroup.disabled,true); ack();
+  await el.bmApplyRawGroup.onclick(); assert.match(el.bmRawGroupStatus.textContent,/grp-로 시작/);
+  fill('grp-example-1'); assert.equal(el.bmApplyRawGroup.disabled,true); ack();
+  await el.bmApplyRawGroup.onclick();
+  assert.equal(el.bmRawGroupBox.hidden,true);
+  assert.match(el.bmRawStatus.textContent,/1행 · 요약 1행 제외 · 직접 입력한 광고그룹 ID: grp-example-1/);
+  await el.bmMatch.onclick();
+  assert.match(el.bmRows.innerHTML,/grp-example-1/);assert.match(el.bmRows.innerHTML,/400원/);
+  assert.match(el.bmExportBasis.textContent,/광고그룹 ID: grp-example-1 \(직접 입력\)/);
+  await el.bmCsv.onclick();
+  assert.match(prompts[0].msg,/CSV의 광고그룹 ID: grp-example-1 \(직접 입력\)/);
+  assert.equal(prompts[0].options.focusCancel,true);
+  assert.equal(el.bmExportStatus.textContent,'');
+  pasteRaw('키워드\t키워드ID\t입찰가\n검증키워드\tnkw-test-1\t420');
+  await el.bmReadRawText.onclick();assert.equal(el.bmCsv.disabled,true);assert.match(el.bmRows.innerHTML,/400원/);
+  el.bmCancelRawGroup.onclick();assert.equal(el.bmCsv.disabled,false);assert.match(el.bmRows.innerHTML,/400원/);
+  await raw('다른.txt','잘못된 파일');
+  assert.match(el.bmRawFileStatus.textContent,/열을 찾지 못했어요/);assert.match(el.bmRows.innerHTML,/400원/);
+  assert.match(el.bmRawStatus.textContent,/grp-example-1/);
 });
 
 test('조정 화면은 이전 입찰가 트래킹 탭을 만들거나 이전 UI 스크립트를 가져오지 않는다',()=>{
