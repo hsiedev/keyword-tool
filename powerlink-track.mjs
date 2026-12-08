@@ -31,19 +31,45 @@ const fmtMin = (m) => (m < 60 ? `${m}분` : m % 60 ? `${Math.floor(m / 60)}시�
 const rankText = (r, dev) => (r == null ? '미노출' : r > MAXN[dev] ? `더보기 ${r}위` : `${r}위`);
 const clock = (t) => { const d = new Date(t); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const won = (v) => { if (v == null || v === '') return null; const n = Math.round(Number(String(v).replace(/[^\d.]/g, ''))); return Number.isFinite(n) && n >= 0 && n <= 100000 ? n : null; };
-const POS_TTL = 6 * 3600000;
+const won = v => {
+  if (typeof v !== 'string' && typeof v !== 'number') return null;
+  const text = String(v).trim();
+  if (!/^(?:₩\s*)?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?(?:\s*원)?$/.test(text)) return null;
+  const n = Number(text.replace(/[,₩원\s]/g, ''));
+  return n >= 0 && n <= 100000 ? Math.round(n) : null;
+};
+// 순위가 생략되거나 묶음 응답에 키워드가 빠진 행은 응답 순서로 배정하지 않음.
+function estimatePositions(r, requested) {
+  const primary = new Set(requested.map(e => trackKey(e.key) + '|' + e.position));
+  const keys = new Set(requested.map(e => trackKey(e.key))), single = keys.size === 1 ? [...keys][0] : '';
+  const out = new Map(), conflicts = new Set();
+  for (const e of Array.isArray(r?.estimate) ? r.estimate : []) {
+    const k = trackKey(e?.keyword ?? e?.key ?? single) + '|' + Number(e?.position);
+    const bid = won(e?.bid);
+    if (!primary.has(k) || bid == null || conflicts.has(k)) continue;
+    if (out.has(k) && out.get(k) !== bid) { conflicts.add(k); out.delete(k); }
+    else out.set(k, bid);
+  }
+  return out;
+}
+const POS_TTL = 6 * 3600000, POS_SCHEMA = 2;
+const trustedPos = t => t.pos?.schema === POS_SCHEMA ? t.pos : null;
 // 입찰가 기록 보관 개수 (bids.json), 이상할 때 알림 간격
 const BIDS_MAX = 20000;
-// 임시 파일에 쓴 뒤 바꿔 끼움. 윈도에서 파일이 잠깐 잠겨(백신 검사 등) 안 되면 조금 쉬었다 다시, 그래도 안 되면 바로 씀
+// 임시 파일만 쓰고, 교체에 실패하면 원본을 직접 덮어쓰지 않음.
 function writeSafe(file, text) {
   const tmp = file + '.tmp';
-  fs.writeFileSync(tmp, text);
-  for (let i = 0; i < 3; i++) {
-    try { fs.renameSync(tmp, file); return; } catch { if (i < 2) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 40); }
+  try {
+    fs.writeFileSync(tmp, text);
+    for (let i = 0; ; i++) {
+      try { fs.renameSync(tmp, file); return; } catch (e) {
+        if (i >= 2) throw e;
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 40);
+      }
+    }
+  } finally {
+    try { fs.rmSync(tmp, { force: true }); } catch {}
   }
-  fs.writeFileSync(file, text);
-  try { fs.rmSync(tmp, { force: true }); } catch {}
 }
 const WARN_GAP = 3600000;
 
@@ -98,6 +124,13 @@ function creativeRevision(t) {
 
 // 예전 on은 그대로 기본값으로 두고, 따로 바꾼 기기만 기록한다.
 const rowKey = (key, dev) => key + '|' + dev;
+const scopeOf = (t, key, dev) => t.rankScopes?.[rowKey(key, dev)] || '';
+const pointScope = p => p[5]?.scopeId || '';
+const bidScope = (b, dev) => b.scopes?.[dev] || '';
+function bidScopes(t, key, devs) {
+  const values = devs.map(dev => [dev, scopeOf(t, key, dev)]).filter(([, id]) => id);
+  return values.length ? { scopes: Object.fromEntries(values) } : {};
+}
 const deviceOn = (it, dev) => typeof it.deviceOn?.[dev] === 'boolean' ? it.deviceOn[dev] : it.on !== false;
 const enabledRows = (t, it) => t.devices.filter(dev => deviceOn(it, dev));
 const workSize = t => t.items.reduce((n, it) => n + enabledRows(t, it).length, 0);
@@ -129,8 +162,10 @@ export function cleanTracker(b, old) {
     seen.add(key);
     const o = before.get(key) || {};
     const obj = x && typeof x === 'object' ? x : null;
+    const rawBid = obj && 'bid0' in obj ? obj.bid0 : null, bid0 = won(rawBid);
+    if (obj && 'bid0' in obj && rawBid != null && rawBid !== '' && bid0 == null) throw new Error(`${kw}: 최초 입찰가는 0~100,000원 사이로 넣어 주세요.`);
     // 기존 행의 스위치는 설정을 다시 저장해도 그대로. on은 새 키워드/옛 파일의 기본값.
-    items.push({ key, kw, on: before.has(key) ? o.on !== false : obj?.on !== false, ...(o.deviceOn ? { deviceOn: { ...o.deviceOn } } : {}), bid0: obj && 'bid0' in obj ? won(obj.bid0) : o.bid0 ?? null, // 최초 입찰가 (올린 파일·분석의 입찰가)
+    items.push({ key, kw, on: before.has(key) ? o.on !== false : obj?.on !== false, ...(o.deviceOn ? { deviceOn: { ...o.deviceOn } } : {}), bid0: obj && 'bid0' in obj ? bid0 : o.bid0 ?? null,
       target: { pc: obj && 'targetPc' in obj ? tg(obj.targetPc) : o.target?.pc ?? null, mo: obj && 'targetMo' in obj ? tg(obj.targetMo) : o.target?.mo ?? null } });
   }
   if (!items.length) throw new Error('추적할 키워드를 넣어주세요');
@@ -254,7 +289,7 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
           writeSafe(fb, JSON.stringify(t.bids || []));
           t._bidsDirty = false;
         }
-        const { bids, _bidsDirty, ...rest } = t;
+        const { bids, _bidsDirty, saveErr, ...rest } = t;
         const f = path.join(dirOf(t.id), 'tracker.json');
         writeSafe(f, JSON.stringify(rest));
         t.saveErr = '';
@@ -266,6 +301,14 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
     timers.set(t.id, { h: setTimeout(w, 3000), since: p ? p.since : Date.now() });
   }
   process.once('exit', () => { for (const id of [...timers.keys()]) { const t = T.get(id); if (t) save(t, true); } });
+
+  function storeBids(t, next) {
+    try {
+      fs.mkdirSync(dirOf(t.id), { recursive: true });
+      writeSafe(path.join(dirOf(t.id), 'bids.json'), JSON.stringify(next));
+    } catch (e) { throw Object.assign(new Error('입찰가 기록을 저장하지 못했어요: ' + e.message), { status: 500 }); }
+    t.bids = next; t._bidsDirty = false;
+  }
 
   function readPoints(id, from, to, want) {
     const out = [];
@@ -280,9 +323,10 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
       for (const line of txt.split('\n')) {
         if (!line) continue;
         let p; try { p = JSON.parse(line); } catch { continue; }
-        if (p[0] < from || p[0] > to) continue;
-        // 광고가 하나도 안 읽힌 확인(예전 기록)은 순위가 아니라서 뺌
-        if (p[4] === 0) continue;
+        // 일부 줄이 깨져도 정상 이력은 내보냄. 광고 0개(예전 기록)는 미노출로 보지 않음.
+        if (!Array.isArray(p) || p.length < 5 || !Number.isFinite(p[0]) || p[0] < from || p[0] > to
+          || typeof p[1] !== 'string' || !p[1] || !DEVICES.includes(p[2])
+          || (p[3] !== null && (!Number.isSafeInteger(p[3]) || p[3] < 1)) || !Number.isSafeInteger(p[4]) || p[4] < 1) continue;
         if (want && !want(p)) continue;
         out.push(p);
       }
@@ -317,7 +361,10 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
       t.deviceFocus = activeFocus; delete t.focus;
       T.set(t.id, t);
       const m = new Map(), now = Date.now();
-      for (const p of readPoints(t.id, now - RECENT_MS, now)) { const k = p[1] + '|' + p[2]; if (!m.has(k)) m.set(k, []); m.get(k).push([p[0], p[3]]); }
+      for (const p of readPoints(t.id, now - RECENT_MS, now)) {
+        if (!itemIndex(t).has(p[1]) || !t.devices.includes(p[2]) || pointScope(p) !== scopeOf(t, p[1], p[2])) continue;
+        const k = rowKey(p[1], p[2]); if (!m.has(k)) m.set(k, []); m.get(k).push([p[0], p[3]]);
+      }
       recent.set(t.id, m);
     } catch (e) { console.error('[순위 추적] 불러오기 실패 ' + d + ': ' + e.message); }
   }
@@ -388,10 +435,11 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
     if (paused()) return false;
     const creative = isCreative(t), match = creative ? matchOf(it, dev) : null, ids = match?.[2] || [];
     const urls = urlsFor(t, dev), k = rowKey(key, dev), token = { row: k, dev };
+    const checkStartedAt = Date.now(), scopeId = scopeOf(t, key, dev);
     checking.set(t, token);
     const stillSame = creative ? JSON.stringify(match) : '';
     const currentItem = () => {
-      if (checking.get(t) !== token || !eligible(t) || !t.devices.includes(dev) || isCreative(t) !== creative || (!creative && !sameUrls(urls, urlsFor(t, dev)))) return null;
+      if (checking.get(t) !== token || !eligible(t) || !t.devices.includes(dev) || scopeOf(t, key, dev) !== scopeId || isCreative(t) !== creative || (!creative && !sameUrls(urls, urlsFor(t, dev)))) return null;
       const now = itemIndex(t).get(key);
       return now && deviceOn(now, dev) && (!creative || JSON.stringify(matchOf(now, dev)) === stillSame) ? now : null;
     };
@@ -444,23 +492,30 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
       return;
     }
     t.blankRun = 0; L.blankAt = 0; L.partialAt=0;
+    const creativeId = creative && res.coverage === 'found' ? res.adId : '';
+    const provenance = { ...observation, checkStartedAt, ...(scopeId ? { scopeId } : {}),
+      ...(creative ? { matchMode: 'creative', ...(creativeId ? { adId: creativeId } : {}) } : {}) };
+    try {
+      fs.mkdirSync(dirOf(t.id), { recursive: true });
+      fs.appendFileSync(path.join(dirOf(t.id), `p-${dayOf(now)}.jsonl`), JSON.stringify([now, it.key, dev, res.rank, res.total, provenance]) + '\n');
+    } catch (e) {
+      L.failedAt = now; L.failure = '기록 저장 실패: ' + String(e.message).slice(0, 100); L.cand = null; L.candN = 0;
+      t.note = L.failure;
+      save(t); return;
+    }
     L.coverage=res.coverage || null;
     if (L.at) { L.prev = L.r; L.prevAt = L.at; }
     L.r = res.rank; L.at = now; L.total = res.total; L.n = (L.n || 0) + 1;
     if (res.display) L.display = res.display;
-    const creativeId = creative && res.coverage === 'found' ? res.adId : '';
     if (creative) L.creativeId = creativeId;
-    const provenance = creative ? { ...observation, matchMode: 'creative', ...(creativeId ? { adId: creativeId } : {}) } : observation;
     const ch = judge(L, res.rank, current.target?.[dev]);
     if (ch) eventOf(t, current, dev, ch, res.rank);
-    try { fs.mkdirSync(dirOf(t.id), { recursive: true }); fs.appendFileSync(path.join(dirOf(t.id), `p-${dayOf(now)}.jsonl`), JSON.stringify([now, it.key, dev, res.rank, res.total, provenance ?? null]) + '\n'); }
-    catch (e) { t.note = '기록 저장 실패: ' + e.message; }
     const m = recent.get(t.id) || new Map(); recent.set(t.id, m);
     const arr = m.get(k) || []; arr.push([now, res.rank]);
     while (arr.length && arr[0][0] < now - RECENT_MS) arr.shift();
     m.set(k, arr);
     t.checks = (t.checks || 0) + 1;
-    if (t.note && !t.note.startsWith('기록')) t.note = '';
+    t.note = '';
     save(t);
   }
 
@@ -579,36 +634,43 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
   async function fetchPos(t, force = false) {
     if (fetching.has(t.id) || !T.has(t.id)) return;
     t.posTry = Date.now();
-    if (!adRequest || !hasAd?.()) { t.pos = { at: t.pos?.at || null, data: t.pos?.data || {}, err: '검색광고 API 키가 없어 순위별 평균 입찰가를 못 받아요 (설정 › 네이버 API)' }; return; }
+    const previous = trustedPos(t);
+    if (!adRequest || !hasAd?.()) { t.pos = { ...previous, err: '검색광고 API 키가 없어 순위별 평균 입찰가를 못 받아요 (설정 › 네이버 API)' }; return; }
     fetching.add(t.id);
     try {
-      const data = { ...(t.pos?.data || {}) };
-      const stale = force || !t.pos?.at || Date.now() - t.pos.at > POS_TTL;
+      const data = { ...(previous?.data || {}) };
+      const stale = force || !previous?.at || Date.now() - previous.at > POS_TTL;
       const reqKey = (it) => it.kw.replace(/\s+/g, '');
       for (const dev of t.devices) {
         const N = MAXN[dev], api = dev === 'pc' ? 'PC' : 'MOBILE', per = Math.max(1, Math.floor(100 / N));
-        const need = t.items.filter((it) => stale || !Array.isArray(data[it.key]?.[dev]));
-        const put = (it, arr) => { const d = (data[it.key] = { ...(data[it.key] || {}) }); d[dev] = arr; delete d[dev + 'Err']; };
+        const need = t.items.filter(it => stale || !Array.isArray(data[it.key]?.[dev]) || data[it.key]?.[dev + 'Err']);
+        const put = (it, got) => {
+          const d = (data[it.key] = { ...(data[it.key] || {}) });
+          d[dev] = Array.from({ length: N }, (_, p) => got.get(it.key + '|' + (p + 1)) ?? null);
+          if (d[dev].includes(null)) d[dev + 'Err'] = '응답에서 확인하지 못한 순위의 평균 입찰가는 비워뒀어요.';
+          else delete d[dev + 'Err'];
+        };
+        const read = async chunk => {
+          const items = chunk.flatMap(it => Array.from({ length: N }, (_, p) => ({ key: reqKey(it), position: p + 1 })));
+          return estimatePositions(await adRequest('POST', '/estimate/average-position-bid/keyword', { body: { device: api, items } }), items);
+        };
         for (let x = 0; x < need.length; x += per) {
           const chunk = need.slice(x, x + per);
-          const items = chunk.flatMap((it) => Array.from({ length: N }, (_, p) => ({ key: reqKey(it), position: p + 1 })));
           try {
-            const r = await adRequest('POST', '/estimate/average-position-bid/keyword', { body: { device: api, items } });
-            const got = new Map();
-            (r.estimate || []).forEach((e, idx) => { const k = String(e.keyword ?? items[idx]?.key).toUpperCase(), p = e.position ?? items[idx]?.position; got.set(k + '|' + p, e.bid ?? null); });
-            for (const it of chunk) put(it, Array.from({ length: N }, (_, p) => got.get(reqKey(it).toUpperCase() + '|' + (p + 1)) ?? null));
+            const got = await read(chunk);
+            for (const it of chunk) put(it, got);
           } catch {
-            for (const it of chunk) { // 묶음이 실패하면 하나씩 (네이버가 모르는 키워드가 섞인 경우)
-              try { const r = await adRequest('POST', '/estimate/average-position-bid/keyword', { body: { device: api, items: Array.from({ length: N }, (_, p) => ({ key: reqKey(it), position: p + 1 })) } }); put(it, (r.estimate || []).map((e) => e.bid ?? null)); }
+            for (const it of chunk) { // 묶음이 실패하면 같은 검증 기준으로 키워드 하나씩 읽음
+              try { put(it, await read([it])); }
               catch (e2) { const d = (data[it.key] = { ...(data[it.key] || {}) }); d[dev + 'Err'] = String(e2.message).slice(0, 120); }
             }
           }
           await sleep(120);
         }
       }
-      t.pos = { at: Date.now(), data, err: '' };
+      t.pos = { schema: POS_SCHEMA, at: Date.now(), data, err: '' };
       save(t);
-    } catch (e) { t.pos = { at: t.pos?.at || null, data: t.pos?.data || {}, err: String(e.message).slice(0, 160) }; }
+    } catch (e) { t.pos = { ...previous, err: String(e.message).slice(0, 160) }; }
     finally { fetching.delete(t.id); }
   }
   // 화면이 읽을 때: 오래됐거나 없는 추적, 일부 키워드만 실패한 추적도 (10분 뒤 실패한 키워드만 다시 받음)
@@ -616,7 +678,8 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
     const now = Date.now();
     for (const t of T.values()) {
       if (now - (t.posTry || 0) <= 10 * 60000) continue;
-      const old = !t.pos?.at || now - t.pos.at > POS_TTL || t.items.some((i) => t.devices.some((d) => !Array.isArray(t.pos?.data?.[i.key]?.[d])));
+      const pos = trustedPos(t);
+      const old = !pos?.at || now - pos.at > POS_TTL || t.items.some(i => t.devices.some(d => !Array.isArray(pos.data?.[i.key]?.[d]) || pos.data[i.key]?.[d + 'Err']));
       if (old) fetchPos(t).catch(() => {});
     }
   }
@@ -629,7 +692,7 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
     return [...[...last.values()].filter((b) => !keep.has(b)), ...tail].sort((a, b) => a.at - b.at);
   }
   function view(t, withSpark = true, now = Date.now()) {
-    const m = recent.get(t.id), creative = isCreative(t);
+    const m = recent.get(t.id), creative = isCreative(t), pos = trustedPos(t);
     const rows = [];
     for (const it of t.items) for (const dev of t.devices) {
       const k = rowKey(it.key, dev), last = t.last?.[k] || {}, on = deviceOn(it, dev);
@@ -637,8 +700,8 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
       // 저장 파일에 연결이 없거나 맞지 않으면 과거 노출을 현재 결과로 보여주지 않는다.
       const L = creative && hasScopedCreative(it) && (!ids.length || (last.r != null && !creativeId)) ? {} : last;
       rows.push({ key: it.key, kw: it.kw, dev, on, bid0: it.bid0 ?? null, target: it.target?.[dev] ?? null,
-        pos: t.pos?.data?.[it.key]?.[dev] || null, posErr: t.pos?.data?.[it.key]?.[dev + 'Err'] || '', r: L.r ?? null, at: L.at || null, prev: L.prev, prevAt: L.prevAt || null,
-        total: L.total ?? null, n: L.n || 0, state: L.state || null, ...(creative ? { creativeId, creativeCount: ids.length } : {}),
+        pos: pos?.data?.[it.key]?.[dev] || null, posErr: pos?.data?.[it.key]?.[dev + 'Err'] || '', r: L.r ?? null, at: L.at || null, prev: L.prev, prevAt: L.prevAt || null,
+        total: L.total ?? null, n: L.n || 0, state: L.state || null, scopeId: scopeOf(t, it.key, dev), ...(creative ? { creativeId, creativeCount: ids.length } : {}),
         partial: L.partialAt>L.at || (!!L.partialAt&&!L.at) ? {at:L.partialAt,checked:L.partialCount,listed:L.listed,reason:L.partialReason} : null,
         failure: L.failedAt ? { at: L.failedAt, reason: L.failure || '' } : null,
         ambiguous: last.ambiguousAt ? { at: last.ambiguousAt, reason: last.ambiguousReason || '' } : null,
@@ -649,7 +712,7 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
       items: t.items, matchMode: creative ? 'creative' : 'url', creativeGroup: t.creativeGroup || '', ...(t.creativeGroups ? { creativeGroups: t.creativeGroups } : {}),
       ...(creative && t.creativeManual ? { creativeManual: t.creativeManual } : {}), creativeRevision: creativeRevision(t), on: !!t.on, waiting: !!t.waiting, inRound: !!t.inRound, cur: t.cur || '', note: t.note || '', nextAt: t.nextAt || 0, endAt: t.endAt || null,
       startedAt: t.startedAt || null, stoppedAt: t.stoppedAt || null, endReason: t.endReason || '', roundMs: t.roundMs || null, rounds: t.rounds || 0, checks: t.checks || 0,
-      posAt: t.pos?.at || null, posErr: t.pos?.err || '', posBusy: fetching.has(t.id),
+      posAt: pos?.at || null, posErr: t.pos?.err || '', posBusy: fetching.has(t.id),
       bids: bidsForView(t), createdAt: t.createdAt, updatedAt: t.updatedAt, saveErr: t.saveErr || '', rows };
   }
   const summary = (t) => ({ id: t.id, name: t.name, on: !!t.on, waiting: !!t.waiting, createdAt: t.createdAt });
@@ -755,8 +818,10 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
       if (p === '/api/pl/track/points') {
         const t = get(u.searchParams.get('id')), key = String(u.searchParams.get('key') || ''), dev = u.searchParams.get('dev') === 'mo' ? 'mo' : 'pc';
         const [a, z] = rangeOf(u.searchParams.get('range') || 'today');
-        const pts = readPoints(t.id, a, z, (q) => q[1] === key && q[2] === dev).map((q) => [q[0], q[3]]);
-        return send(res, 200, { from: a, to: z, pts, bids: (t.bids || []).filter((b) => b.key === key && (b.dev === dev || b.dev === 'both') && b.at >= a && b.at <= z) });
+        const scope = scopeOf(t, key, dev), all = readPoints(t.id, a, z, q => q[1] === key && q[2] === dev);
+        const pts = all.filter(q => pointScope(q) === scope).map(q => [q[0], q[3]]);
+        return send(res, 200, { from: a, to: z, pts, previousCount: all.length - pts.length,
+          bids: (t.bids || []).filter(b => b.key === key && (b.dev === dev || b.dev === 'both') && bidScope(b, dev) === scope && b.at >= a && b.at <= z) });
       }
       if (p === '/api/pl/track/xlsx') {
         const t = get(u.searchParams.get('id')), opt = exportOptions(u.searchParams);
@@ -789,7 +854,7 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
           return downloadReport(res, value, '입찰조정_키워드_' + suffix, opt.text);
         }
         const sheets = matching.map(t => {
-          const from = fromOf(t), pts = from <= to ? readPoints(t.id, from - 86400000, now, wanted) : [];
+          const from = fromOf(t), pts = from <= to ? readPoints(t.id, from - 86400000, to, wanted) : [];
           return { name: t.name, title: `${t.name}${opt.device ? ' · ' + DEVN[opt.device] : ''} 키워드 입찰 조정 현황`, ...bidReport(t, pts, { from, to, all, device: opt.device, cycles: layout === 'cycles' }) };
         });
         return downloadReport(res, opt.text ? buildBidText(sheets) : buildBidXlsx(sheets, { updated: now }), '입찰조정현황_' + suffix, opt.text);
@@ -815,22 +880,36 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
           // URL 또는 소재 연결이 바뀐 행의 최신 비교값만 새로 잡고 과거 기록은 유지.
           const switched = isCreative(old) !== isCreative(v);
           const changed = DEVICES.filter(dev => switched || v.devices.includes(dev) !== old.devices.includes(dev) || (!isCreative(v) && !sameUrls(urlsFor(v, dev), urlsFor(old, dev))));
-          const oldItems = itemIndex(old);
-          const affected = new Set();
-          if (isCreative(v)) for (const it of v.items) for (const dev of v.devices) {
-            if (JSON.stringify(matchOf(oldItems.get(it.key), dev)) !== JSON.stringify(matchOf(it, dev))) affected.add(rowKey(it.key, dev));
+          const oldItems = itemIndex(old), before = { ...old }, scopes = {}, last = {}, affected = new Set(), currentRows = new Set();
+          const revision = randomUUID();
+          for (const it of v.items) for (const dev of v.devices) {
+            const k = rowKey(it.key, dev), prior = oldItems.get(it.key);
+            currentRows.add(k);
+            const changedMatch = isCreative(v) && JSON.stringify(matchOf(prior, dev)) !== JSON.stringify(matchOf(it, dev));
+            if (!prior || changed.includes(dev) || changedMatch) { affected.add(k); scopes[k] = revision; continue; }
+            if (scopeOf(old, it.key, dev)) scopes[k] = scopeOf(old, it.key, dev);
+            const L = old.last?.[k];
+            if (L) last[k] = prior.target?.[dev] === it.target?.[dev] ? { ...L } : { ...L, state: null, cand: null, candN: 0 };
           }
-          const changedRow = key => affected.has(key) || changed.includes(key.split('|').at(-1));
-          const inFlight = checking.get(old);
-          if (inFlight && changedRow(inFlight.row)) checking.delete(old);
-          Object.assign(old, v);
+          const changedRow = k => !currentRows.has(k) || affected.has(k);
+          const enabled = new Set(v.items.flatMap(it => enabledRows(v, it).map(dev => rowKey(it.key, dev))));
+          Object.assign(old, v, { last, rankScopes: scopes,
+            deviceFocus: Object.fromEntries(Object.entries(before.deviceFocus || {}).filter(([k]) => enabled.has(k) && !changedRow(k))) });
           if (!Object.hasOwn(v, 'creativeGroups')) delete old.creativeGroups;
           if (!Object.hasOwn(v, 'creativeManual')) delete old.creativeManual;
-          const enabled = new Set(old.items.flatMap(it => enabledRows(old, it).map(dev => rowKey(it.key, dev))));
-          for (const key of Object.keys(old.deviceFocus || {})) if (!enabled.has(key) || (isCreative(v)&&changedRow(key))) delete old.deviceFocus[key];
-          for (const key of Object.keys(old.last || {})) if (changedRow(key)) delete old.last[key];
           if (old.on) { old.nextAt = 0; if (old.sched.mode === 'for') old.endAt = (old.startedAt || Date.now()) + old.sched.minutes * 60000; else old.endAt = null; }
           if (b.start && !old.on) start(old); else save(old, true);
+          if (old.saveErr) {
+            const error = old.saveErr;
+            for (const k of Object.keys(old)) if (!Object.hasOwn(before, k)) delete old[k];
+            Object.assign(old, before, { saveErr: error });
+            save(old);
+            throw Object.assign(new Error('추적 설정을 저장하지 못했어요: ' + error), { status: 500 });
+          }
+          const inFlight = checking.get(old);
+          if (inFlight && changedRow(inFlight.row)) checking.delete(old);
+          const trace = recent.get(old.id);
+          if (trace) for (const k of trace.keys()) if (changedRow(k)) trace.delete(k);
           fetchPos(old).catch(() => {}); // 새로 넣은 키워드의 평균 입찰가
           return send(res, 200, { id: old.id });
         }
@@ -848,17 +927,21 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
         if (isCreative(t)) throw Object.assign(new Error('소재 ID 추적은 설정에서 키워드를 넣고 RAW를 다시 검증해 주세요.'),{status:409});
         const { items, skipped } = addedKeywords(t, b.keywords);
         if (items.length) {
-          const before = t.items;
+          const before = t.items, oldScopes = t.rankScopes, oldLast = t.last, revision = randomUUID();
+          const newRows = items.flatMap(it => t.devices.map(dev => rowKey(it.key, dev)));
           t.items = [...before, ...items];
-          // 현재 바퀴는 이미 고른 목록으로 끝내고, 새 키워드는 다음 바퀴부터 확인.
-          // 추적 시간, 진행 상태, 순위 및 입찰 기록에는 손대지 않음.
+          t.rankScopes = { ...oldScopes }; t.last = { ...oldLast };
+          for (const k of newRows) { t.rankScopes[k] = revision; delete t.last[k]; }
+          // 현재 바퀴는 이미 고른 목록으로 끝내고 새 키워드는 다음 바퀴부터 확인. 과거 파일은 그대로.
           save(t, true);
           if (t.saveErr) {
             const error = t.saveErr;
-            t.items = before;
-            save(t); // 진행 상태의 저장을 다시 예약
-            throw new Error('키워드를 저장하지 못했어요. 다시 시도해 주세요: ' + error);
+            t.items = before; t.last = oldLast;
+            if (oldScopes) t.rankScopes = oldScopes; else delete t.rankScopes;
+            save(t);
+            throw Object.assign(new Error('키워드를 저장하지 못했어요. 다시 시도해 주세요: ' + error), { status: 500 });
           }
+          for (const k of newRows) recent.get(t.id)?.delete(k);
         }
         return send(res, 200, { added: items.length, skipped, total: t.items.length, on: !!t.on });
       }
@@ -926,22 +1009,29 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
             targets.set(dev, n);
           }
         }
-        const add = [], now = Date.now();
+        const add = [], now = Date.now(), pos = trustedPos(t);
         if (b.bid && typeof b.bid === 'object') {
           const mode = b.bid.mode, note = String(b.bid.note || '').trim().slice(0, 100);
           if (!['fixed', 'target', 'rank'].includes(mode)) throw new Error('입찰가 기록 방식을 골라 주세요');
           const fixed = mode === 'fixed' ? won(b.bid.value) : null;
           if (mode === 'fixed' && fixed == null) throw new Error('입찰가를 넣어 주세요');
           for (const { it, dev } of pairs) {
-            if (mode === 'fixed') { add.push({ at: now, key: it.key, kw: it.kw, dev, bid: fixed, note }); continue; }
+            const base = { at: now, key: it.key, kw: it.kw, dev, ...bidScopes(t, it.key, [dev]) };
+            if (mode === 'fixed') { add.push({ ...base, bid: fixed, note }); continue; }
             const n = mode === 'target' ? (targets.has(dev) ? targets.get(dev) : it.target?.[dev]) : Math.round(Number(b.bid.rank));
-            const v = n && n <= MAXN[dev] ? t.pos?.data?.[it.key]?.[dev]?.[n - 1] ?? null : null;
+            const v = n >= 1 && n <= MAXN[dev] ? won(pos?.data?.[it.key]?.[dev]?.[n - 1]) : null;
             if (v == null) { out.skipped.push(`${it.kw} · ${DEVN[dev]}${!n ? ' (목표 없음)' : n > MAXN[dev] ? ` (${DEVN[dev]} 평균 입찰가는 ${MAXN[dev]}위까지)` : ' (평균 입찰가 없음)'}`); continue; }
-            add.push({ at: now, key: it.key, kw: it.kw, dev, bid: v, note: note || `${mode === 'target' ? '목표 ' : ''}${n}위 평균 입찰가` });
+            add.push({ ...base, bid: v, note: note || `${mode === 'target' ? '목표 ' : ''}${n}위 평균 입찰가` });
           }
         }
         if (add.length > BIDS_MAX) throw new Error('입찰가 기록을 나눠 적용해 주세요. 한 번에 기록할 수 있는 건수는 20,000건이에요.');
-        // 검증이 끝난 뒤에만 상태를 변경.
+        if (add.length) {
+          const adjustmentId = randomUUID();
+          for (const e of add) e.adjustmentId = adjustmentId;
+          storeBids(t, [...(t.bids || []), ...add].slice(-BIDS_MAX));
+          out.bids = add.length;
+        }
+        // 검증과 입찰 파일 저장이 끝난 뒤에만 설정을 변경.
         const resumed = [];
         for (const { it, dev } of pairs) {
           if (targets.has(dev)) {
@@ -953,18 +1043,14 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
         }
         // 보통 바퀴가 아직 멀었으면 재개한 행만 먼저 조회. 다른 행의 예약은 그대로.
         if (resumed.length && !t.waiting && !t.inRound && t.nextAt > now) startFocus(t, resumed, now, true);
-        if (add.length) {
-          const adjustmentId = randomUUID();
-          for (const e of add) e.adjustmentId = adjustmentId;
-          t.bids = [...(t.bids || []), ...add].slice(-BIDS_MAX);
-          t._bidsDirty = true;
-          out.bids = add.length;
-          if (b.bid.focus !== false) {
-            const once = new Set(add.map(e => e.key)).size > 5;
-            if (startFocus(t, add.map(e => scoped.get(rowKey(e.key, e.dev))), now, once)) out.focus = once ? 'once' : 'focus';
-          }
+        if (out.bids && b.bid.focus !== false) {
+          const once = new Set(add.map(e => e.key)).size > 5;
+          if (startFocus(t, add.map(e => scoped.get(rowKey(e.key, e.dev))), now, once)) out.focus = once ? 'once' : 'focus';
         }
-        if (out.target || out.on || out.bids) save(t, true);
+        if (out.target || out.on || out.bids) {
+          save(t, true);
+          if (t.saveErr) out.warning = (out.bids ? `입찰가 ${out.bids}건은 저장했어요. ` : '') + '추적 설정 변경은 디스크에 저장하지 못했어요. 설정을 다시 확인해 주세요.';
+        }
         return send(res, 200, out);
       }
       if (p === '/api/pl/track/notify') { const t = get(b.id); t.notify = !!b.on; save(t, true); return send(res, 200, { ok: true }); }
@@ -983,24 +1069,30 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
       if (p === '/api/pl/track/bid') {
         const t = get(b.id), it = t.items.find((i) => i.key === b.key);
         if (!it) throw new Error('없는 키워드예요');
-        const bid = b.bid === '' || b.bid == null ? null : Math.round(Number(String(b.bid).replace(/[^\d.]/g, '')));
-        if (bid != null && !(bid >= 0 && bid <= 100000)) throw new Error('입찰가는 0~100,000원 사이로 넣어 주세요');
+        const bid = won(b.bid), note = String(b.note || '').trim().slice(0, 100);
+        if (b.bid != null && b.bid !== '' && bid == null) throw new Error('입찰가는 0~100,000원 사이로 넣어 주세요');
+        if (bid == null && !note) throw new Error('입찰가나 메모를 적어 주세요');
         const dev = b.dev;
         if (dev !== 'both' && !t.devices.includes(dev)) throw new Error('입찰가를 기록할 기기를 골라 주세요.');
-        const e = { at: Date.now(), key: it.key, kw: it.kw, dev, bid, ...(bid != null ? { adjustmentId: randomUUID() } : {}), note: String(b.note || '').trim().slice(0, 100) };
-        t.bids = [...(t.bids || []), e].slice(-BIDS_MAX);
-        t._bidsDirty = true;
+        const e = { at: Date.now(), key: it.key, kw: it.kw, dev, bid, ...(bid != null ? { adjustmentId: randomUUID() } : {}),
+          ...bidScopes(t, it.key, dev === 'both' ? t.devices : [dev]), note };
+        storeBids(t, [...(t.bids || []), e].slice(-BIDS_MAX));
+        const beforeFocus = t.deviceFocus;
+        t.deviceFocus = { ...beforeFocus };
         const focus = b.focus !== false && startFocus(t, (dev === 'both' ? t.devices : [dev]).map(d => ({ it, dev: d })), e.at);
         save(t, true);
+        if (t.saveErr && focus) {
+          t.deviceFocus = beforeFocus;
+          return send(res, 200, { ok: true, focus: false, warning: '입찰가는 기록했지만 집중 확인 설정은 저장하지 못했어요.' });
+        }
         return send(res, 200, { ok: true, focus });
       }
       if (p === '/api/pl/track/bid-del') {
         const t = get(b.id);
         const matches = (t.bids || []).filter(x => x.at === Number(b.at) && x.key === b.key && (!Object.hasOwn(b, 'dev') || x.dev === b.dev));
         if (matches.length !== 1) throw new Error('삭제할 입찰가 기록을 하나로 확인하지 못했어요.');
-        t.bids = t.bids.filter(x => x !== matches[0]);
-        t._bidsDirty = true;
-        save(t, true);
+        storeBids(t, t.bids.filter(x => x !== matches[0]));
+        save(t);
         return send(res, 200, { ok: true });
       }
       if (p === '/api/pl/track/order') {
@@ -1021,5 +1113,6 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
     } catch (e) { return send(res, e.status || 400, { error: e.message }); }
   }
 
-  return { handle, running: () => [...T.values()].filter((t) => t.on).length, _tick: tick, _T: T };
+  const isWorking = () => fetching.size > 0 || [...T.values()].some(t => t.inRound || checking.has(t));
+  return { handle, isWorking, running: () => [...T.values()].filter((t) => t.on).length, _tick: tick, _T: T };
 }

@@ -1,7 +1,8 @@
 // 순위 추적 → '키워드 입찰 조정 현황' 엑셀 (사용자 양식)
 // 열: 일자 · 키워드 · (두 기기면 기기) · 기존 입찰가 · 변경 입찰가 · 기존 순위 · 변경 순위
 // - 입찰가 기록 1건 = 1줄. 기존 입찰가 = 바로 앞 기록 (없으면 최초 입찰가)
-// - 기존 순위 = 바꾸기 직전 마지막 확인 순위 (24시간 안), 변경 순위 = 바꾼 뒤 그날 마지막 확인 순위 (다음 변경 전까지, 그날 없으면 다음 첫 확인)
+// - 기존 순위 = 기록 직전 24시간 안의 같은 매칭 기준 관측. 변경 순위 = 기록 뒤 시작한 조회 중 당일 마지막(없으면 다음 첫 관측).
+//   변경 순위는 다음 입찰가 기록·선택 종료일까지. 과거 로그에 시작 시각이나 기준이 없으면 소급해 만들어 넣지 않음.
 // - '바꾸지 않은 키워드도' 켜면: 그날 확인 기록이 있는 키워드는 지금 입찰가 · 그날 마지막 순위를 넣고 변경 칸은 '-'
 // - 서식: 첨부 양식(구글 시트) 그대로 — Arial 10, 제목 15 굵게, 머리글 검정 바탕 흰 글씨, 연회색 얇은 테두리, 눈금선 끔, 필터
 import { zip } from './powerlink-core.mjs';
@@ -19,17 +20,19 @@ export function parseDay(s) {
 }
 const serial = (ms) => { const d = new Date(ms); return (Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) - Date.UTC(1899, 11, 30)) / DAY; };
 
-// pa: [[시각, 순위|null]] 시각순. [a, b) 안의 마지막 확인 → 순위(null = 미노출), 없으면 undefined
-function lastIn(pa, a, b) {
-  let lo = 0, hi = pa.length; // 첫 번째로 시각 >= b 인 자리
-  while (lo < hi) { const m = (lo + hi) >> 1; if (pa[m][0] < b) lo = m + 1; else hi = m; }
-  const i = lo - 1;
-  return i >= 0 && pa[i][0] >= a ? pa[i][1] : undefined;
+// pa: [[완료시각, 순위|null, 조회 시작시각]] 시각순. 없으면 undefined, 미노출은 null.
+function atOrPast(pa, at) {
+  let lo = 0, hi = pa.length;
+  while (lo < hi) { const m = (lo + hi) >> 1; if (pa[m][0] < at) lo = m + 1; else hi = m; }
+  return lo;
 }
-function firstIn(pa, a, b) {
-  let lo = 0, hi = pa.length; // 첫 번째로 시각 > a 인 자리
-  while (lo < hi) { const m = (lo + hi) >> 1; if (pa[m][0] <= a) lo = m + 1; else hi = m; }
-  return lo < pa.length && pa[lo][0] < b ? pa[lo][1] : undefined;
+function lastIn(pa, a, b, startedAfter = -Infinity) {
+  for (let i = atOrPast(pa, b) - 1; i >= 0 && pa[i][0] >= a; i--) if (pa[i][2] > startedAfter) return pa[i][1];
+  return undefined;
+}
+function firstAfter(pa, a, b) {
+  for (let i = atOrPast(pa, a + 1); i < pa.length && pa[i][0] < b; i++) if (pa[i][2] > a) return pa[i][1];
+  return undefined;
 }
 
 const bidValue = b => b.bid == null || b.bid === '' ? NaN : Number(b.bid);
@@ -58,23 +61,33 @@ export function uniqueBidKeywords(lists) {
 // t: 추적(tracker.json 형태), pts: [[시각, key, dev, 순위, 광고 수]] (from - 24시간부터)
 export function bidReport(t, pts, { from, to, all = true, device = '', cycles = false } = {}) {
   const devs = reportDevices(t, device);
-  const P = new Map();
-  for (const p of pts || []) { const k = p[1] + '|' + p[2]; let a = P.get(k); if (!a) P.set(k, (a = [])); a.push([p[0], p[3] ?? null]); }
-  for (const a of P.values()) a.sort((x, y) => x[0] - y[0]);
+  const P = new Map(), scopes = new Map(), days = new Set();
+  const add = (map, k, value) => { let a = map.get(k); if (!a) map.set(k, (a = [])); a.push(value); };
+  const groupOf = (k, scope) => JSON.stringify([k, scope]);
+  for (const p of pts || []) {
+    if (!devs.includes(p[2]) || p[0] > to || p[4] === 0) continue;
+    const k = p[1] + '|' + p[2], o = p[5];
+    const sample = [p[0], p[3] ?? null, Number.isFinite(o?.checkStartedAt) ? o.checkStartedAt : p[0]];
+    add(P, k, sample); add(scopes, groupOf(k, o?.scopeId || ''), sample);
+    if (all && p[0] >= from) days.add(dayStart(p[0]));
+  }
+  for (const values of [P.values(), scopes.values()]) for (const a of values) a.sort((x, y) => x[0] - y[0]);
   const B = new Map();
   for (const [order, b] of (t.bids || []).entries()) {
     const bid = bidValue(b);
     if (!Number.isFinite(bid) || !Number.isFinite(b.at)) continue; // 메모만 있는 기록은 뺌
     for (const d of bidDevices(b, devs)) {
-      const k = b.key + '|' + d; let a = B.get(k); if (!a) B.set(k, (a = []));
-      a.push({ at: b.at, bid, adjustmentId: b.adjustmentId, order });
+      const k = b.key + '|' + d;
+      add(B, k, { at: b.at, bid, adjustmentId: b.adjustmentId, order, scope: b.scopes?.[d] || '' });
+      if (b.at >= from && b.at <= to) days.add(dayStart(b.at));
     }
   }
   for (const a of B.values()) a.sort((x, y) => x.at - y.at);
   const items = reportItems(t);
 
   const rows = [];
-  for (let d0 = dayStart(from); d0 <= to; d0 = nextDay(d0)) {
+  // 관측·입찰 기록이 있는 날짜만 처리. 오래된 시작일을 골라도 빈 날짜는 돌지 않음.
+  for (const d0 of [...days].sort((a, b) => a - b)) {
     const d1 = nextDay(d0), lo = Math.max(d0, from), hi = Math.min(d1, to + 1);
     for (const it of items) for (const dev of devs) {
       const k = it.key + '|' + dev, pa = P.get(k) || [], ba = B.get(k) || [];
@@ -82,10 +95,10 @@ export function bidReport(t, pts, { from, to, all = true, device = '', cycles = 
       ba.forEach((c, i) => {
         if (c.at < lo || c.at >= hi) return;
         any = true;
-        const nextAt = ba[i + 1]?.at ?? Infinity;
-        let r1 = lastIn(pa, c.at + 1, Math.min(nextAt, d1));
-        if (r1 === undefined) r1 = firstIn(pa, c.at, nextAt);
-        rows.push({ day: d0, kw: it.kw, dev, bid0: i > 0 ? ba[i - 1].bid : it.bid0, bid1: c.bid, r0: lastIn(pa, c.at - DAY, c.at), r1, changed: true, ...(cycles ? { at: c.at, adjustmentId: c.adjustmentId, order: c.order } : {}) });
+        const sameScope = scopes.get(groupOf(k, c.scope)) || [], nextAt = Math.min(ba[i + 1]?.at ?? Infinity, to + 1);
+        let r1 = lastIn(sameScope, c.at + 1, Math.min(nextAt, hi), c.at);
+        if (r1 === undefined) r1 = firstAfter(sameScope, c.at, nextAt);
+        rows.push({ day: d0, kw: it.kw, dev, bid0: i > 0 ? ba[i - 1].bid : it.bid0, bid1: c.bid, r0: lastIn(sameScope, c.at - DAY, c.at), r1, changed: true, ...(cycles ? { at: c.at, adjustmentId: c.adjustmentId, order: c.order } : {}) });
       });
       if (any || !all) continue;
       const r = lastIn(pa, lo, hi);

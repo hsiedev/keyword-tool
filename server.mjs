@@ -1771,11 +1771,12 @@ const server = http.createServer(async (req, res) => {
     if (u.pathname === BACKUP_ROUTE) return await LOCAL_BACKUP(req,res,u,readBody,send);
     if (u.pathname === '/api/version') {
       const now = codeHash();
-      return send(res, 200, { boot: BOOT_HASH, now, stale: now !== BOOT_HASH, startedAt: STARTED_AT, working:streamingWork>0 || PL.isRunning(), canRestart: process.env.KT_LOOP === '1', node: process.version });
+      return send(res, 200, { boot: BOOT_HASH, now, stale: now !== BOOT_HASH, startedAt: STARTED_AT, working:streamingWork>0 || PL.isRunning() || TRK.isWorking(), canRestart: process.env.KT_LOOP === '1', node: process.version });
     }
     if (u.pathname === '/api/restart' && req.method === 'POST') {
       if (streamingWork && u.searchParams.get('force') !== '1') return send(res, 200, {ok:false,error:'진행 중인 작업이 있어 다시 시작하지 않았어요. 작업이 끝난 뒤 다시 시작해 주세요.'});
       if (PL.isRunning() && u.searchParams.get('force') !== '1') return send(res, 200, { ok: false, error: '파워링크 분석이 진행 중이라 다시 시작하지 않았어요. 끝나거나 [중지]한 뒤에 다시 시작하세요 (중지해도 [이어서 하기]로 이어갈 수 있어요)' });
+      if (TRK.isWorking() && u.searchParams.get('force') !== '1') return send(res, 200, { ok: false, error: '순위 또는 평균 입찰가를 확인 중이에요. 완료한 뒤 다시 시작해 주세요.' });
       if (process.env.KT_LOOP !== '1') return send(res, 200, { ok: false, error: '이번에는 start.bat 창을 닫고 다시 실행해 주세요. 그다음부터는 이 버튼으로 다시 시작돼요.' });
       send(res, 200, { ok: true });
       console.log('  화면에서 다시 시작을 요청했어요. 서버를 다시 켜요...');

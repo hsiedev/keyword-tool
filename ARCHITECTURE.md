@@ -76,7 +76,7 @@ start.bat → server.mjs (127.0.0.1:8787)
 | `data/powerlink/`, `data/google/`, `data/emb-cache.json` | 파워링크 작업·캡처 / Google 수입 데이터 / 의미 유사도 벡터 캐시. |
 | `data/server.log` | 서버 기록: 켜진 시각, 예상 못 한 오류(`uncaughtException` · `unhandledRejection` · 요청 처리 오류). 2MB 넘으면 `.1`로 넘김. GitHub 업로드 대상 아님. |
 | `data/url-book.json` | 저장한 URL 목록 `{items:[{id, name, urls[], at, usedAt}]}`. 모든 화면 공통, GitHub 업로드 대상 아님. |
-| `data/powerlink/track/<id>/` | 순위 추적 설정·최근 상태(`tracker.json`)와 확인 기록(`p-YYYYMMDD.jsonl`, 한 줄 = [시각, 키워드키, 기기, 순위|null, 광고 수, 확인 회차/종류(새 기록만)]). 30일 지난 기록은 서버가 지운다. |
+| `data/powerlink/track/<id>/` | 순위 추적 설정·최근 상태(`tracker.json`)와 확인 기록(`p-YYYYMMDD.jsonl`, 한 줄 = [시각, 키워드키, 기기, 순위|null, 광고 수, 조회 시작·확인 회차·매칭 기준 등(새 기록만)]). 30일 지난 기록은 서버가 지운다. |
 | 브라우저 localStorage | 테마·모드·최근 검색·AI 키워드 세션 등. 브라우저 프로필이 다르면 동일하지 않다. |
 | `github-sync.mjs`, `data/github*.json` | 파일 변경을 감시해 선택적 자동 백업. 소스·문서는 기본 대상, 기존 키워드·대량 내역은 선택 대상. 토큰·사용자 설정·기타 업무 데이터는 제외. 원격의 독립 변경과 원격에만 있는 파일을 보존한다. |
 
@@ -113,7 +113,7 @@ start.bat → server.mjs (127.0.0.1:8787)
 
 ### 파워링크 순위 추적 (powerlink-track.mjs · public/pl-track.js)
 
-서버가 1.5초마다 켜진 추적을 하나씩 돌며, 차례가 된 것만 `PL.rankOnce`(광고 더보기 HTML, 캡처 없음)로 확인한다. `powerlink-search-guard.mjs`가 순위·분석 HTML과 캡처의 최상위 문서 요청을 직렬로 제한한다. `Retry-After`(초·HTTP 날짜)보다 일찍 재요청하지 않으며 차단 화면/403은 즉시, 30분 안에 제한이 반복되면 사용자 확인 전까지 중지한다. `data/powerlink/search-guard.json`으로 재시작해도 중지 상태를 보존한다. 제한 중엔 새 요청을 쌓지 않으며 현재 추적 바퀴의 완료 행을 건너뛰고 이어간다(서버가 켜져 있는 동안). 분석은 저장된 진행 위치에서 수동으로 이어갈 수 있다. 추적 상태 판정(`judge`)은 hit / show / gone 가운데 같은 값이 2번 연속일 때 바뀐 것으로 보고, 첫 확인은 기준만 잡는다. 바뀌면 `events`(최근 100개)에 쌓고, 화면은 `/api/pl/track?lite=1&since=`로 15초마다 읽어 알린다. 입찰가 기록은 `focus[key]`(20분, 1분 간격)를 켠다. 시간대(`sched.mode=hours`)는 서버 PC 시각 기준이며, 자정을 넘는 구간도 된다. `/api/restart`는 추적 때문에 막지 않는다(다시 켜면 `on`인 추적을 이어감). 모바일은 첫 목록에 대상이 없을 때만 최대 4페이지까지 조회하며, 확인이 불완전하면 순위 기록·알림에 넣지 않는다.
+서버가 1.5초마다 켜진 추적을 하나씩 돌며, 차례가 된 것만 `PL.rankOnce`(광고 더보기 HTML, 캡처 없음)로 확인한다. `powerlink-search-guard.mjs`가 순위·분석 HTML과 캡처의 최상위 문서 요청을 직렬로 제한한다. `Retry-After`(초·HTTP 날짜)보다 일찍 재요청하지 않으며 차단 화면/403은 즉시, 30분 안에 제한이 반복되면 사용자 확인 전까지 중지한다. `data/powerlink/search-guard.json`으로 재시작해도 중지 상태를 보존한다. 제한 중엔 새 요청을 쌓지 않으며 현재 추적 바퀴의 완료 행을 건너뛰고 이어간다(서버가 켜져 있는 동안). 분석은 저장된 진행 위치에서 수동으로 이어갈 수 있다. 추적 상태 판정(`judge`)은 hit / show / gone 가운데 같은 값이 2번 연속일 때 바뀐 것으로 보고, 첫 확인은 기준만 잡는다. 바뀌면 `events`(최근 100개)에 쌓고, 화면은 `/api/pl/track?lite=1&since=`로 15초마다 읽어 알린다. 입찰가 기록은 기기별 `deviceFocus`(20분, 1분 간격)를 켠다. 시간대(`sched.mode=hours`)는 서버 PC 시각 기준이며, 자정을 넘는 구간도 된다. `/api/restart`는 일반·집중 순위 또는 평균 입찰가 확인이 진행 중일 때 기본 요청을 막는다. 회차 사이에 다시 켜면 `on`인 추적을 이어간다. 모바일은 첫 목록에 대상이 없을 때만 최대 4페이지까지 조회하며, 확인이 불완전하면 순위 기록·알림에 넣지 않는다.
 
 추적 설정은 기존 공통 목록 `urls`와 기기별 목록 `deviceUrls: {pc, mo}`를 저장한다. 선택된 기기마다 한 목록이 필요하며, 전용 목록이 있으면 `PL.rankOnce`에는 전용 목록만 넘기고, 비어 있으면 공통 목록을 넘긴다(일반·집중 공통 경로). 예전 설정의 `urls`는 그대로 공통으로 쓰고, 최근 주소 또는 자주 쓰는 주소는 지정한 URL 칸에만 추가한다. 기기별 유효 URL 변경 시 해당 기기의 최신 상태만 비우고, 변경 전 URL로 시작해 늦게 끝난 확인은 기록하지 않는다. 과거 순위·입찰 기록 파일은 유지한다. 기기별 URL도 [저장한 URL]과 최근 사용 목록을 지원한다. 순위 추적은 정확한 주소 조건을 충족하는 광고가 하나일 때만 관측을 기록한다. 같은 도메인만 맞거나 여러 광고가 조건에 맞으면 별도 미확인 상태로 표시하고 순위·알림·과거 기록에 넣지 않는다. 분석기의 기존 비교 방식과 검색 대상은 그대로다.
 
@@ -129,6 +129,8 @@ start.bat → server.mjs (127.0.0.1:8787)
 
 저장 시 서버는 같은 규칙을 실행하여 기기별 검증 결과가 화면과 정확히 같은지 확인한다. 정규화한 RAW는 저장하지 않고, 키워드별 `creativeByDevice`에 확인한 그룹·키워드·소재 ID를 보관한다. 이전 공통 `creative` 매핑도 그대로 사용할 수 있지만, 기기별 매핑이 있으면 없는 쪽을 공통이나 반대 기기 값으로 대체하지 않는다. `rankOnce`는 해당 기기에 검증한 ID와 공개 HTML의 `ad_id`만 정확 비교하고, URL이나 `gdid`로 대체하지 않는다. 여러 후보나 순위 충돌은 보류, ID 또는 목록이 누락된 상태의 부재는 조회 불완전으로 남긴다. 매칭 기준/ID가 바뀐 행·기기의 최근 비교값만 지우고 과거 순위·입찰 기록은 보관한다. 새 관측의 매칭 기준과 소재 ID는 원본 확인 기록 XLSX/TXT에 구분해 표시한다.
 
+기기별 유효 기준이 바뀌거나 키워드를 다시 추가하면 `rankScopes[key|dev]`가 새로 생성된다. 원본 순위의 `scopeId`, 각 입찰 기록의 `scopes[dev]`는 당시의 기준이다. 현재 그래프는 현재 기준만 읽고 원본 내려받기는 모두 보존한다. 같은 키워드라도 다시 추가하기 전 관측·확정은 현재값으로 복원하지 않는다. `checkStartedAt`은 입찰 이후의 관측인지 판별하는 데 쓴다. 이전 로그는 소급 수정하지 않는다. 후속 진단·변경분 검토·복원은 [순위 추적 후속 설계](RANK-TRACK-DESIGN.md) 참고.
+
 일괄 시작 전 계산은 `/api/pl/track/load`에서 현재 켜진 행과 아직 꺼진 선택을 합친다. 보고서 패널(`track-average.js/css`)은 누르면 불러오고, 공식 광고 보고서 하나와 선택적으로 등록 키워드 마스터를 브라우저 메모리에서만 읽는다. 요청·파일 저장은 없다.
 
 ### 순위 추적 표 다시 그리기 · 틀 고정 · 줄 옮기기 (pl-track.js)
@@ -143,7 +145,7 @@ start.bat → server.mjs (127.0.0.1:8787)
 
 ### 순위 추적 입찰 조정 현황 엑셀 (track-report.mjs)
 
-`GET /api/pl/track/report?id=<id|all>&from=YYYY-MM-DD&to=YYYY-MM-DD&all=1|0`. `bidReport(t, pts, {from, to, all})`가 하루 단위로 줄을 만든다: 입찰가 기록(`bids`, `dev: both`는 추적 기기마다)을 키워드·기기별 시각순으로 놓고, 기존 입찰가 = 바로 앞 기록 또는 `bid0`, 기존 순위 = 기록 직전 24시간 안 마지막 확인, 변경 순위 = 기록 뒤 그날(다음 기록 전까지) 마지막 확인, 그날 없으면 다음 첫 확인. `all`이면 그날 확인 기록이 있는데 바꾸지 않은 키워드도 한 줄(변경 칸 '-'). 줄 순서는 날짜 → 추적 키워드 순서 → 기기 → 시각. 확인 기록은 `from - 24시간`부터 지금까지 읽는다. `buildBidXlsx`는 사용자 양식(구글 시트 내보내기) 서식을 그대로 쓴다: Arial 10, B2 제목 15 굵게, 마지막 열 3행 '최신화', 4행 검정 바탕 흰 굵은 머리글, 연회색(CCCCCC) 얇은 테두리, 날짜 `yyyy-mm-dd`, 금액 `#,##0`, 눈금선 끔, 필터(`_xlnm._FilterDatabase`). zip은 `powerlink-core.mjs`의 `zip`을 같이 쓴다.
+`GET /api/pl/track/report?id=<id|all>&from=YYYY-MM-DD&to=YYYY-MM-DD&all=1|0`. `bidReport(t, pts, {from, to, all})`가 하루 단위로 줄을 만든다: 입찰가 기록(`bids`, `dev: both`는 추적 기기마다)을 키워드·기기별 시각순으로 놓고, 기존 입찰가 = 바로 앞 기록 또는 `bid0`, 기존 순위 = 기록 직전 24시간 안 동일 기준의 마지막 확인, 변경 순위 = 기록 후 시작한 같은 기준 조회로 그날 마지막 확인, 그날 없으면 다음 첫 확인(다음 입찰 기록 전·선택 종료일까지). `all`이면 그날 확인 기록이 있는데 바꾸지 않은 키워드도 한 줄(변경 칸 '-'). 줄 순서는 날짜 → 추적 키워드 순서 → 기기 → 시각. 확인 기록은 `from - 24시간`부터 `to`까지 읽고, 포인트나 입찰 기록이 있는 날짜만 반복한다. `buildBidXlsx`는 사용자 양식(구글 시트 내보내기) 서식을 그대로 쓴다: Arial 10, B2 제목 15 굵게, 마지막 열 3행 '최신화', 4행 검정 바탕 흰 굵은 머리글, 연회색(CCCCCC) 얇은 테두리, 날짜 `yyyy-mm-dd`, 금액 `#,##0`, 눈금선 끔, 필터(`_xlnm._FilterDatabase`). zip은 `powerlink-core.mjs`의 `zip`을 같이 쓴다.
 
 새 UI는 `layout=keys`(기간·기기 조건을 만족한 키워드 한 열, 모든 추적에서 전역 중복 제거) 또는 `layout=cycles`(기존 열 + 날짜 회차·조정 회차·기록 시각)를 보낸다. 회차 번호는 추적별로 파일에 포함된 순서다. 새로운 입찰가 저장 요청은 `adjustmentId`로 묶고, 이전 행은 시각까지 같은 것만 합친다. 사용자가 받는 상세 엑셀은 날짜 색을 번갈아 쓰며 날짜/조정 첫 줄을 강조한다. 매개변수를 생략한 기존 호출은 그대로다. 원본 내보내기 `layout=rounds`는 새 순위 포인트의 실제 바퀴 시작 번호와 시각을 쓰고, 이전 포인트엔 번호를 추정하지 않는다. 집중 확인·추가 확인은 일반 바퀴에서 분리한다.
 
@@ -165,7 +167,7 @@ start.bat → server.mjs (127.0.0.1:8787)
 
 ### 파워링크 '확인 실패' · 순위 추적 '확인 불가' (powerlink-core.mjs · powerlink-track.mjs)
 
-`getHtml`은 차단(403 · 429 · 문구)이면 쉬어 가고, 그 밖의 오류 응답(`!r.ok`)은 3초 뒤 다시(6번, 끝나면 그 상태 코드로 오류). 분석기 `measure`는 광고 0개 회차를 한 번 더 보고 그래도 0개면 세지 않는다(`res.blank`). 회차가 하나도 없으면 `res.n = 0` · `seen` 없음 → 화면 '확인 실패', 엑셀 빈칸. 추적 `check`는 `total === 0`이면 jsonl에 안 쓰고 `judge`도 안 부르며 `L.blankAt`(화면 `blank`)만 남긴다. 연속 6번이면, 또는 확인 실패(`rankOnce` 오류)가 연속 3번이면 `warnOnce`로 `type: 'warn'` 알림(1시간에 한 번). `readPoints`는 예전 기록의 `total === 0` 줄을 뺀다. 입찰가 기록은 `bids.json`(`BIDS_MAX` 2만)에 따로 쓰고(`_bidsDirty`일 때만), tracker.json에서는 뺀다. 예전 형식은 불러올 때 읽고 다음 저장 때 옮긴다. 화면에는 최근 200건 + 키워드·기기마다 마지막 기록(`bidsForView`). `save`는 3초 디바운스에 최대 30초.
+`getHtml`은 차단(403 · 429 · 문구)이면 쉬어 가고, 그 밖의 오류 응답(`!r.ok`)은 3초 뒤 다시(6번, 끝나면 그 상태 코드로 오류). 분석기 `measure`는 광고 0개 회차를 한 번 더 보고 그래도 0개면 세지 않는다(`res.blank`). 회차가 하나도 없으면 `res.n = 0` · `seen` 없음 → 화면 '확인 실패', 엑셀 빈칸. 추적 `check`는 `total === 0`이면 jsonl에 안 쓰고 `judge`도 안 부르며 `L.blankAt`(화면 `blank`)만 남긴다. 연속 6번이면, 또는 확인 실패(`rankOnce` 오류)가 연속 3번이면 `warnOnce`로 `type: 'warn'` 알림(1시간에 한 번). `readPoints`는 형식이 깨진 줄과 예전 기록의 `total === 0`을 제외하고 원본은 보존한다. 순위는 원본 줄을 쓴 뒤에만 현재 값·알림에 반영한다. 단일·일괄 입찰 기록은 `bids.json`(`BIDS_MAX` 2만)을 교체한 다음 메모리·화면에 반영하고, tracker.json에서는 뺀다. 예전 형식은 불러올 때 읽고 다음 저장 때 옮긴다. 화면에는 최근 200건 + 키워드·기기마다 마지막 기록(`bidsForView`). `save`는 3초 디바운스에 최대 30초.
 
 ### GitHub 백업 파일 고르기 (github-sync.mjs)
 
@@ -183,7 +185,7 @@ start.bat → server.mjs (127.0.0.1:8787)
 ### 숫자 통일 · 정리 (C)
 
 - `public/vol.js` (`window.Vol`): `known(r)`(PC · 모바일 값 또는 '<10' 표시가 둘 다 있음), `lo(r)`(아래쪽 값, '<10' = 0, 서버가 5로 준 값도 0으로), `label` · `html(r, na)`(합계 · "100~109" · "<20"), `out(r)`(내려받기: 범위면 글자, 아니면 숫자). index.html `<head>`에서 먼저 불러온다. 서버 `mapAd`의 `total`(5 계산)은 포화 지수 · 등급 계산에만 남는다.
-- 순위 추적 `kickPos`: 키워드 · 기기마다 배열이 없으면(없음 · 실패) 다시 받을 대상. `posTry`로 10분에 한 번, `fetchPos`(force 아님)는 배열 없는 키워드만 요청한다.
+- 순위 추적 `kickPos`: 누락·오류가 남은 키워드·기기는 `posTry` 기준 10분 뒤 다시 받고 전체 예상치는 6시간 유효다. 묶음/단일 모두 명시된 순위와 요청 키로만 대조하며 순서만 믿지 않는다. 규칙 변경 이전 예상치 캐시는 쓰지 않는다(실제 입찰 기록 파일은 유지).
 - 저장 공간: index.html `pushHist` · google.js `addHist`는 `setItem` 실패를 삼키고, ai.js `persist`는 실패할 때마다(1분 간격) 토스트.
 - 임베딩: `embLoad`는 `Buffer`의 `byteOffset`/`byteLength`로 잘라 읽고 길이가 `EMB_DIM * 4`가 아닌 값은 버린다(공용 버퍼 전체가 읽히던 버그). 저장도 같은 범위로. ai.js의 호출처 없던 `semanticCheck` · `groupKeywords`는 지웠다(서버 `/api/ai/embed-near` · `/api/ai/group`은 남김).
 - 설정: settings.js 숫자 칸은 빈 값이면 무시, `min`/`max`로 맞춤. index.html `SET_LOADED`(설정 창을 열 때 값)와 비교해 비운 키는 `null`로 보내 지우고(묻기), 새 키면 저장 뒤 `testSettings`.
@@ -194,7 +196,7 @@ start.bat → server.mjs (127.0.0.1:8787)
 
 - 파워링크 분석기 `poll` → `refreshRunning`: 같은 분석이면 `/api/pl/job`만 다시 받아 `draw()`하고 `keepScroll`(표 · 조상 스크롤 · 문서 스크롤)로 되돌린다. 입력칸 · select에 포커스가 있으면 그 회차는 건너뛴다. `openJob`은 다른 분석을 열 때만 `S.page = 1`.
 - 순위 추적 화면: `refresh` 실패가 두 번 이어지면(`S.down`) `statusHTML`이 "서버와 연결이 끊겼어요"를 돌려주고, `patch`가 상태 줄만 바꾼다.
-- 순위 추적 서버: `focusDue`가 모든 추적의 만료된 집중 확인을 처리하고, `tick`은 시작할 때와 바퀴 안에서 키워드 하나마다 `focusDue`를 먼저 부른다(`focusing`으로 겹치지 않게). tracker.json · bids.json은 `writeSafe`(임시 파일 → rename, 윈도에서 잠기면 40ms 쉬고 두 번 더, 그래도 안 되면 바로 쓰기).
+- 순위 추적 서버: `focusDue`가 모든 추적의 만료된 집중 확인을 처리하고, `tick`은 시작할 때와 바퀴 안에서 키워드 하나마다 `focusDue`를 먼저 부른다(`focusing`으로 겹치지 않게). tracker.json · bids.json은 `writeSafe`(임시 파일 → rename, 윈도에서 잠기면 40ms 쉬고 두 번 더, 그래도 실패하면 기존 파일은 건드리지 않음). 설정 저장을 실패하면 이전 설정을 되돌리고 서버가 실패를 알린다.
 - AI 생성기: `verify`는 생성에 이어 부른 경우가 아니면 `AI.busy`일 때 막고, `lockBrief`가 `aiVerify` · `aiVReset`도 잠근다. `beforeunload`: `AI.busy` · `B.busy` · `B.vbusy` · `C.busy`이면 `preventDefault`.
 - 확인창(dialogs.js): `btnOf`(포커스된 `[data-v]` 버튼)로 Enter 처리, `trapTab`으로 Tab을 창 안에 가둠, `uiConfirm`은 `danger`면 [취소]에 먼저 포커스.
 - 카피 `generate`: 예전 후보(`drop`)를 `existing` · 중복 검사에서 빼고 요청한 뒤, 새 후보가 1개 이상 붙으면 그때 아직 'cand'이고 고정 안 된 것만 지운다.

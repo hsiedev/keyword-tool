@@ -450,7 +450,7 @@
       box._row = row; box._ck = '';
       box.innerHTML = `<div class="muted">${e2(r.kw)} · ${DEVN[dev]} 기록을 불러오는 중…</div>`;
     }
-    const want = `${t.id}|${row}|${range}|${r.at || 0}|${t.bids.length}`;
+    const want = `${t.id}|${row}|${range}|${r.at || 0}|${r.scopeId || ''}|${t.bids.length}`;
     let fresh = false;
     if (S.ptsKey !== want) {
       if (S.pointRequest?.want === want && S.pointRequest.box === box) return;
@@ -476,7 +476,7 @@
     box.innerHTML = `<div class="plt-ch-h"><b>${e2(r.kw)} · ${DEVN[dev]}</b><span class="muted">${stat}</span>
       <div class="seg plt-seg">${RANGES.map(([v, n]) => `<button type="button" data-rg="${v}" class="${S.range === v ? 'on' : ''}">${n}</button>`).join('')}</div></div>
       <div class="plt-svgw"><svg class="plt-svg" height="240"></svg><div class="plt-tip hidden"></div></div>
-      <div class="muted plt-foot">로그아웃 화면 기준 · 확인할 때마다 1번 검색한 값이라 조금씩 흔들려요 · 아래 회색 점 = 미노출 · 세로선 = 입찰가 기록</div>`;
+      <div class="muted plt-foot">로그아웃 화면 기준 · 확인할 때마다 1번 검색한 값이라 조금씩 흔들려요 · 아래 회색 점 = 미노출 · 세로선 = 입찰가 기록${P.previousCount ? `<br>이전 추적 기준의 순위 ${n0(P.previousCount)}건은 ‘확인 기록’ 내려받기에서 볼 수 있어요.` : ''}</div>`;
     $$('[data-rg]', box).forEach((b) => (b.onclick = () => { S.range = b.dataset.rg; localStorage.setItem('pltRange', S.range); chart(cur()); }));
     paint(box, r, dev, P, t);
   }
@@ -665,7 +665,7 @@
     if (!t || !rows.length) return;
     try {
       const j = await api('/api/pl/track/bulk', { id: t.id, rows: rows.map(({ key, dev }) => ({ key, dev })), ...body });
-      toast(msg(j), j.skipped?.length && !j.bids ? 'warn' : 'ok', 7000);
+      toast(j.warning || msg(j), j.warning || (j.skipped?.length && !j.bids) ? 'warn' : 'ok', 7000);
       if (S.sel === t.id) { S.ptsKey = ''; await refresh(true); }
       return j;
     } catch (e) { toast(e.message, 'warn'); if (S.sel === t.id) await refresh(true); }
@@ -1023,13 +1023,18 @@
       $('#pbFocusNote', bg).textContent = focus.disabled ? '· 이 기기의 추적을 켜야 돼요' : '';
     };
     selectDev.onchange = syncFocus; syncFocus();
+    let pending = false;
+    const record = bg.querySelector('[data-v="1"]');
     const ok = async () => {
+      if (pending || !bg.isConnected) return;
       const bid = $('#pbBid', bg).value.trim(), note = $('#pbNote', bg).value.trim();
       if (!bid && !note) { toast('입찰가나 메모를 적어 주세요', 'warn'); return; }
+      pending = true; record.disabled = true;
       try {
         const j = await api('/api/pl/track/bid', { id: t.id, key, dev: selectDev.value, bid, note, focus: !focus.disabled && focus.checked });
-        close(); toast(j.focus ? '기록했어요. 20분 동안 1분마다 확인해요' : '기록했어요', 'ok'); S.ptsKey = ''; refresh(true);
+        close(); toast(j.warning || (j.focus ? '기록했어요. 20분 동안 1분마다 확인해요' : '기록했어요'), j.warning ? 'warn' : 'ok'); S.ptsKey = ''; refresh(true);
       } catch (e) { toast(e.message, 'warn'); }
+      finally { pending = false; record.disabled = false; }
     };
     const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); close(); } if (e.key === 'Enter' && !e.isComposing && e.target.tagName === 'INPUT') { e.preventDefault(); ok(); } };
     document.addEventListener('keydown', onKey, true);
