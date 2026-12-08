@@ -12,6 +12,52 @@
   const validAdId = x => knownId(x,'nad') && x.startsWith('nad-a001-01-');
   const literal = x => typeof x === 'string' && !!key(x) && x.length <= 300 && !/[\x00-\x1f\x7f\ufffd]/.test(x);
   const blank = x => !text(x) || /^(?:-|null)$/i.test(text(x));
+  // RAW 금액은 경쟁 예상치가 아니라 파일에 명시된 원 단위 정수만 사용한다.
+  const bidIssues = {group:'그룹 기본 입찰가 금액 미확인', conflict:'RAW 입찰가가 서로 달라요', invalid:'RAW 입찰가 형식을 확인해 주세요', missing:'기존 입찰가 금액 미확인'};
+  const validRawBid = n => Number.isSafeInteger(n) && n >= 0 && n <= 100000;
+  const rawBidText = v => {
+    const s=text(v);
+    if(!/^(?:₩\s*)?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.0+)?(?:\s*원)?$/.test(s))return null;
+    const n=Number(s.replace(/[,₩원\s]/g,''));
+    return validRawBid(n)?n:null;
+  };
+  const groupTypes=['기본','기본입찰가','그룹','그룹입찰가','광고그룹','광고그룹입찰가'];
+  const individualTypes=['키워드','키워드입찰가','개별','개별입찰가','keyword','individual'];
+  function readBids(values, groupFlags=[], typeCells=[]) {
+    const set=new Set();
+    let individual=false;
+    for(const v of groupFlags){
+      if(blank(v))continue;
+      const k=head(v);
+      if(['1','true','y','yes','on','사용','사용함','적용','기본입찰가사용'].includes(k))set.add('group');
+      else if(['0','false','n','no','off','미사용','사용안함','미적용','개별입찰가사용'].includes(k))individual=true;
+      else set.add('invalid');
+    }
+    const types=[...new Set(typeCells.filter(v=>!blank(v)).map(v=>groupTypes.includes(head(v))?'group':individualTypes.includes(head(v))?'individual':'invalid'))];
+    if(types.includes('invalid')||types.length>1||((types[0]==='individual'||individual)&&set.has('group'))||(types[0]==='group'&&individual))return {rawBidIssue:'invalid'};
+    if(set.has('invalid'))return {rawBidIssue:'invalid'};
+    // 마스터의 키워드 개별 금액과 광고관리 파일에서 '기본'으로 표시한 금액을 구분한다.
+    if(set.has('group')&&types[0]!=='group')return {rawBidIssue:'group'};
+    set.clear();
+    for(const v of values){if(!blank(v))set.add(rawBidText(v)??'invalid');}
+    if(types[0]==='group'){
+      if(!set.size)return {rawBidIssue:'group'};
+      if([...set].some(validRawBid))set.add('group-display');
+    }
+    return bidResult(set);
+  }
+  function addBid(set, row) {
+    if(Object.hasOwn(row,'rawBid'))set.add(validRawBid(row.rawBid)?row.rawBid:'invalid');
+    if(Object.hasOwn(row,'rawBidIssue'))set.add(Object.hasOwn(bidIssues,row.rawBidIssue)?row.rawBidIssue:'invalid');
+    if(row.rawBidKind==='group-display'&&validRawBid(row.rawBid))set.add('group-display');
+  }
+  function bidResult(...values) {
+    const set=new Set(values.flatMap(v=>v?[...v]:[])), shownGroup=set.delete('group-display');
+    if(shownGroup&&[...set].some(validRawBid))set.delete('group'); // 동일 키워드 ID의 명시된 그룹 표시 금액으로 보완
+    if(!set.size)return {};
+    const value=set.size===1?set.values().next().value:'conflict';
+    return validRawBid(value)?{rawBid:value,...(shownGroup?{rawBidKind:'group-display'}:{})}:{rawBidIssue:value};
+  }
   const types = ['keywords','ads','pairs','refs'];
   const nil = () => ({keywords:[],ads:[],pairs:[],refs:[],ignored:0});
   const DEV = {pc:'PC',mo:'모바일'};
@@ -52,6 +98,9 @@
     adOn:['소재onoff','소재상태','소재사용여부','광고소재상태'],
     del:['deltm','삭제일시','삭제일','삭제시간','삭제시각'],
     inspect:['광고키워드검수상태','키워드검수상태','소재검수상태','검수상태','adkeywordinspectstatus','adcreativeinspectstatus'],
+    bid:['입찰가','키워드입찰가','등록키워드입찰가','기존입찰가','현재입찰가','bid','bidamt','bidamount','adkeywordbidamount','keywordbidamount'],
+    groupBid:['기본입찰가사용','기본입찰가사용여부','그룹입찰가사용','그룹입찰가사용여부','광고그룹입찰가사용','광고그룹입찰가사용여부','usingadgroupbidamount','usegroupbidamt','usegroupbidamount'],
+    bidType:['입찰가유형','bidtype'],
   };
   function columns(row) {
     const names=Array.from(row ?? [],head);
@@ -105,25 +154,25 @@
     const mark=rows.slice(0,50).map(columns).findIndex(hasHeader);
     const out=nil();
     const emit=(r,line,mode)=>{
-      const {gid,kid,id,kw,cid,name,ks,as}=r;
+      const {gid,kid,id,kw,cid,name,ks,as,bid}=r;
       if(mode==='ref'){
         if(!knownId(kid,'nkw')||!literal(kw)||(cid&&!/^\d{1,20}$/.test(cid)))throw badRow(line,'키워드 목록의 키워드와 키워드 ID를 확인해 주세요.');
         if(!validKid(kid)){out.ignored++;return;}
-        out.refs.push({kw,kid,cid,state:ks});
+        out.refs.push({kw,kid,cid,state:ks,...bid});
         return;
       }
       const isKw = mode!=='ad', isAd = mode!=='kw';
       if(!knownId(gid,'grp')||(isKw&&kid&&!knownId(kid,'nkw'))||(isAd&&!knownId(id,'nad'))||(isKw&&!literal(kw))||(cid&&!/^\d{1,20}$/.test(cid))) throw badRow(line,'광고그룹·키워드·소재 ID 또는 키워드를 확인해 주세요.');
       if(!validGid(gid)||(isKw&&kid&&!validKid(kid))||(isAd&&!validAdId(id))) {out.ignored++;return;}
       const data={gid,cid,name};
-      if(mode==='kw')out.keywords.push({...data,kid,kw,state:ks});
+      if(mode==='kw')out.keywords.push({...data,kid,kw,state:ks,...bid});
       else if(mode==='ad')out.ads.push({...data,id,state:as});
-      else out.pairs.push({...data,kid,kw,id,kstate:ks,astate:as});
+      else out.pairs.push({...data,kid,kw,id,kstate:ks,astate:as,...bid});
     };
     if(mark>=0){
       if(rows.slice(0,mark).some(r=>r?.some(v=>/7\s*행부터\s*입력값/.test(text(v))))) throw Error('수정용 CSV 양식이 아닌 네이버 RAW를 넣어 주세요.');
       const c=columns(rows[mark]);
-      if(Object.values(c).some(a=>a.length>1))throw badRow(mark+1,'같은 항목의 머리글이 여러 열에 있어요. 사용할 열 하나만 남겨 주세요.');
+      if(Object.entries(c).some(([k,a])=>k!=='bid'&&k!=='groupBid'&&a.length>1))throw badRow(mark+1,'같은 항목의 머리글이 여러 열에 있어요. 사용할 열 하나만 남겨 주세요.');
       const mode=refHeader(c)?'ref':c.kw.length?(c.id.length?'pair':'kw'):'ad';
       const keywordOnly=mode==='kw'||mode==='ref';
       const sharedOn=head(rows[mark][c.on[0]])==='onoff';
@@ -138,7 +187,8 @@
         if(c.cid.length&&!val('cid'))throw badRow(i+1,'광고 계정 ID 열이 있는데 값이 비었어요.');
         const ks=state({on:val('kwOn')||(keywordOnly?val('on'):''),inspect:keywordOnly?val('inspect'):'',del:keywordOnly?val('del'):''},kwOfficial||(keywordOnly&&sharedOn));
         const as=state({on:val('adOn')||((mode==='ad'||mode==='pair')?val('on'):''),inspect:val('inspect'),del:val('del')},adOfficial||sharedOn);
-        emit({gid:val('gid'),kid:val('kid'),id:val('id'),kw:val('kw'),cid:val('cid'),name:val('name'),ks,as},i+1,mode);
+        const bid=mode==='ad'?{}:readBids(c.bid.map(j=>row[j]),c.groupBid.map(j=>row[j]),c.bidType.map(j=>row[j]));
+        emit({gid:val('gid'),kid:val('kid'),id:val('id'),kw:val('kw'),cid:val('cid'),name:val('name'),ks,as,bid},i+1,mode);
       }
       return out;
     }
@@ -154,7 +204,9 @@
       if(r.length!==n||!/^\d{1,20}$/.test(text(r[0]))||(k?!knownId(text(r[2]),'nkw'):!knownId(text(r[2]),'nad')))throw badRow(i+1,'공식 TSV 안에서 파일 유형 또는 열 수가 달라요.');
       const flag=state({on:r[pick.on],inspect:r[pick.inspect],del:r[pick.del]},true);
       if(k&&typeof r[3]!=='string')throw badRow(i+1,'키워드의 텍스트 값을 확인해 주세요.');
-      emit({gid:text(r[1]),kid:k?text(r[2]):'',id:a?text(r[2]):'',kw:k?text(r[3]):'',cid:text(r[0]),name:'',ks:k?flag:'',as:a?flag:''},i+1,pick.mode);
+      // 네이버 대용량 다운로드 정의서 Keyword: 5열 금액, 10열 그룹 기본 사용 여부(1=그룹, 0=개별).
+      const bid=k&&(!blank(r[4])||!blank(r[9]))?readBids([r[4]],[blank(r[9])?'?':r[9]]):{};
+      emit({gid:text(r[1]),kid:k?text(r[2]):'',id:a?text(r[2]):'',kw:k?text(r[3]):'',cid:text(r[0]),name:'',ks:k?flag:'',as:a?flag:'',bid},i+1,pick.mode);
     }
     return out;
   }
@@ -192,8 +244,9 @@
       const k=key(r.kw), id=r.kid;
       if(id){const before=kwId.get(id);if(before&&(before.key!==k||before.gid!==r.gid))throw Error('같은 키워드 ID가 서로 다른 키워드 또는 광고그룹에 있어요. RAW를 다시 확인해 주세요.');kwId.set(id,{key:k,gid:r.gid});}
       const byGroup=keywords.get(k)||new Map();keywords.set(k,byGroup);
-      const prev=byGroup.get(r.gid)||{ids:new Set(),state:''};
+      const prev=byGroup.get(r.gid)||{ids:new Set(),state:'',bids:new Set()};
       if(id)prev.ids.add(id);
+      addBid(prev.bids,r);
       prev.state=mergeState(prev.state,s,'같은 광고그룹의 키워드 RAW에 서로 다른 상태가 있어요. 같은 시점의 원본을 사용해 주세요.');
       byGroup.set(r.gid,prev);
     }
@@ -214,7 +267,9 @@
       if(before&&before!==k)throw Error('같은 키워드 ID가 서로 다른 키워드에 있어요. RAW를 다시 확인해 주세요.');
       refKey.set(r.kid,k);
       const ids=refsByKey.get(k)||new Map(); refsByKey.set(k,ids);
-      ids.set(r.kid,mergeState(ids.get(r.kid),r.state,'같은 키워드 ID의 상태가 파일마다 달라요. 같은 시점 자료를 사용해 주세요.'));
+      const prev=ids.get(r.kid)||{state:'',bids:new Set()};
+      prev.state=mergeState(prev.state,r.state,'같은 키워드 ID의 상태가 파일마다 달라요. 같은 시점 자료를 사용해 주세요.');
+      addBid(prev.bids,r);ids.set(r.kid,prev);
     }
     if(customer.size>1)throw Error('서로 다른 광고 계정의 RAW가 섞였어요. 같은 계정 자료만 넣어 주세요.');
     if(group&&(refsOnly||!validGid(group)||!groups.has(group)))throw Error(refsOnly?'이 RAW에는 광고그룹 ID가 없어요. 전체 그룹으로 돌리거나 등록 키워드 마스터를 넣고 다시 검증해 주세요.':'광고그룹 범위를 다시 선택해 주세요.');
@@ -222,7 +277,7 @@
     for(const x of items){const k=key(typeof x==='string'?x:x?.kw);inputCount.set(k,(inputCount.get(k)||0)+1);}
     const rows=items.map(x=>{
       const kw=text(typeof x==='string'?x:x?.kw), k=key(kw);
-      const result=(status,reason,gid='',kid='',ids=[],entered=false)=>({key:k,kw,status,reason,gid,kid,ids,...(entered?{manual:true}:{})});
+      const result=(status,reason,gid='',kid='',ids=[],entered=false,bid={})=>({key:k,kw,status,reason,gid,kid,ids,...(entered?{manual:true}:{}),...bid});
       if(!literal(kw)||kw.length>60)return result('invalid','키워드가 비었거나 60자 제한을 넘었어요.');
       if(inputCount.get(k)!==1)return result('duplicate','대상 목록에 같은 키워드가 여러 번 있어요.');
       let found=keywords.get(k);
@@ -231,11 +286,11 @@
       if(refsOnly){
         if(!referenced)return result('missing','이 기기의 키워드 ID 자료에서 찾지 못했어요.');
         if(referenced.size!==1)return result('ambiguous','같은 키워드에 여러 키워드 ID가 있어요. 확인할 키워드만 담긴 RAW 또는 등록 키워드 마스터를 넣어 주세요.');
-        const [kid,flag]=referenced.entries().next().value;
-        if(HOLD.has(flag))return result('inactive','RAW에 키워드 중지·삭제 또는 검수 미확인으로 표시돼요.','',kid);
+        const [kid,ref]=referenced.entries().next().value;
+        if(HOLD.has(ref.state))return result('inactive','RAW에 키워드 중지·삭제 또는 검수 미확인으로 표시돼요.','',kid);
         if(hasAd&&manual.some(id=>!adId.has(id)||HOLD.has(adId.get(id).state)))return result('conflict','입력한 ID 중 소재 자료에 없거나 중지·삭제·검수 확인이 필요한 ID가 있어요.','',kid);
         if(hasAd&&new Set(manual.map(id=>adId.get(id).gid)).size>1)return result('conflict','같은 기기에 입력한 소재 ID가 서로 다른 광고그룹에 있어요.','',kid);
-        return result('ready','RAW에서 키워드 ID 확인 · 입력한 소재 ID 적용 (광고그룹 관계 미확인)','',kid,manual,true);
+        return result('ready','RAW에서 키워드 ID 확인 · 입력한 소재 ID 적용 (광고그룹 관계 미확인)','',kid,manual,true,bidResult(ref.bids));
       }
       if(refsByKey.size){
         if(!referenced)return result('missing','이 기기의 키워드 ID 자료에서 찾지 못했어요.');
@@ -247,23 +302,25 @@
       if(!group&&found.size!==1)return result('ambiguous','같은 키워드가 여러 광고그룹에 있어요. 광고그룹을 선택해 주세요.');
       const gid=group||found.keys().next().value, kwRow=found.get(gid), kids=[...kwRow.ids];
       if(kids.length>1)return result('conflict','하나의 광고그룹에서 같은 키워드에 서로 다른 키워드 ID가 있어요.',gid);
-      if(HOLD.has(kwRow.state)||HOLD.has(referenced?.get(kids[0])))return result('inactive','RAW에 키워드 중지·삭제 또는 검수 미확인으로 표시돼요.',gid,kids[0]);
+      const ref=referenced?.get(kids[0]);
+      if(HOLD.has(kwRow.state)||HOLD.has(ref?.state))return result('inactive','RAW에 키워드 중지·삭제 또는 검수 미확인으로 표시돼요.',gid,kids[0]);
+      const bid=bidResult(kwRow.bids,ref?.bids);
       const pairs=pairAds.get(`${k}\0${gid}`);
       if(kids[0]&&pairs?.some(r=>r.kid&&r.kid!==kids[0]))return result('conflict','결합표와 키워드 자료의 키워드 ID가 달라요.',gid,kids[0]);
       const ids=[...new Set(pairs?.map(r=>r.id)||adsByGroup.get(gid)||[])].filter(id=>adId.get(id)?.gid===gid&&!HOLD.has(adId.get(id).state)).sort();
       if(direct){
         if(hasAd&&manual.some(id=>!ids.includes(id)))return result('conflict','입력한 ID 중 이 광고그룹의 소재 자료에 없거나 중지·삭제·검수 확인이 필요한 ID가 있어요.',gid,kids[0]);
-        return result('ready',hasAd?'RAW의 광고그룹·소재와 직접 입력한 ID 일치':'RAW에서 키워드·광고그룹 확인 · 입력한 소재 ID 적용 (소재 소속 미확인)',gid,kids[0],manual,true);
+        return result('ready',hasAd?'RAW의 광고그룹·소재와 직접 입력한 ID 일치':'RAW에서 키워드·광고그룹 확인 · 입력한 소재 ID 적용 (소재 소속 미확인)',gid,kids[0],manual,true,bid);
       }
       if(!ids.length)return result('noCreative','이 광고그룹에 확인 가능한 소재 ID가 없어요. 소재 RAW 또는 중지·삭제·검수 상태를 확인해 주세요.',gid,kids[0]);
-      return result('ready','키워드·광고그룹·소재 ID 검증 완료',gid,kids[0],ids);
+      return result('ready','키워드·광고그룹·소재 ID 검증 완료',gid,kids[0],ids,false,bid);
     });
     if(direct&&!hasAd&&new Set(rows.filter(r=>r.status==='ready'&&r.gid).map(r=>r.gid)).size>1){
-      for(const r of rows)if(r.status==='ready'){r.status='scope';r.reason='직접 입력한 같은 소재 ID를 여러 광고그룹에 적용할 수 없어요. 추적할 광고그룹의 키워드만 넣어 주세요.';r.ids=[];delete r.manual;}
+      for(const r of rows)if(r.status==='ready'){r.status='scope';r.reason='직접 입력한 같은 소재 ID를 여러 광고그룹에 적용할 수 없어요. 추적할 광고그룹의 키워드만 넣어 주세요.';r.ids=[];delete r.manual;delete r.rawBid;delete r.rawBidIssue;delete r.rawBidKind;}
     }
     const ready=rows.filter(r=>r.status==='ready');
     const choices=refsOnly?[]:[...groups].map(([id,name])=>({id,name})).sort((a,b)=>(a.name||a.id).localeCompare(b.name||b.id,'ko'));
-    return {rows,groups:choices,ready:ready.length,signature:JSON.stringify([[...customer][0]||'',group,ready.map(r=>[r.key,r.gid,r.kid,r.ids])]),ignored};
+    return {rows,groups:choices,ready:ready.length,signature:JSON.stringify([[...customer][0]||'',group,ready.map(r=>[r.key,r.gid,r.kid,r.ids,...(r.rawBid!=null||r.rawBidIssue?[r.rawBid??r.rawBidIssue,...(r.rawBidKind?[r.rawBidKind]:[])]:[])])]),ignored};
   }
   function checkIdentity(data){
     const cuts=new Set(), kwIds=new Map(), adIds=new Map();
@@ -289,6 +346,23 @@
     if(cuts.size>1)throw Error('서로 다른 광고 계정의 RAW가 섞였어요. 같은 계정 자료만 넣어 주세요.');
     return adIds;
   }
+  function verifyMappings(rows) {
+    const kids=new Map(), ads=new Map();
+    for(const {key:k,kid,gid,ids} of rows){
+      if(kid){
+        const old=kids.get(kid);
+        if(old&&(old.k!==k||(old.gid&&gid&&old.gid!==gid)))throw Error('PC·모바일의 키워드 ID가 서로 다른 키워드 또는 광고그룹에 있어요. 기기별 RAW를 확인해 주세요.');
+        kids.set(kid,{k,gid:gid||old?.gid||''});
+      }
+      if(!gid)continue;
+      for(const id of ids){
+        if(ads.has(id)&&ads.get(id)!==gid)throw Error('같은 소재 ID가 PC·모바일의 서로 다른 광고그룹에 있어요. 기기별 소재 ID를 확인해 주세요.');
+        ads.set(id,gid);
+      }
+    }
+  }
+  const hasRaw = raw => types.some(k=>Array.isArray(raw?.[k])&&raw[k].length);
+  const rawDevices = (scopes,devices) => devices.filter(d=>hasRaw(scopes?.[d])||hasRaw(scopes?.shared));
   function resolveDevices(items,scopes,devices,groups={},entered={}) {
     if(!scopes||typeof scopes!=='object'||Array.isArray(scopes)||Object.keys(scopes).some(k=>!SCOPES.includes(k)))throw Error('공통·PC·모바일 RAW의 범위를 확인해 주세요.');
     if(!Array.isArray(devices)||!devices.length||devices.some(d=>!Object.hasOwn(DEV,d))||new Set(devices).size!==devices.length)throw Error('확인할 기기를 한 개 이상 선택해 주세요.');
@@ -304,7 +378,11 @@
       // A device never reads the other device’s data. Shared masters only fill missing kinds.
       const refs=own.refs.length?own.refs:ownKw?[]:common.refs;
       try{
-        const result=resolveData(items,ownKw?own:common,ownAd?own:common,refs,groups[dev]||'',own.ignored+common.ignored,manual[dev]||manual.shared||[]);
+        const entered=manual[dev]||manual.shared||[];
+        const commonIds=new Set([...common.keywords,...common.pairs].map(r=>r.kid).filter(Boolean));
+        // 전용 키워드 ID가 공통 마스터와 전혀 겹치지 않고 직접 ID를 쓸 때만 전용 목록 단독 확인.
+        const ownOnly=!ownKw&&own.refs.length&&entered.length&&!groups[dev]&&!own.refs.some(r=>commonIds.has(r.kid));
+        const result=resolveData(items,ownKw||ownOnly?own:common,ownAd||ownOnly?own:common,refs,groups[dev]||'',own.ignored+common.ignored,entered);
         for(const row of result.rows){
           if(row.status==='ready'&&row.manual&&row.gid){
             for(const id of row.ids){
@@ -320,7 +398,7 @@
     const signature=chosen.map(d=>[d,byDevice[d].signature]);
     return {byDevice,rows,ready,ignored:all.ignored,manual,signature:JSON.stringify(Object.keys(manual).length?['manual-v1',manual,signature]:signature)};
   }
-  const api={key,validGid,validKid,validAdId,isHeader,parseText,parseRaw,mergeRaw,resolve,resolveDevices,parseManualIds,normalizeManual,MANUAL_LIMIT};
+  const api={key,validGid,validKid,validAdId,validRawBid,bidIssues,isHeader,parseText,parseRaw,mergeRaw,rawDevices,verifyMappings,resolve,resolveDevices,parseManualIds,normalizeManual,MANUAL_LIMIT};
   if(typeof module!=='undefined'&&module.exports)module.exports=api;
   else window.PlCreativeRules=api;
 })();

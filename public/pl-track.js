@@ -260,13 +260,19 @@
       <li>목표 순위에 닿거나 밀리면, 광고가 안 보이면 알림을 줄 수 있어요 (추적마다 켜고 끄기).</li></ul>
       <button class="btn pri" id="pltNew">+ 새 추적 만들기</button></div>`;
   }
+  const trackRegistered = new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+  function registration(ts) {
+    if (!Number.isFinite(ts) || ts <= 0 || ts > 8640000000000000) return null;
+    const d = Object.fromEntries(trackRegistered.formatToParts(ts).map(p => [p.type, p.value]));
+    return { short: `${d.hour}:${d.minute}`, full: `${d.year}-${d.month}-${d.day} ${d.hour}:${d.minute}`, iso: new Date(ts).toISOString() };
+  }
   function chipsHTML() {
     return `<div class="plt-chips">
       <div class="plt-tablist" id="pltTabList" data-shift-list="trackers" role="group" aria-label="추적 탭" aria-describedby="pltTabHelp">
-        ${S.list.map(t => `<div class="plt-tab">
+        ${S.list.map(t => {const when = registration(t.createdAt); return `<div class="plt-tab">
           <input type="checkbox" class="plt-tab-pick" data-tab-pick="${e2(t.id)}" aria-label="${e2(t.name)} 추적 선택" title="일괄 관리에 선택 · Shift+클릭으로 범위 선택">
-          <button type="button" class="plt-chip ${t.id === S.sel ? 'on' : ''}" data-tid="${e2(t.id)}" ${t.id === S.sel ? 'aria-current="true"' : ''} title="${e2(t.name)} · ${t.on ? t.waiting ? '대기 중' : '추적 중' : '멈춤'}"><span class="plt-dot ${t.on ? (t.waiting ? 'wait' : 'on') : ''}"></span><span class="plt-chip-name">${e2(t.name)}</span></button>
-        </div>`).join('')}
+          <button type="button" class="plt-chip ${t.id === S.sel ? 'on' : ''}" data-tid="${e2(t.id)}" ${t.id === S.sel ? 'aria-current="true"' : ''} title="${e2(t.name)} · ${t.on ? t.waiting ? '대기 중' : '추적 중' : '멈춤'}${when ? ' · 등록 ' + when.full + ' (한국시간)' : ''}"><span class="plt-dot ${t.on ? (t.waiting ? 'wait' : 'on') : ''}"></span><span class="plt-chip-name">${e2(t.name)}</span>${when ? `<time class="plt-chip-time" datetime="${when.iso}">등록 ${when.short}</time>` : ''}</button>
+        </div>`;}).join('')}
         <button type="button" class="plt-chip add" id="pltNew">+ 새 추적</button>
         ${S.onCount ? `<span class="muted plt-load">켜진 추적 ${S.onCount}개 · 한 바퀴 검색 ${S.onKw.toLocaleString('ko-KR')}번</span>` : ''}
       </div>
@@ -381,7 +387,7 @@
     const v = r.pos?.[n - 1];
     if (v == null) return `<span class="muted" title="${e2(r.posErr || t.posErr || '아직 못 받았어요')}">${n}위 -</span>`;
     const base = lastBid(t, r.key, r.dev)?.bid ?? r.bid0;
-    const diff = base != null && v !== base ? `<div class="muted" style="font-size:11px" title="${lastBid(t, r.key, r.dev)?.bid != null ? '마지막 입찰가 기록' : '최초 입찰가'} ${n0(base)}원 대비">${v > base ? '+' : '−'}${n0(Math.abs(v - base))}원</div>` : '';
+    const diff = base != null && v !== base ? `<div class="muted" style="font-size:11px" title="${lastBid(t, r.key, r.dev)?.bid != null ? '마지막 입찰가 기록' : '기존 입찰가'} ${n0(base)}원 대비">${v > base ? '+' : '−'}${n0(Math.abs(v - base))}원</div>` : '';
     return `<span class="muted" style="font-size:11px">${n}위</span> ${n0(v)}원${diff}`;
   }
   // 보기 전환 때 같은 키워드의 기기 행을 우선 표시. 숨은 선택은 남기고 삭제된 행만 정리.
@@ -400,7 +406,7 @@
   function theadHTML(rows) {
     const n = pickedIn(rows).length, allOn = n > 0 && n === rows.length;
     const posHead = `<select id="pltPosN" class="plt-posn" title="네이버 검색광고 API 순위별 평균 입찰가 (최근 4주) · 어느 순위를 볼지">${[['t', '목표 순위'], ...Array.from({ length: 10 }, (_, i) => [String(i + 1), i + 1 + '위'])].map(([v, nm]) => `<option value="${v}" ${S.posN === v ? 'selected' : ''}>${nm}</option>`).join('')}</select> 평균 입찰가`;
-    return `<thead><tr><th class="plt-pin"><span class="plt-grip-sp"></span><input type="checkbox" id="pltAll" ${allOn ? 'checked' : ''} data-partial="${n > 0 && !allOn}" aria-label="보이는 행 전체 선택" title="보이는 행만 전체 선택 · 다시 누르면 해제"></th><th class="l plt-pin2">키워드</th><th class="l">기기</th><th title="이 키워드의 이 기기만 추적 켜기/끄기">추적</th><th>최근 결과</th><th>직전 대비</th><th>목표</th><th>${posHead}</th><th class="l">최근 3시간</th><th>확인</th><th title="키워드 파일·분석에서 가져온 처음 입찰가">최초 입찰가</th><th class="l">입찰가 기록</th></tr></thead>`;
+    return `<thead><tr><th class="plt-pin"><span class="plt-grip-sp"></span><input type="checkbox" id="pltAll" ${allOn ? 'checked' : ''} data-partial="${n > 0 && !allOn}" aria-label="보이는 행 전체 선택" title="보이는 행만 전체 선택 · 다시 누르면 해제"></th><th class="l plt-pin2">키워드</th><th class="l">기기</th><th title="이 키워드의 이 기기만 추적 켜기/끄기">추적</th><th>최근 결과</th><th>직전 대비</th><th>목표</th><th>${posHead}</th><th class="l">최근 3시간</th><th>확인</th><th title="해당 기기의 RAW에서 읽은 입찰가 또는 키워드 칸에 입력한 공통 금액">기존 입찰가</th><th class="l">입찰가 기록</th></tr></thead>`;
   }
   function rowHTML(t, r) {
     const k = rowId(r), lock = switchId(t, k), hit = r.r != null && r.target && r.r <= r.target;
@@ -433,7 +439,7 @@
           <td>${posCell(t, r)}</td>
           <td class="l">${spark(r.sp, r.dev)}</td>
           <td class="muted" title="${r.at ? '확인 ' + r.n + '번' : ''}">${at ? dayClock(at) : ''}</td>
-          <td>${r.bid0 != null ? n0(r.bid0) + '원' : '<span class="muted">—</span>'}</td>
+          <td>${bidBaseHTML(r)}</td>
           <td class="l">${b ? `<span class="plt-bid" title="${e2(b.note || '')}">${dayClock(b.at)} · ${b.bid == null ? '메모' : n0(b.bid) + '원'}${b.bid != null && r.bid0 != null && b.bid !== r.bid0 ? ` <span class="${b.bid > r.bid0 ? 'plt-up' : 'plt-down'}">(${b.bid > r.bid0 ? '+' : '−'}${n0(Math.abs(b.bid - r.bid0))})</span>` : ''}</span> ` : ''}<button class="btn sm" data-bid="${e2(r.key)}" data-dev="${r.dev}">+ 기록</button></td></tr>`;
   }
 
@@ -1002,15 +1008,21 @@
     $$('[data-format]', dlg).forEach(b => b.onclick = () => ok(b.dataset.format));
     dlg.showModal();
   }
+  function bidBaseHTML(r) {
+    const issue = window.PlCreativeRules?.bidIssues[r?.bid0Issue];
+    if (r?.bid0 == null) return issue ? `<span class="muted plt-bid-src" title="${e2(issue)}">미확인</span>` : '<span class="muted">—</span>';
+    const source = r.bid0Kind === 'group-display' ? 'RAW · 그룹 기본' : r.bid0Kind === 'raw' ? 'RAW' : '';
+    return `${n0(r.bid0)}원${source ? `<span class="muted plt-bid-src">${source}</span>` : ''}`;
+  }
   function bidDialog(t, key, dev) {
     const it = t.items.find((i) => i.key === key);
-    const prev = lastBid(t, key, dev);
     const bg = document.createElement('div');
     bg.className = 'cfm-bg';
     bg.innerHTML = `<div class="cfm" role="dialog" aria-modal="true" style="width:min(440px,92vw)">
       <div class="cfm-msg"><b>${e2(it?.kw || key)}</b> 입찰가 기록</div>
       <div class="muted" style="font-size:13px;margin:6px 0 10px">네이버 광고관리에서 입찰가를 바꾼 뒤 여기에 적으면 그래프에 세로선이 생겨요. 실제 입찰가는 바뀌지 않아요.</div>
-      <label class="plt-f">새 입찰가 <span><input class="inp" id="pbBid" inputmode="numeric" placeholder="${prev?.bid != null ? '지난 기록 ' + n0(prev.bid) + '원' : it?.bid0 != null ? '최초 ' + n0(it.bid0) + '원' : '예: 1200'}" style="width:140px"> 원${it?.bid0 != null ? ` <span class="muted" style="font-size:12px">최초 입찰가 ${n0(it.bid0)}원</span>` : ''}</span></label>
+      <label class="plt-f">새 입찰가 <span><input class="inp" id="pbBid" inputmode="numeric" placeholder="예: 1200" style="width:140px"> 원</span></label>
+      <div class="muted" id="pbBase" aria-live="polite" style="font-size:12px"></div>
       <label class="plt-f">기기 <select class="inp" id="pbDev" style="width:auto">${t.devices.length > 1 ? '<option value="both">PC·모바일 둘 다</option>' : ''}${t.devices.map((d) => `<option value="${d}" ${d === dev ? 'selected' : ''}>${DEVN[d]}</option>`).join('')}</select></label>
       <label class="plt-f">메모 <input class="inp" id="pbNote" maxlength="100" placeholder="선택 (예: 3위 목표로 올림)"></label>
       <label class="inl" style="margin-top:6px"><input type="checkbox" id="pbFocus" ${t.on ? 'checked' : 'disabled'}> 20분 동안 선택한 기기만 1분마다 확인 <span id="pbFocusNote" class="muted"></span></label>
@@ -1019,8 +1031,12 @@
     const close = () => { document.removeEventListener('keydown', onKey, true); bg.remove(); };
     const selectDev = $('#pbDev', bg), focus = $('#pbFocus', bg);
     const syncFocus = () => {
-      focus.disabled = !t.on || !t.rows.some(r => r.key === key && r.on && (selectDev.value === 'both' || r.dev === selectDev.value));
+      const rows = t.rows.filter(r => r.key === key && (selectDev.value === 'both' || r.dev === selectDev.value));
+      focus.disabled = !t.on || !rows.some(r => r.on);
       $('#pbFocusNote', bg).textContent = focus.disabled ? '· 이 기기의 추적을 켜야 돼요' : '';
+      const r = rows.length === 1 ? rows[0] : null, prev = r ? lastBid(t, key, r.dev) : null;
+      $('#pbBid', bg).placeholder = prev?.bid != null ? '지난 기록 ' + n0(prev.bid) + '원' : r?.bid0 != null ? '기존 ' + n0(r.bid0) + '원' : '예: 1200';
+      $('#pbBase', bg).innerHTML = rows.length ? '기존 입찰가 · ' + rows.map(x => DEVN[x.dev] + ' ' + bidBaseHTML(x)).join(' / ') : '';
     };
     selectDev.onchange = syncFocus; syncFocus();
     let pending = false;
@@ -1055,7 +1071,7 @@
     } : { bid0: {}, id: '', matchMode:'creative', name: '', urls: '', deviceUrls: { pc: '', mo: '' }, devices: ['pc', 'mo'], interval: 5, kws: '', sched: { mode: 'always', from: '09:00', to: '24:00', minutes: 60 }, notify: true, on: false };
     S.edit = f; draw();
   }
-  // 키워드 칸 한 줄 = "키워드, PC목표, 모바일목표, 1200원" (목표 하나면 PC·모바일 같게, 없으면 -). '원'이 붙거나 70 이상인 수는 최초 입찰가
+  // 키워드 칸 한 줄 = "키워드, PC목표, 모바일목표, 1200원" (목표 하나면 PC·모바일 같게, 없으면 -). '원'이 붙거나 70 이상인 수는 기존 입찰가
   const keyOf = (s) => String(s || '').replace(/\s+/g, '').toUpperCase();
   const won0 = (v) => { if (v == null || v === '') return null; const s = String(v).trim(); if (!/^\d[\d,]*(\.\d+)?\s*원?$/.test(s)) return null; const n = Math.round(Number(s.replace(/[^\d.]/g, ''))); return n >= 0 && n <= 100000 ? n : null; };
   function lineOf(l) {
@@ -1182,22 +1198,11 @@
     return `<div class="card" id="pltForm">
       <h3>${f.id ? '추적 설정' : '새 추적'}<span class="muted" style="font-size:12px">${f.id && f.on ? '저장하면 바로 다시 확인해요' : ''}</span></h3>
       <label class="plt-f plt-form-name">이름 <input class="inp" id="pfName" maxlength="60" placeholder="비우면 날짜와 시간으로 지정 (예: 1202 11:49)" value="${e2(f.name)}"></label>
-      <div id="pfCreative"></div>
-      <div class="plt-f plt-url-fields${f.matchMode==='creative'&&window.PlCreativeUI?' hidden':''}" id="pfUrlFields" role="group" aria-labelledby="pfUrlTitle" aria-describedby="pfUrlHint">
-        <b id="pfUrlTitle">내 파워링크 URL</b>
-        <span class="muted" id="pfUrlHint">같은 주소는 공통 URL에 넣으세요. 기기 전용 URL을 넣으면 그 기기에는 전용 주소만 써요. 여러 주소는 한 줄에 하나씩 넣으세요.</span>
-        ${[
-          ['pfUrls', '공통 URL', f.urls, '두 기기에서 같은 URL을 쓰면 여기에 입력'],
-          ['pfUrlsPc', 'PC 전용 URL', f.deviceUrls.pc, 'https://www.example.com/event'],
-          ['pfUrlsMo', '모바일 전용 URL', f.deviceUrls.mo, 'https://m.example.com/event'],
-        ].map(([id, label, value, example]) => `<div class="plt-url-row"><label for="${id}">${label}</label><div class="plt-url-input"><textarea class="inp" id="${id}" rows="2" wrap="off" placeholder="${example}">${e2(value)}</textarea></div></div>`).join('')}
-        <div id="pfUrlLibrary" class="plt-url-library"></div>
-      </div>
       <div class="grid g2 plt-fgrid">
         <div>
-          <div class="plt-f">키워드 파일 <span class="muted" style="font-size:12px">이 칸에서 선택한 파일은 RAW가 아니라 <b>추적 키워드</b>에 추가해요. 광고관리 키워드 다운로드나 입찰 조정 현황 같은 엑셀에서 키워드와 <b>최초 입찰가</b>를 읽어요 ('노출가능'만). DRM으로 못 열면 아래 키워드 칸에 표를 붙여넣으세요 (머리글 없어도 돼요).</span>
+          <div class="plt-f">키워드 파일 <span class="muted" style="font-size:12px">이 칸에서 선택한 파일은 RAW가 아니라 <b>추적 키워드</b>에 추가해요. 광고관리 키워드 다운로드나 입찰 조정 현황 같은 엑셀에서 키워드와 <b>공통 기존 입찰가</b>를 읽어요 ('노출가능'만). DRM으로 못 열면 아래 키워드 칸에 표를 붙여넣으세요 (머리글 없어도 돼요).</span>
             <div style="margin-top:4px"><label class="btn sm" style="cursor:pointer">파일 선택<input type="file" id="pfFile" accept=".xlsx,.xlsm,.csv,.txt" hidden multiple></label> <span class="muted" id="pfBidN" style="font-size:12px"></span></div></div>
-          <label class="plt-f">키워드 <span class="muted" style="font-size:12px">한 줄에 하나 · 목표 "키워드, 3" (PC·모바일 같게) 또는 "키워드, 3, 2" (PC, 모바일 · 없으면 -) · 최초 입찰가 "키워드, 1200원"</span><textarea class="inp" id="pfKws" rows="7" aria-describedby="pfEst" placeholder="비씨카드발급, 3, 1200원&#10;비씨바로카드신청, 3, 2&#10;BC카드캐시백이벤트, -, 2, 800원&#10;비씨카드온라인발급">${e2(f.kws)}</textarea></label>
+          <label class="plt-f">키워드 <span class="muted" style="font-size:12px">한 줄에 하나 · 목표 "키워드, 3" (PC·모바일 같게) 또는 "키워드, 3, 2" (PC, 모바일 · 없으면 -) · 공통 기존 입찰가 "키워드, 1200원"</span><textarea class="inp" id="pfKws" rows="7" aria-describedby="pfEst" placeholder="비씨카드발급, 3, 1200원&#10;비씨바로카드신청, 3, 2&#10;BC카드캐시백이벤트, -, 2, 800원&#10;비씨카드온라인발급">${e2(f.kws)}</textarea></label>
         </div>
         <div>
           <div class="plt-f">기기 <span><label class="inl"><input type="checkbox" class="no-sw" data-pfdev="pc" ${f.devices.includes('pc') ? 'checked' : ''}> PC</label> <label class="inl"><input type="checkbox" class="no-sw" data-pfdev="mo" ${f.devices.includes('mo') ? 'checked' : ''}> 모바일</label></span></div>
@@ -1212,6 +1217,17 @@
           <label class="inl plt-f"><input type="checkbox" id="pfNotify" ${f.notify ? 'checked' : ''}> 알림 (목표 순위 도달·이탈, 광고가 안 보일 때, 추적 시간이 끝났을 때)</label>
           <div class="plt-est" id="pfEst" role="status"></div>
         </div>
+      </div>
+      <div id="pfCreative"></div>
+      <div class="plt-f plt-url-fields${f.matchMode==='creative'&&window.PlCreativeUI?' hidden':''}" id="pfUrlFields" role="group" aria-labelledby="pfUrlTitle" aria-describedby="pfUrlHint">
+        <b id="pfUrlTitle">내 파워링크 URL</b>
+        <span class="muted" id="pfUrlHint">같은 주소는 공통 URL에 넣으세요. 기기 전용 URL을 넣으면 그 기기에는 전용 주소만 써요. 여러 주소는 한 줄에 하나씩 넣으세요.</span>
+        ${[
+          ['pfUrls', '공통 URL', f.urls, '두 기기에서 같은 URL을 쓰면 여기에 입력'],
+          ['pfUrlsPc', 'PC 전용 URL', f.deviceUrls.pc, 'https://www.example.com/event'],
+          ['pfUrlsMo', '모바일 전용 URL', f.deviceUrls.mo, 'https://m.example.com/event'],
+        ].map(([id, label, value, example]) => `<div class="plt-url-row"><label for="${id}">${label}</label><div class="plt-url-input"><textarea class="inp" id="${id}" rows="2" wrap="off" placeholder="${example}">${e2(value)}</textarea></div></div>`).join('')}
+        <div id="pfUrlLibrary" class="plt-url-library"></div>
       </div>
       <div class="pl-bar" style="margin-top:12px;justify-content:flex-end"><button class="btn" id="pfCancel">취소</button><button class="btn" id="pfSave">저장</button><button class="btn pri" id="pfStart">${f.id && f.on ? '저장 (추적 계속)' : '저장하고 시작'}</button></div>
     </div>`;
@@ -1237,7 +1253,7 @@
     box.setAttribute('aria-invalid', problem ? 'true' : 'false');
     if (problem) { el.innerHTML = warningHTML([problem]); return; }
     const { ms, volume, warnings } = roundEstimate(pairs, f.interval, f.sched);
-    const bn = $('#pfBidN', S.root); if (bn) { const c = kws.filter((x) => x.bid0 != null).length; bn.textContent = c ? `최초 입찰가 ${c.toLocaleString('ko-KR')}개 읽음` : ''; }
+    const bn = $('#pfBidN', S.root); if (bn) { const c = kws.filter((x) => x.bid0 != null).length; bn.textContent = c ? `기존 입찰가 ${c.toLocaleString('ko-KR')}개 읽음` : ''; }
     el.innerHTML = pairs ? `키워드 ${kws.length.toLocaleString('ko-KR')}개 · 한 바퀴 <b>${pairs.toLocaleString('ko-KR')}번</b> 검색 · 약 ${dur(ms)} · ${f.sched.mode === 'for' ? '설정 시간 동안' : '하루'} 약 ${volume.toLocaleString('ko-KR')}번
       ${warningHTML(warnings)}` : kws.length ? '확인할 기기 행이 없어요. 기기 또는 키워드별 추적 상태를 확인해 주세요.' : '<span class="muted">키워드를 넣으면 한 바퀴 걸리는 시간을 계산해 드려요</span>';
   }

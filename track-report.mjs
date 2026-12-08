@@ -1,6 +1,6 @@
 // 순위 추적 → '키워드 입찰 조정 현황' 엑셀 (사용자 양식)
 // 열: 일자 · 키워드 · (두 기기면 기기) · 기존 입찰가 · 변경 입찰가 · 기존 순위 · 변경 순위
-// - 입찰가 기록 1건 = 1줄. 기존 입찰가 = 바로 앞 기록 (없으면 최초 입찰가)
+// - 입찰가 기록 1건 = 1줄. 기존 입찰가 = 바로 앞 기록 (없으면 당시 저장 기준값)
 // - 기존 순위 = 기록 직전 24시간 안의 같은 매칭 기준 관측. 변경 순위 = 기록 뒤 시작한 조회 중 당일 마지막(없으면 다음 첫 관측).
 //   변경 순위는 다음 입찰가 기록·선택 종료일까지. 과거 로그에 시작 시각이나 기준이 없으면 소급해 만들어 넣지 않음.
 // - '바꾸지 않은 키워드도' 켜면: 그날 확인 기록이 있는 키워드는 지금 입찰가 · 그날 마지막 순위를 넣고 변경 칸은 '-'
@@ -38,8 +38,14 @@ function firstAfter(pa, a, b) {
 const bidValue = b => b.bid == null || b.bid === '' ? NaN : Number(b.bid);
 const reportDevices = (t, device) => (t.devices || []).filter(d => (d === 'pc' || d === 'mo') && (!device || d === device));
 const bidDevices = (b, devs) => b.dev === 'both' ? devs : devs.includes(b.dev) ? [b.dev] : [];
+// 구버전은 bid0 하나를 썼어요. 전용 금액 null은 미확인이므로 공통값으로 바꾸지 않아요.
+export function existingBid(it, dev, at = Infinity) {
+  const entry = it?.bid0ByDevice?.[dev], prior = entry?.before?.find(([until]) => at < until);
+  if (prior) return prior[1];
+  return entry && Object.hasOwn(entry, 'value') ? entry.value : it?.bid0 ?? null;
+}
 const reportItems = t => {
-  const items = (t.items || []).map(i => ({ key: i.key, kw: i.kw, bid0: i.bid0 ?? null }));
+  const items = (t.items || []).map(i => ({ key: i.key, kw: i.kw, bid0: i.bid0 ?? null, bid0ByDevice: i.bid0ByDevice }));
   const known = new Set(items.map(i => i.key));
   for (const b of t.bids || []) if (!known.has(b.key) && Number.isFinite(bidValue(b))) { known.add(b.key); items.push({ key: b.key, kw: b.kw || b.key, bid0: null }); }
   return items;
@@ -98,12 +104,12 @@ export function bidReport(t, pts, { from, to, all = true, device = '', cycles = 
         const sameScope = scopes.get(groupOf(k, c.scope)) || [], nextAt = Math.min(ba[i + 1]?.at ?? Infinity, to + 1);
         let r1 = lastIn(sameScope, c.at + 1, Math.min(nextAt, hi), c.at);
         if (r1 === undefined) r1 = firstAfter(sameScope, c.at, nextAt);
-        rows.push({ day: d0, kw: it.kw, dev, bid0: i > 0 ? ba[i - 1].bid : it.bid0, bid1: c.bid, r0: lastIn(sameScope, c.at - DAY, c.at), r1, changed: true, ...(cycles ? { at: c.at, adjustmentId: c.adjustmentId, order: c.order } : {}) });
+        rows.push({ day: d0, kw: it.kw, dev, bid0: i > 0 ? ba[i - 1].bid : existingBid(it, dev, c.at), bid1: c.bid, r0: lastIn(sameScope, c.at - DAY, c.at), r1, changed: true, ...(cycles ? { at: c.at, adjustmentId: c.adjustmentId, order: c.order } : {}) });
       });
       if (any || !all) continue;
       const r = lastIn(pa, lo, hi);
       if (r === undefined) continue; // 그날 이 키워드 확인 기록 없음
-      let bid = it.bid0;
+      let bid = existingBid(it, dev, hi - 1);
       for (const c of ba) if (c.at < hi) bid = c.bid; else break;
       rows.push({ day: d0, kw: it.kw, dev, bid0: bid, bid1: undefined, r0: r, r1: undefined, changed: false });
     }

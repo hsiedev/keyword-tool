@@ -933,7 +933,9 @@ td.kwc.kw-starred a::before{content:"★";color:#f59e0b;margin-right:4px;font-si
 .plt-tab.picked{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
 .plt-tab-pick{margin:0 0 0 9px;cursor:pointer;flex:none}
 .plt-tab .plt-chip{border:0;background:transparent;padding-inline:8px 11px;min-width:0}
-.plt-chip-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.plt-chip-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.plt-chip-time{flex:none;color:var(--muted-fg);font-size:11px;font-weight:400;font-variant-numeric:tabular-nums}
+.plt-bid-src{display:block;font-size:11px;line-height:1.2}.cfm .plt-bid-src{display:inline;margin-left:4px}
 .plt-tabtools{padding-inline:3px;font-size:12px}
 .plt-tabtools label{gap:6px;margin-right:3px}
 #pltTabHelp{margin-right:4px}

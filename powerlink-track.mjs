@@ -14,7 +14,7 @@ import Creative from './public/pl-creative-rules.js';
 import path from 'node:path';
 import { buildXlsx } from './powerlink-core.mjs';
 import { searchHeld } from './powerlink-search-guard.mjs';
-import { bidReport, bidKeywordRows, uniqueBidKeywords, buildBidText, buildBidXlsx, buildTextTables, parseDay, dayStart, nextDay, ymd } from './track-report.mjs';
+import { bidReport, bidKeywordRows, uniqueBidKeywords, buildBidText, buildBidXlsx, buildTextTables, existingBid, parseDay, dayStart, nextDay, ymd } from './track-report.mjs';
 
 const MAXN = { pc: 10, mo: 5 };
 const DEVN = { pc: 'PC', mo: '모바일' };
@@ -142,8 +142,33 @@ function itemIndex(t) {
   return index;
 }
 
+const savedGroupFor = (t, dev) => t?.creativeGroups ? t.creativeGroups[dev] || '' : t?.creativeGroup || '';
+const effectiveManual = (manual, dev) => JSON.stringify(manual[dev] || manual.shared || []);
+const sameRawKeyword = (a, b) => a && b && (!a.gid || !b.gid || a.gid === b.gid) && (a.kid || b.kid ? Boolean(a.kid && a.kid === b.kid) : Boolean(a.gid && a.gid === b.gid));
+function readVerifiedBid(it, prior, dev, row) {
+  const previous = prior?.bid0ByDevice?.[dev], same = sameRawKeyword(creativeFor(prior, dev), row);
+  let entry;
+  if (Creative.validRawBid(row.rawBid)) entry = { value: row.rawBid, kind: row.rawBidKind === 'group-display' ? 'group-display' : 'raw' };
+  else if (same && previous && Creative.validRawBid(previous.value)) return; // 불완전한 재업로드가 기존 검증값을 지우지 않음
+  else if (row.rawBidIssue || (previous && Object.hasOwn(previous, 'value') && !same)) entry = { value: null, issue: row.rawBidIssue || 'missing' };
+  else if (previous?.issue) entry = { value: null, issue: previous.issue };
+  if (entry) (it.bid0ByDevice ||= {})[dev] = { ...entry, ...(previous?.before ? { before: previous.before } : {}) };
+}
+function keepBidHistory(it, previous, at) {
+  if (!previous) return;
+  for (const dev of DEVICES) {
+    const old = existingBid(previous, dev);
+    if (old === existingBid(it, dev)) continue;
+    const entries = it.bid0ByDevice ||= {}, entry = entries[dev] || {};
+    const before = [...(entry.before || [])];
+    if (before.length && before.at(-1)[0] >= at) before[before.length - 1] = [Math.max(at, before.at(-1)[0]), before.at(-1)[1]];
+    else before.push([at, old]);
+    entries[dev] = { ...entry, before };
+  }
+}
+
 // 추적 설정 검사 (화면에서 받은 값 → 저장할 값)
-export function cleanTracker(b, old) {
+export function cleanTracker(b, old, now = Date.now()) {
   const urls = urlList(b.urls, '공통 URL');
   const deviceUrls = Object.fromEntries(DEVICES.map(dev => [dev, Object.hasOwn(b.deviceUrls || {}, dev) ? urlList(b.deviceUrls[dev], DEVN[dev] + ' 전용 URL') : old?.deviceUrls?.[dev] || []]));
   const devices = DEVICES.filter((d) => (Array.isArray(b.devices) ? b.devices : DEVICES).includes(d));
@@ -163,15 +188,16 @@ export function cleanTracker(b, old) {
     const o = before.get(key) || {};
     const obj = x && typeof x === 'object' ? x : null;
     const rawBid = obj && 'bid0' in obj ? obj.bid0 : null, bid0 = won(rawBid);
-    if (obj && 'bid0' in obj && rawBid != null && rawBid !== '' && bid0 == null) throw new Error(`${kw}: 최초 입찰가는 0~100,000원 사이로 넣어 주세요.`);
-    // 기존 행의 스위치는 설정을 다시 저장해도 그대로. on은 새 키워드/옛 파일의 기본값.
-    items.push({ key, kw, on: before.has(key) ? o.on !== false : obj?.on !== false, ...(o.deviceOn ? { deviceOn: { ...o.deviceOn } } : {}), bid0: obj && 'bid0' in obj ? bid0 : o.bid0 ?? null,
+    if (obj && 'bid0' in obj && rawBid != null && rawBid !== '' && bid0 == null) throw new Error(`${kw}: 기존 입찰가는 0~100,000원 사이로 넣어 주세요.`);
+    // 기존 행의 스위치와 기기별 기준값은 편집해도 보존. URL로 바꾸면 예전 RAW 금액은 이력에만 남겨요.
+    const scopedBids = o.bid0ByDevice && Object.fromEntries(Object.entries(o.bid0ByDevice).map(([d, entry]) => [d, matchMode === 'creative' ? { ...entry } : entry.before ? { before: entry.before } : {}]));
+    items.push({ key, kw, on: before.has(key) ? o.on !== false : obj?.on !== false, ...(o.deviceOn ? { deviceOn: { ...o.deviceOn } } : {}), bid0: obj && 'bid0' in obj ? bid0 : o.bid0 ?? null, ...(scopedBids ? { bid0ByDevice: scopedBids } : {}),
       target: { pc: obj && 'targetPc' in obj ? tg(obj.targetPc) : o.target?.pc ?? null, mo: obj && 'targetMo' in obj ? tg(obj.targetMo) : o.target?.mo ?? null } });
   }
   if (!items.length) throw new Error('추적할 키워드를 넣어주세요');
   let creativeGroup = '', creativeGroups, creativeManual;
   const assertCreativeSignature = v => {
-    if (typeof b.creativeSignature !== 'string' || b.creativeSignature !== v.signature) throw new Error('화면에서 검증한 소재 ID와 달라요. 현재 키워드와 RAW로 다시 검증해 주세요.');
+    if (typeof b.creativeSignature !== 'string' || b.creativeSignature !== v.signature) throw new Error('화면에서 검증한 소재 ID 또는 입찰가와 달라요. 현재 키워드와 RAW로 다시 검증해 주세요.');
   };
   const assertUnchangedManual = stored => {
     if (Object.hasOwn(b, 'creativeManual') && JSON.stringify(Creative.normalizeManual(b.creativeManual)) !== JSON.stringify(stored)) {
@@ -181,20 +207,36 @@ export function cleanTracker(b, old) {
   if (matchMode === 'creative') {
     if (b.creativeRawScopes != null) {
       const groups = b.creativeGroups === undefined ? {} : b.creativeGroups;
-      const v = Creative.resolveDevices(items, b.creativeRawScopes, devices, groups, b.creativeManual);
+      const checked = Creative.rawDevices(b.creativeRawScopes, devices);
+      if (!checked.length) throw new Error('선택한 기기의 키워드 RAW를 넣어 주세요.');
+      const v = Creative.resolveDevices(items, b.creativeRawScopes, checked, groups, b.creativeManual);
       const failed = v.rows.find(r => r.status !== 'ready');
       if (failed) throw new Error(`${DEVN[failed.dev]} · ${failed.kw}: ${failed.reason}`);
       assertCreativeSignature(v);
+      const stored = Creative.normalizeManual(isCreative(old) ? old.creativeManual : undefined);
+      const reused = DEVICES.filter(dev => !checked.includes(dev));
+      for (const dev of reused) {
+        if (devices.includes(dev) && (!isCreative(old) || (Object.hasOwn(groups, dev) && groups[dev] !== savedGroupFor(old, dev)))) throw new Error(`${DEVN[dev]}의 키워드 RAW와 광고그룹을 확인해 주세요.`);
+        if (isCreative(old) && effectiveManual(v.manual, dev) !== effectiveManual(stored, dev) && (devices.includes(dev) || old.items.some(i => validCreativeMapping(creativeFor(i, dev), hasScopedCreative(i))))) throw new Error(`${DEVN[dev]} 소재 ID가 바뀌었어요. 해당 기기의 RAW와 함께 다시 검증해 주세요.`);
+      }
       if (Object.keys(v.manual).length) creativeManual = v.manual;
-      creativeGroups = Object.fromEntries(devices.filter(dev => Object.hasOwn(groups, dev)).map(dev => [dev, groups[dev]]));
+      creativeGroups = Object.fromEntries(DEVICES.flatMap(dev => checked.includes(dev) ? [[dev, groups[dev] || '']] : isCreative(old) && (Object.hasOwn(old.creativeGroups || {}, dev) || old.creativeGroup) ? [[dev, savedGroupFor(old, dev)]] : []));
+      const mappings = [];
       for (const [n, i] of items.entries()) {
+        const prior = isCreative(old) ? before.get(i.key) : undefined, priorScoped = hasScopedCreative(prior);
         i.creativeByDevice = {};
-        for (const dev of devices) {
-          const r = v.byDevice[dev]?.rows[n];
-          if (r?.key !== i.key || r.status !== 'ready' || !validCreativeMapping(r, true)) throw new Error(`${DEVN[dev]} · ${i.kw}: 검증한 소재 ID가 없어요. 해당 기기의 RAW를 다시 확인해 주세요.`);
-          i.creativeByDevice[dev] = copyCreativeMapping(r, true);
+        for (const dev of DEVICES) {
+          const r = v.byDevice[dev]?.rows[n], m = r || creativeFor(prior, dev);
+          if (r ? r.key !== i.key || r.status !== 'ready' || !validCreativeMapping(r, true) : !validCreativeMapping(m, priorScoped)) {
+            if (devices.includes(dev)) throw new Error(`${DEVN[dev]} · ${i.kw}: 검증한 소재 ID가 없어요. 해당 기기의 RAW를 다시 확인해 주세요.`);
+            continue;
+          }
+          i.creativeByDevice[dev] = copyCreativeMapping(m, r ? true : priorScoped);
+          if (r) readVerifiedBid(i, prior, dev, r);
+          if (devices.includes(dev)) mappings.push({ key: i.key, ...m });
         }
       }
+      Creative.verifyMappings(mappings);
     } else if (b.creativeRaw != null) {
       assertUnchangedManual({}); // 예전 공통 RAW 경로에서는 수동 소재 ID를 검증하지 않는다.
       creativeGroup = typeof b.creativeGroup === 'string' ? b.creativeGroup : '';
@@ -202,7 +244,10 @@ export function cleanTracker(b, old) {
       const failed = v.rows.find(r => r.status !== 'ready');
       if (failed) throw new Error(`${failed.kw}: ${failed.reason}`);
       assertCreativeSignature(v);
-      for (const [n, r] of v.rows.entries()) items[n].creative = copyCreativeMapping(r);
+      for (const [n, r] of v.rows.entries()) {
+        const i = items[n]; i.creative = copyCreativeMapping(r);
+        for (const dev of devices) readVerifiedBid(i, before.get(i.key), dev, r);
+      }
     } else {
       const stored = Creative.normalizeManual(isCreative(old) ? old.creativeManual : undefined);
       assertUnchangedManual(stored);
@@ -227,6 +272,7 @@ export function cleanTracker(b, old) {
       }
     }
   }
+  for (const i of items) keepBidHistory(i, before.get(i.key), now);
   const s = b.sched || {};
   const mode = ['always', 'hours', 'for'].includes(s.mode) ? s.mode : 'always';
   const sched = { mode, from: hm(s.from) != null ? String(s.from).trim() : '09:00', to: hm(s.to) != null ? String(s.to).trim() : '24:00',
@@ -699,7 +745,8 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
       const ids = creative ? matchOf(it, dev)[2] : [], creativeId = ids.includes(last.creativeId) ? last.creativeId : '';
       // 저장 파일에 연결이 없거나 맞지 않으면 과거 노출을 현재 결과로 보여주지 않는다.
       const L = creative && hasScopedCreative(it) && (!ids.length || (last.r != null && !creativeId)) ? {} : last;
-      rows.push({ key: it.key, kw: it.kw, dev, on, bid0: it.bid0 ?? null, target: it.target?.[dev] ?? null,
+      const base = it.bid0ByDevice?.[dev];
+      rows.push({ key: it.key, kw: it.kw, dev, on, bid0: existingBid(it, dev), ...(base?.kind ? { bid0Kind: base.kind } : {}), ...(base?.issue ? { bid0Issue: base.issue } : {}), target: it.target?.[dev] ?? null,
         pos: pos?.data?.[it.key]?.[dev] || null, posErr: pos?.data?.[it.key]?.[dev + 'Err'] || '', r: L.r ?? null, at: L.at || null, prev: L.prev, prevAt: L.prevAt || null,
         total: L.total ?? null, n: L.n || 0, state: L.state || null, scopeId: scopeOf(t, it.key, dev), ...(creative ? { creativeId, creativeCount: ids.length } : {}),
         partial: L.partialAt>L.at || (!!L.partialAt&&!L.at) ? {at:L.partialAt,checked:L.partialCount,listed:L.listed,reason:L.partialReason} : null,
@@ -759,10 +806,14 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
       if (b.at < a || b.at > z || (device && b.dev !== device && b.dev !== 'both')) continue;
       bids.push([fmt(b.at), kwOf.get(b.key) || b.key, DEVN[device || b.dev] || 'PC·모바일', b.bid ?? '', b.note || '']);
     }
-    const devs = device ? [device] : ['pc', 'mo'];
-    const kws = [['키워드', '최초 입찰가(원)', ...devs.map(d => DEVN[d] + ' 목표')]];
-    for (const i of t.items) kws.push([i.kw, i.bid0 ?? '', ...devs.map(d => i.target?.[d] ?? '')]);
-    return [{ name: '순위 기록', rows, widths: [20, 28, 8, 12, 10, 8, ...(withRounds ? [12, 22] : []), ...(withCreative ? [14,32] : [])] }, { name: '입찰가 기록', rows: bids, widths: [20, 28, 10, 12, 30] }, { name: '키워드', rows: kws, widths: [28, 14, ...devs.map(() => 10)] }];
+    const devs = device ? [device] : t.devices;
+    const sourceText = { 'group-display': 'RAW · 그룹 기본', raw: 'RAW · 키워드 입찰가' };
+    const kws = [['키워드', ...devs.flatMap(d => [DEVN[d] + ' 기존 입찰가(원)', DEVN[d] + ' 입찰가 출처', DEVN[d] + ' 목표'])]];
+    for (const i of t.items) kws.push([i.kw, ...devs.flatMap(d => {
+      const base = i.bid0ByDevice?.[d], value = existingBid(i, d);
+      return [value ?? '', sourceText[base?.kind] || Creative.bidIssues[base?.issue] || (value == null ? '' : '키워드 공통 입력'), i.target?.[d] ?? ''];
+    })]);
+    return [{ name: '순위 기록', rows, widths: [20, 28, 8, 12, 10, 8, ...(withRounds ? [12, 22] : []), ...(withCreative ? [14,32] : [])] }, { name: '입찰가 기록', rows: bids, widths: [20, 28, 10, 12, 30] }, { name: '키워드', rows: kws, widths: [28, ...devs.flatMap(() => [24, 24, 10])] }];
   }
   function exportOptions(params) {
     const device = params.get('dev') || '';
