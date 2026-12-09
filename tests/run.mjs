@@ -424,6 +424,8 @@ await test('광고 목업 저장소: 저장 · 다른 사이트에서 온 저장
 });
 // 광고 목업은 실제 브라우저와 같은 렌더러/검수 함수를 실행하되 마운트는 하지 않아요.
 const mkWin = { CopySpec: CS };
+vm.runInNewContext(fs.readFileSync(path.join(TMP, 'public', 'pl-mock-registration.js'), 'utf8'), { window: mkWin, URL });
+const RG = mkWin.PLMockRegistration;
 const mkJs = fs.readFileSync(path.join(TMP, 'public', 'admock.js'), 'utf8');
 const mkInit = mkJs.lastIndexOf('  mount();');
 if (mkInit < 0) throw new Error('광고 목업 테스트 진입점 없음');
@@ -457,6 +459,50 @@ await test('목업 파워링크: 기기별 확장 노출, 이미지 유형 교�
   const resp = MK.myAd(g, { ...mkAd, type:'resp', titles:['제목1','제목2','제목3'], descs:['설명1','설명2'] });
   ok(!resp.titles.includes('추가 제목') && !resp.desc.includes('추가 설명'));
   eq([MK.plLimit('pc'), MK.plLimit('mo')], [10,5]);
+});
+await test('파워링크 등록: 그룹 표시 URL·PC/모바일 연결 URL 분리와 과거 데이터 보존', () => {
+  const legacy={...mkAd,id:'old',tags:['기존태그'],favicon:im(80,80),extra:{v:1}};
+  const before=JSON.stringify(legacy);
+  eq(RG.landing({ads:[legacy]},legacy,'pc'),'');
+  eq(RG.profile({ads:[legacy]},legacy).pc,'example.com');
+  const plChannel={site:'테스트',pc:'https://example.com',mo:'https://m.example.com'};
+  const g={ads:[legacy],plChannel,ext:[]};
+  const fresh={...legacy,landing:{mo:'https://m.example.com/a?p=x%20y'}};
+  eq(RG.landing(g,fresh,'pc'),plChannel.pc);
+  eq(RG.landing(g,fresh,'mo'),'https://m.example.com/a?p=x%20y');
+  eq(RG.landing(g,{...fresh,landing:{pc:''}},'pc'),'');
+  ok(RG.parsedUrl('https://m.example.com/a?p=one%20two'));
+  ok(!RG.parsedUrl('https://m.example.com/a?p=one two') && !RG.parsedUrl('javascript:alert(1)'));
+  eq(RG.stitchUrl('https://','http://example.com?a=1%202'),'http://example.com?a=1%202');
+  eq(MK.myAd(g,fresh,{dev:'mo'}).url,plChannel.mo);
+  ok(!MK.checkAd(fresh,g).some(i=>i.level==='err'));
+  eq(JSON.stringify(legacy),before);
+});
+await test('파워링크 등록: 신규 소재/핀/키워드삽입 수량, 확장 링크와 일정 조건', () => {
+  const valid={plChannel:{site:'테스트',pc:'https://example.com'},ext:[],ads:[]};
+  const resp={...mkAd,type:'resp',titles:['테스트 보험','모바일 가입','보장 비교'],descs:[mkAd.descs[0],mkAd.descs[0]],pins:{titles:[3,1],descs:[2,1]}};
+  eq(MK.myAd(valid,resp,{combo:2}).titles,['모바일 가입','보장 비교','테스트 보험']);
+  const t='{키워드:보험} 테스트';
+  eq(RG.assetText(t,'치아보험',RG.title),'치아보험 테스트');
+  eq(RG.assetText(t,'가나다라마바사아자차카타파하가나다라',RG.title),'보험 테스트');
+  ok(RG.assetIssues('{키워드:}', 'title', '제목', RG.title, {}, true).some(x=>x.level==='err'));
+  ok(RG.assetIssues(t+t,'title','제목',RG.title,{},true).some(x=>x.msg.includes('1회')));
+  ok(RG.cap({ads:[1,2,3].map(i=>({id:i,type:'resp'}))},'resp').includes('3개'));
+  eq(Object.keys(RG.EXT).length,14);
+  eq(RG.EXT.adddesc.max,45);
+  const x={id:'xs',kind:'sublink',links:[1,2,3].map(i=>({name:'링크'+i,url:'https://example.com/'+i})),on:true};
+  eq(MK.checkExt(x,valid),[]);
+  x.links[0].url='';
+  ok(MK.checkExt(x,valid).some(i=>i.msg.includes('연결 URL')));
+  const s={...RG.emptySchedule(),mode:'custom',period:'custom',days:{1:{on:true,start:'10:00',end:'09:00'}},start:'2026-12-09',end:'2026-12-08'};
+  eq(RG.scheduleIssues(s).length,2);
+  ok(MK.checkExt({id:'c1',kind:'phone'},valid).some(i=>i.msg.includes('실제 계정 연동')));
+});
+await test('파워링크 등록: JSON 저장 왕복에서 새 값과 이전 이미지·태그를 함께 보존', async () => {
+  const doc={id:'test-mock-pl-register',type:'pl',name:'검증',groups:[{ id:'g',plChannel:{site:'테스트',pc:'https://example.com',mo:'https://m.example.com'}, ads:[{...mkAd,id:'a',tags:['보존'],favicon:im(80,80),landing:{mo:'https://m.example.com/e?x=1%202'},pins:{titles:[2]},review:{note:'로컬',requested:true},localDraft:true}],ext:[{id:'s',kind:'sublink',links:[{name:'링크',url:'https://example.com/p'}],schedule:{...RG.emptySchedule(),period:'custom',start:'2026-12-09',end:'2026-12-10'}}]}]};
+  eq((await post('/api/ad-mock',{doc},{Origin:'http://localhost:'+PORT})).status,200);
+  const reloaded=(await (await get('/api/ad-mock?id='+doc.id)).json()).doc;
+  eq(reloaded.groups,doc.groups);
 });
 await test('목업 브랜드검색: 옛 캠페인 템플릿 왕복 시 이미지·문구·알 수 없는 필드 보존', () => {
   const old = { brandName:'기존상호', mainType:'리스팅', ltitle:'기존 리스팅', mainImg:im(208,208), thumbs3:[{img:im(240,240), text:'폰'}], legal:'기존 고지', extra:{ x:1 } };

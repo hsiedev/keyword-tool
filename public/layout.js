@@ -186,7 +186,7 @@
   const LAZY_VIEWS = {
     terms: () => window.__TERMS ? undefined : loadScript('search-review-rules.js').then(() => loadScript('search-review.js')),
     copy: () => window.__COPY ? undefined : loadScript('copy-spec.js').then(() => loadScript('copy.js')),
-    mock: () => window.__MOCK ? undefined : loadScript('copy-spec.js').then(() => loadScript('admock.js')),
+    mock: () => window.__MOCK ? undefined : loadScript('copy-spec.js').then(() => loadScript('pl-mock-registration.js')).then(() => loadScript('admock.js')),
   };
   const ensureView = v => Object.hasOwn(LAZY_VIEWS, v) ? LAZY_VIEWS[v]() : undefined;
   let navTicket = 0;

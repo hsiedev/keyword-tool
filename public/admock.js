@@ -7,8 +7,8 @@ function safeUrl(u) { u = String(u || '').trim(); if (!/^(data:image\/|https?:\/
 // - 저장: 캠페인 하나 = 파일 하나 (data\ad-mock\)
 // - 모양은 실제 네이버 화면을 재서 맞춘 근사치예요 (2026-12 PC/모바일 실검색 + 공식 제작가이드)
 (function () {
-  const S = window.CopySpec;
-  if (!S) return;
+  const S = window.CopySpec, R = window.PLMockRegistration;
+  if (!S || !R) return;
   const uid = (p) => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   const RC = () => window.SETTINGS?.rules?.copy || {};
   const H = { list: [], cur: null, cache: new Map(), err: '', ready: null };
@@ -16,18 +16,7 @@ function safeUrl(u) { u = String(u || '').trim(); if (!/^(data:image\/|https?:\/
   const CH = { pl: '파워링크', bs: '브랜드검색' };
 
   // ---------------------------------------------------------------- 규격 (네이버 광고등록기준 · 2026-12)
-  const EXT = {
-    addtitle: { name: '추가제목', max: 15, limit: 15, note: '단일형에서만 노출 · 그룹당 15개' },
-    adddesc: { name: '추가설명', max: 0, limit: 4, note: '단일형에서만 노출 · 글자 수 상한 미확인' },
-    promo: { name: '홍보문구', max: 14, limit: 2, note: '말머리 + 14자 · 그룹당 2개' },
-    sublink: { name: '서브링크', max: 6, limit: 2, links: [3, 4], note: '링크 3~4개 · 이름 6자' },
-    imgsub: { name: '이미지형 서브링크', max: 6, limit: 2, links: [3, 4], note: '이름 6자 · 214×214px 기준으로 크롭' },
-    plimg: { name: '파워링크 이미지', limit: 2, note: '정사각형 · 이미지형 서브링크와 따로 노출' },
-    phone: { name: '전화번호', limit: 1, action: '전화하기', note: '모바일 · 등록된 전화번호 연결을 가정' },
-    reserve: { name: '네이버 예약', limit: 1, action: '예약하기', note: '모바일 · 네이버 예약 연동을 가정' },
-    calc: { name: '계산', limit: 2, action: '계산하기', note: '모바일 · 금융/보험, 가격 시뮬레이션 연결을 가정' },
-    talk: { name: '톡톡 상담', limit: 1, action: '톡톡 상담', note: 'PC·모바일 · 상담요청서 연동을 가정 (목업 1개)' },
-  };
+  const EXT = R.EXT;
   const T = (key, label, max, o = {}) => ({ key, t: 'text', label, max, min: o.min ?? 1, ...o });
   const I = (key, label, w, h, o = {}) => ({ key, t: 'img', label, w, h, mb: 10, types: ['image/jpeg', 'image/png'], ...o });
   const exactImage = (key, label, w, h, o = {}) => I(key, label, w, h, { exact: true, mb: 2, ...o });
@@ -126,7 +115,7 @@ function safeUrl(u) { u = String(u || '').trim(); if (!/^(data:image\/|https?:\/
 
   // ---------------------------------------------------------------- 데이터
   const newAd = (site = '') => ({ id: uid('a'), on: true, type: 'single', site, dispUrl: '', titles: [''], descs: [''], tags: ['', '', ''], favicon: null });
-  const newExt = (kind) => ({ id: uid('x'), on: true, kind, text: '', prefix: '없음', links: EXT[kind].links ? Array.from({ length: 3 }, () => ({ name: '', img: null })) : [], img: null });
+  const newExt = (kind) => ({ id: uid('x'), on: true, kind, text: '', prefix: '선택 안 함', position: 'all', schedule: R.emptySchedule(), links: EXT[kind].links ? Array.from({ length: EXT[kind].links[0] }, () => ({ name: '', url: '', img: null })) : [], img: null });
   const newGroup = (type, name, tpl = 'pc_light') => (type === 'pl' ? { id: uid('g'), name, on: true, keyword: '', ads: [], ext: [] } : { id: uid('g'), name, on: true, keyword: '', tpl, v: defaults(TPL[tpl].fields) });
   const newCampaign = (type, name) => ({ id: uid('m'), name, type, on: true, custom: true, pinned: false, createdAt: Date.now(), updatedAt: Date.now(), groups: [newGroup(type, '광고그룹 1')] });
   const D = () => H.cur;
@@ -153,9 +142,9 @@ function safeUrl(u) { u = String(u || '').trim(); if (!/^(data:image\/|https?:\/
           if (body.length > 22e6) throw new Error('이미지가 너무 많아요 (22MB 넘음). 이미지를 줄여 주세요');
           const { meta } = await api({ doc });
           H.list = [meta, ...H.list.filter(m => m.id !== doc.id)];
-          H.cache.set(doc.id, doc); H.err = '';
-        } catch (e) { H.err = '저장하지 못했어요: ' + e.message; }
-        drawSide();
+          H.cache.set(doc.id, doc); H.err = ''; return true;
+        } catch (e) { H.err = '저장하지 못했어요: ' + e.message; return false; }
+        finally { drawSide(); }
       });
       q.pending = current;
       current.finally(() => { if (!q.timer && q.pending === current) saveQueue.delete(doc.id); });
@@ -198,56 +187,71 @@ function safeUrl(u) { u = String(u || '').trim(); if (!/^(data:image\/|https?:\/
     return { brandNames: names.filter((x) => x && x.trim()), caution: S.words(rc.caution), superCheck: rc.superCheck !== false, superWords: S.words(rc.superWords || S.SUPER_DEFAULT) };
   }
   const noInfo = (a) => a.filter((i) => i.level !== 'info');
-  function checkAd(ad) {
-    const out = [];
-    const e = (level, msg) => out.push({ level, msg });
-    const ctx = cctx([ad.site]);
-    if (!ad.site.trim()) e('err', '사이트 이름 비어 있음'); else if (S.len(ad.site) > 10) e('err', `사이트 이름 ${S.len(ad.site)}자 (최대 10자)`);
-    if (!String(ad.dispUrl || '').trim()) e('warn', '표시 URL 비어 있음');
-    const ts = ad.type === 'single' ? ad.titles.slice(0, 1) : ad.titles;
-    const ds = ad.type === 'single' ? ad.descs.slice(0, 1) : ad.descs;
-    if (ad.type === 'resp') {
-      const nT = ts.filter((t) => t.trim()).length, nD = ds.filter((t) => t.trim()).length;
-      if (nT < 3 || nT > 15) e('err', `반응형 제목 ${nT}개 (3~15개)`);
-      if (nD < 2 || nD > 4) e('err', `반응형 설명 ${nD}개 (2~4개)`);
+  const localBadge = (iss) => {
+    const [cls, label] = iss.some(i => i.level === 'err') ? ['bad','입력 미충족'] : iss.length ? ['mix','확인 필요'] : ['ok','입력 충족'];
+    return `<span class="mk-v ${cls}" title="${e2(iss.map(i=>i.msg).join('\n'))}">${label}${iss.length ? ` ${iss.length}` : ''}</span>`;
+  };
+  const localIssues = (iss) => iss.length ? issList(iss) : '<span class="muted">로컬 입력 검사 충족 · 심사 결과 아님</span>';
+  function checkAd(ad, g) {
+    const out = [], p = R.profile(g,ad);
+    const push = (level,msg) => out.push({level,msg});
+    const ctx = cctx();
+    if (!p.site.trim()) push('err','광고그룹 사이트 이름이 비어 있어요');
+    else if (S.len(p.site)>10) push('err',`사이트 이름 ${S.len(p.site)}자 (최대 10자)`);
+    for (const [dev,label] of Object.entries(R.DEV)) {
+      const shown = R.parsedUrl(p[dev]) || (!p.group && !p[dev].includes('://') ? R.parsedUrl(p[dev] ? 'https://'+p[dev] : '') : null);
+      const to = R.parsedUrl(R.landing(g,ad,dev));
+      if (!shown) push('err',`표시 URL (${label}): 광고그룹 비즈채널 주소를 확인하세요`);
+      if (!to) push('err',`연결 URL (${label}): http/https 주소를 입력하세요 (공백 없음)`);
+      if (shown && to) {
+        const from = shown.hostname.replace(/^www\./i,''), dest = to.hostname.replace(/^www\./i,'');
+        if (dest !== from && !dest.endsWith('.'+from) && !from.endsWith('.'+dest)) push('warn',`연결 URL (${label}): 표시 URL과 호스트가 달라요. 네이버애즈의 등록 가능 여부를 확인하세요`);
+      }
     }
-    ts.forEach((t, i) => out.push(...noInfo(S.checkText(t, { key: 't', label: `제목${ts.length > 1 ? ' ' + (i + 1) : ''}`, min: ad.type === 'resp' && i >= 3 ? 0 : 1, max: 15 }, ctx))));
-    ds.forEach((t, i) => out.push(...noInfo(S.checkText(t, { key: 'd', label: `설명${ds.length > 1 ? ' ' + (i + 1) : ''}`, min: ad.type === 'resp' && i >= 2 && !t.trim() ? 0 : 20, max: 45 }, ctx))));
-    if (ad.site.trim() && !ts.some((t) => S.norm(t).includes(S.norm(ad.site)))) e('warn', '제목에 업체·사이트 이름이 없어요 (파워링크 제목은 필수)');
-    const tags = ad.tags.map((t) => t.trim()).filter(Boolean);
-    if (tags.length) {
-      if (tags.length !== 3) e('warn', `태그 ${tags.length}개 (새 소재 화면은 3개 필수)`);
-      tags.forEach((t) => { if (S.len(t) < 3 || S.len(t) > 6) e('err', `태그 '${t}' ${S.len(t)}자 (3~6자)`); });
-      if (new Set(tags).size !== tags.length) e('err', '태그가 겹쳐요');
+    const resp=ad.type==='resp', titles=(ad.titles||[]).slice(0,resp?undefined:1), descs=(ad.descs||[]).slice(0,resp?undefined:1);
+    for (const [values,limit,min,spec,key,label] of [[titles,15,resp?3:1,R.title,'title','제목'],[descs,4,resp?2:1,R.desc,'desc','설명']]) {
+      if (resp && values.filter(v=>String(v ?? '').trim()).length>limit) push('err',`${label}은 최대 ${limit}개예요`);
+      for(let i=0;i<Math.max(values.length,min);i++) out.push(...R.assetIssues(values[i],key,resp?`${label} ${i+1}`:label,spec,ctx,i<min));
     }
+    if(p.site.trim() && titles.some(t=>String(t||'').trim()) && !titles.some(t=>S.norm(R.fallback(t)).includes(S.norm(p.site)))) push('warn','제목에 업체·사이트 이름이 있는지 확인하세요');
+    const limit = R.cap(g,ad.type,ad.id);
+    if (limit) out.push({level:'err',msg:limit,blocksDraft:!g?.ads?.some(a=>a.id===ad.id&&a.type===ad.type)});
     return out;
   }
   function checkExt(x, g) {
-    const out = [], sp = EXT[x.kind];
+    const out = [], sp = EXT[x.kind], add = (level,msg) => out.push({level,msg});
     if (!sp) return out;
     const ctx = cctx();
-    if (x.kind === 'addtitle' || x.kind === 'promo') out.push(...noInfo(S.checkText(x.text, { key: 't', label: sp.name, min: 1, max: sp.max }, ctx)));
-    if (x.kind === 'adddesc') out.push(...noInfo(S.checkText(x.text, { key: 't', label: sp.name, min: 1, max: 999 }, ctx)));
+    if (sp.max && !sp.links) out.push(...noInfo(S.checkText(x.text, { key:'t',label:sp.name,min:1,max:sp.max }, ctx)));
+    const url = (raw,label) => { if(!R.parsedUrl(raw)) add('err',`${label}: http/https 주소를 입력하세요 (공백 없음)`); };
+    const image = (im,label,min) => {
+      if (!im?.src) return add('err',`${label}: 이미지 없음`);
+      if (im.w>2000 || im.h>2000) add('err',`${label}: 2000×2000px 초과`);
+      if (min && im.w && im.h && (im.w<min || im.h<min)) add('err',`${label}: ${min}×${min}px 이상이어야 해요`);
+      if (im.w && im.h && im.w!==im.h) add('warn',`${label}: 정사각형이 아니어서 미리보기에서 중앙을 잘라 보여줘요`);
+      if (im.bytes>5*1024*1024) add('err',`${label}: 이미지 5MB 초과`);
+      if (im.mime && !/^image\/(?:bmp|x-ms-bmp|jpeg|jpg|png)$/i.test(im.mime)) add('err',`${label}: BMP, JPG, JPEG, PNG만 가능해요`);
+    };
     if (sp.links) {
-      const links = x.links || [], n = links.length;
-      if (n < sp.links[0] || n > sp.links[1]) out.push({ level: 'err', msg: `${sp.name}: 링크 ${n}개 (${sp.links[0]}~${sp.links[1]}개)` });
-      links.forEach((l, i) => {
-        out.push(...noInfo(S.checkText(l.name, { key: 'n', label: `${sp.name} ${i + 1}`, min: 1, max: sp.max }, ctx)));
-        if (x.kind === 'imgsub') checkImage(l.img, { w: 214, h: 214, ratio: true }, `${sp.name} ${i + 1}`, out);
+      const links=x.links||[], n=links.length;
+      if(n<sp.links[0]||n>sp.links[1]) add('err',`${sp.name}: 링크 ${n}개 (${sp.links[0]}~${sp.links[1]}개)`);
+      links.forEach((l,i) => {
+        const label=`${sp.name} ${i+1}`;
+        out.push(...noInfo(S.checkText(l.name,{key:'n',label:label+' 링크이름',min:1,max:sp.max},ctx)));
+        url(l.url,label+' 연결 URL');
+        if(x.kind==='imgsub') image(l.img,label,214);
       });
-      if (x.kind === 'imgsub') {
-        const names = links.map(l => S.norm(l.name)).filter(Boolean), imgs = links.map(l => l.img?.src).filter(Boolean);
-        if (new Set(names).size !== names.length) out.push({ level: 'err', msg: '이미지형 서브링크의 이름이 겹쳐요' });
-        if (new Set(imgs).size !== imgs.length) out.push({ level: 'warn', msg: '이미지형 서브링크의 이미지가 겹쳐요' });
+      if(x.kind==='imgsub') {
+        const names=links.map(l=>S.norm(l.name)).filter(Boolean), imgs=links.map(l=>l.img?.src).filter(Boolean);
+        if(new Set(names).size!==names.length)add('err','이미지형 서브링크의 이름이 겹쳐요');
+        if(new Set(imgs).size!==imgs.length)add('warn','이미지형 서브링크의 이미지가 겹쳐요');
       }
     }
-    if (x.kind === 'plimg') {
-      if (!x.img?.src) out.push({ level: 'warn', msg: '파워링크 이미지: 이미지 없음' });
-      else if (x.img.w && x.img.h && x.img.w !== x.img.h) out.push({ level: 'warn', msg: '파워링크 이미지: 정사각형이 아니어서 미리보기에서 중앙을 잘라 보여줘요' });
-    }
-    const same = g.ext.filter(y => y.kind === x.kind);
-    if (same.length > sp.limit && same.indexOf(x) >= sp.limit) out.push({ level: 'err', msg: `${sp.name}는 목업에서 그룹당 ${sp.limit}개까지` });
-    return out;
+    if(x.kind==='plimg')image(x.img,sp.name,0);
+    if(sp.url)url(x.url,sp.name+' URL');
+    if(sp.connected)add('err',`${sp.name}: 실제 계정 연동 확인이 필요해 초안으로만 저장할 수 있어요`);
+    if((g.ext||[]).filter(y=>y.kind===x.kind&&y.id!==x.id).length>=sp.limit)out.push({level:'err',msg:`${sp.name}: 광고그룹당 최대 ${sp.limit}개예요`,blocksDraft:!g.ext.some(y=>y.id===x.id)});
+    return [...out,...R.scheduleIssues(x.schedule)];
   }
   function checkImage(im, f, label, out) {
     const issue = (level, msg) => out.push({ level, msg: `${label}: ${msg}` });
@@ -293,7 +297,8 @@ function safeUrl(u) { u = String(u || '').trim(); if (!/^(data:image\/|https?:\/
   }
   function groupIssues(g) {
     if (D().type === 'bs') return checkBS(g);
-    return [...g.ads.filter((a) => a.on).flatMap(checkAd), ...g.ext.filter((x) => x.on).flatMap((x) => checkExt(x, g))];
+    const ads=g.ads.filter(a=>a.on);
+    return [...(ads.length ? ads.flatMap(a=>checkAd(a,g)) : [{level:'warn',msg:'미리볼 켜진 소재가 없어요'}]), ...g.ext.filter(x=>x.on).flatMap(x=>checkExt(x,g))];
   }
   const verdict = (iss) => (iss.some((i) => i.level === 'err') ? ['bad', '보류 예상'] : iss.some((i) => i.level === 'warn') ? ['mix', '확인 필요'] : ['ok', '통과 예상']);
   const badge = (iss) => { const [c, t] = verdict(iss); return `<span class="mk-v ${c}" title="${esc(iss.map((i) => i.msg).join('\n') || '규격·표현 검사 통과')}">${t}${iss.length ? ` ${iss.length}` : ''}</span>`; };
@@ -651,14 +656,18 @@ function safeUrl(u) { u = String(u || '').trim(); if (!/^(data:image\/|https?:\/
     const get = (k, i = combo) => cycle(on(k), i);
     const r = rnd(combo + 1);
     let titles, desc;
+    const profile = R.profile(g,ad), apply = (v,spec) => R.assetText(v,g.keyword,spec);
+    const reorder = a => combo ? shuffle(a,r) : a;
     if (ad.type === 'resp') {
-      const ts = ad.titles.filter(t => t.trim()), ds = ad.descs.filter(t => t.trim());
-      titles = (combo ? shuffle(ts, r) : ts).slice(0, 3);
-      desc = (combo ? shuffle(ds, r) : ds).slice(0, 2).join(' ');
+      titles=R.pickAssets(ad.titles,ad.pins?.titles,3,reorder).map(t=>apply(t,R.title));
+      desc=R.pickAssets(ad.descs,ad.pins?.descs,2,reorder).map(t=>apply(t,R.desc)).join(' ');
     } else {
-      const at = get('addtitle'), adx = get('adddesc');
-      titles = [ad.titles[0] || '', ...(at ? [at.text] : [])];
-      desc = [ad.descs[0], adx?.text].filter(Boolean).join(' ');
+      const pool=on('addtitle'), first=cycle(pool.filter(x=>x.position==='p1'),combo), second=cycle(pool.filter(x=>x.position==='p2'),combo);
+      const flexible=pool.filter(x=>!x.position||x.position==='all');
+      const extensions=[first,second];const add=cycle(flexible,combo);
+      if(add && !extensions.every(Boolean))extensions[extensions.findIndex(x=>!x)]=add;
+      titles=[apply(ad.titles?.[0],R.title),...extensions.filter(Boolean).map(x=>x.text)];
+      desc=[apply(ad.descs?.[0],R.desc),get('adddesc')?.text].filter(Boolean).join(' ');
     }
     const promo = get('promo'), sl = get('sublink');
     // 함께 노출될 수 없는 두 이미지 유형은 번갈아 확인할 수 있게 해요.
@@ -666,8 +675,8 @@ function safeUrl(u) { u = String(u || '').trim(); if (!/^(data:image\/|https?:\/
     const image = media?.kind === 'plimg' ? media.img?.src || '' : null;
     const isubs = media?.kind === 'imgsub' ? media.links.map(l => ({ name: l.name, img: l.img?.src })) : null;
     const actions = (dev === 'mo' ? (image != null ? ['reserve', 'talk'] : ['phone', 'reserve', 'calc', 'talk']) : ['talk']).flatMap(k => get(k) ? [{ kind: k, label: EXT[k].action }] : []);
-    return { site: ad.site, url: ad.dispUrl, fav: ad.favicon?.src, titles, desc, mine: true,
-      promo: promo ? { prefix: promo.prefix && promo.prefix !== '없음' ? promo.prefix : '', text: promo.text } : null,
+    return { site: profile.site, url: profile[dev], fav: ad.favicon?.src, titles, desc, mine: true,
+      promo: promo ? { prefix: promo.prefix && !['없음','선택 안 함'].includes(promo.prefix) ? promo.prefix : '', text: promo.text } : null,
       sublinks: sl?.links.map(l => l.name) || [], isubs, image, actions };
   }
   const compAd = (a) => ({ site: a.site, url: a.url, titles: a.titles, desc: a.desc, promo: a.promo, sublinks: a.sublinks, isubs: null, image: null });
@@ -773,7 +782,6 @@ function safeUrl(u) { u = String(u || '').trim(); if (!/^(data:image\/|https?:\/
   async function createCampaign(type, title) {
     const d = newCampaign(type, window.WorkTitle.resolve(title));
     H.cur = d; M.group = d.groups[0].id; M.tab = type === 'pl' ? 'ads' : 'bs'; M.edit = null;
-    if (type === 'pl') { const ad = newAd(); d.groups[0].ads.push(ad); M.edit = ad.id; }
     await save(true, d);
     draw();
   }
@@ -822,16 +830,16 @@ ${window.WorkTitle.field('mkTitle')}
     body.innerHTML = `<div class="mk-crumb"><b>캠페인</b></div>
       <div class="mk-head"><span class="mk-type ${d.type} lg">${CH[d.type]}</span><input class="mk-name" id="mkCName" value="${e2(d.name)}" maxlength="60"><label class="mk-tg"><input type="checkbox" id="mkCOn" ${d.on ? 'checked' : ''}><span>${d.on ? 'ON' : 'OFF'}</span></label><span class="cp-sp"></span><button class="btn sm" data-c="dup">캠페인 복제</button><button class="btn sm" data-c="del">삭제</button></div>
       <div class="card"><h3>광고그룹 <button class="btn sm pri" id="mkAddG">+ 새 광고그룹</button></h3>
-      <div class="tbl-wrap"><table class="mk-tbl"><thead><tr><th>ON</th><th>광고그룹</th><th>미리보기 키워드</th><th>${d.type === 'pl' ? '소재' : '템플릿'}</th><th>${d.type === 'pl' ? '확장 소재' : '서브 콘텐츠'}</th><th>검수 예상</th><th></th></tr></thead><tbody>
+      <div class="tbl-wrap"><table class="mk-tbl"><thead><tr><th>ON</th><th>광고그룹</th><th>미리보기 키워드</th><th>${d.type === 'pl' ? '소재' : '템플릿'}</th><th>${d.type === 'pl' ? '확장 소재' : '서브 콘텐츠'}</th><th>${d.type === 'pl' ? '로컬 입력 검사' : '검수 예상'}</th><th></th></tr></thead><tbody>
       ${d.groups.map((g) => `<tr data-g="${g.id}"><td><input type="checkbox" data-gon ${g.on ? 'checked' : ''}></td><td><a href="#" class="mk-a" data-open>${e2(g.name)}</a></td><td>${e2(g.keyword || '-')}</td>
         <td>${d.type === 'pl' ? `${g.ads.length}개${g.ads.some((a) => a.type === 'resp') ? ' (반응형 포함)' : ''}` : e2(TPL[g.tpl].name)}</td>
-        <td>${d.type === 'pl' ? (g.ext.length ? [...new Set(g.ext.map((x) => EXT[x.kind].name))].map(e2).join(', ') : '-') : e2(g.v.subType || '-')}</td>
-        <td>${badge(groupIssues(g))}</td><td class="mk-ra"><button class="btn sm" data-open>열기</button><button class="btn sm" data-gdup>복제</button><button class="btn sm" data-gdel>삭제</button></td></tr>`).join('')}
+        <td>${d.type === 'pl' ? (g.ext.length ? [...new Set(g.ext.map((x) => (EXT[x.kind]?.name || x.kind)))].map(e2).join(', ') : '-') : e2(g.v.subType || '-')}</td>
+        <td>${(d.type === 'pl' ? localBadge : badge)(groupIssues(g))}</td><td class="mk-ra"><button class="btn sm" data-open>열기</button><button class="btn sm" data-gdup>복제</button><button class="btn sm" data-gdel>삭제</button></td></tr>`).join('')}
       </tbody></table></div></div>`;
     $('#mkCName').onchange = (e) => { d.name = e.target.value.trim() || d.name; d.custom = true; save(); drawSide(); };
     $('#mkCOn').onchange = (e) => { d.on = e.target.checked; save(); draw(); };
     $$('[data-c]', body).forEach((b) => (b.onclick = () => campAction(b.dataset.c, d.id)));
-    $('#mkAddG').onclick = () => { const g = newGroup(d.type, `광고그룹 ${d.groups.length + 1}`); if (d.type === 'pl') g.ads.push(newAd(d.groups[0]?.ads[0]?.site || '')); d.groups.push(g); save(); M.group = g.id; M.tab = d.type === 'pl' ? 'ads' : 'bs'; M.edit = d.type === 'pl' ? g.ads[0].id : null; draw(); };
+    $('#mkAddG').onclick = () => { const g = newGroup(d.type, `광고그룹 ${d.groups.length + 1}`); d.groups.push(g); save(); M.group = g.id; M.tab = d.type === 'pl' ? 'ads' : 'bs'; M.edit = d.type === 'pl' ? g.ads[0].id : null; draw(); };
     $$('tr[data-g]', body).forEach((tr) => {
       const g = d.groups.find((x) => x.id === tr.dataset.g);
       $$('[data-open]', tr).forEach((a) => (a.onclick = (e) => { e.preventDefault(); M.group = g.id; M.tab = d.type === 'pl' ? 'ads' : 'bs'; M.edit = null; draw(); }));
@@ -840,12 +848,34 @@ ${window.WorkTitle.field('mkTitle')}
       tr.querySelector('[data-gdel]').onclick = async () => { if (!await uiConfirm(`'${g.name}' 광고그룹을 삭제할까요?`)) return; d.groups = d.groups.filter((x) => x !== g); save(); draw(); };
     });
   }
+  function channelForm(g) {
+    const p=R.profile(g);
+    return `<details class="card mk-pl-channel" ${(!p.group&&!g.ads.length)?'open':''}><summary>광고그룹 정보 · 비즈채널 ${p.site?`<span class="muted">${e2(p.site)}</span>`:''}</summary>
+      <div class="mk-channel-fields">
+        <label class="mk-f">사이트 이름 <input class="inp" id="mkChSite" maxlength="10" value="${e2(p.site)}"></label>
+        <label class="mk-f">사이트 URL (PC) <input class="inp" id="mkChPc" inputmode="url" maxlength="4096" value="${e2(p.pc)}" placeholder="https://"></label>
+        <label class="mk-f">사이트 URL (모바일) <input class="inp" id="mkChMo" inputmode="url" maxlength="4096" value="${e2(g.plChannel?.mo||'')}" placeholder="비우면 PC와 같음"></label>
+      </div><div class="mk-tools"><button type="button" class="btn sm" id="mkChSave">비즈채널 로컬 저장</button><span class="muted" id="mkChStatus" role="status">소재의 사이트 이름·표시 URL·기본 연결 URL에 사용해요. 실제 비즈채널은 바뀌지 않아요.</span></div></details>`;
+  }
+  function bindChannel(g) {
+    if(!$('#mkChSave'))return;
+    $('#mkChSave').onclick=async()=>{
+      const site=$('#mkChSite').value.trim(), pc=$('#mkChPc').value, mo=$('#mkChMo').value, b=$('#mkChSave'), note=$('#mkChStatus');
+      if(!site||S.len(site)>10){note.textContent='사이트 이름을 1~10자로 입력하세요.';return;}
+      if(!R.parsedUrl(pc)||(mo&&!R.parsedUrl(mo))){note.textContent='사이트 URL은 http:// 또는 https://부터 입력하세요. 공백은 허용하지 않아요.';return;}
+      const prev=g.plChannel;g.plChannel={site,pc,mo}; b.disabled=true;
+      if(!await save(true)){g.plChannel=prev;b.disabled=false;note.textContent='로컬 저장에 실패했어요. 다시 확인해 주세요.';return;}
+      draw(); $('.mk-pl-channel').open=true; $('#mkChStatus').textContent='로컬 비즈채널에 저장했어요.';
+    };
+  }
+
   function drawGroup(body, d, g) {
     const tabs = d.type === 'pl' ? [['ads', `소재 ${g.ads.length}`], ['ext', `확장 소재 ${g.ext.length}`], ['pv', '미리보기']] : [['bs', '소재'], ['pv', '미리보기']];
     if (!tabs.some(([k]) => k === M.tab)) M.tab = tabs[0][0];
     body.innerHTML = `<div class="mk-crumb"><a href="#" id="mkBack">${e2(d.name)}</a> › <b>${e2(g.name)}</b></div>
       <div class="mk-head"><span class="mk-type ${d.type} lg">${CH[d.type]}</span><input class="mk-name" id="mkGName" value="${e2(g.name)}" maxlength="60"><label class="mk-tg"><input type="checkbox" id="mkGOn" ${g.on ? 'checked' : ''}><span>${g.on ? 'ON' : 'OFF'}</span></label>
-        <label class="mk-kw">미리보기 키워드 <input class="hsel" id="mkKw" value="${e2(g.keyword)}" placeholder="예: 운전자보험" maxlength="40"></label><span class="cp-sp"></span>${badge(groupIssues(g))}</div>
+        <label class="mk-kw">미리보기 키워드 <input class="hsel" id="mkKw" value="${e2(g.keyword)}" placeholder="예: 운전자보험" maxlength="40"></label><span class="cp-sp"></span>${(d.type === 'pl' ? localBadge : badge)(groupIssues(g))}</div>
+       ${d.type === 'pl' ? channelForm(g) : ''}
       <div class="seg mk-tabs">${tabs.map(([k, t]) => `<button data-tab="${k}" class="${M.tab === k ? 'on' : ''}">${t}</button>`).join('')}</div>
       <div id="mkTab"></div>`;
     $('#mkBack').onclick = (e) => { e.preventDefault(); M.group = null; draw(); };
@@ -853,6 +883,7 @@ ${window.WorkTitle.field('mkTitle')}
     $('#mkGOn').onchange = (e) => { g.on = e.target.checked; save(); draw(); };
     $('#mkKw').onchange = (e) => { g.keyword = e.target.value.trim(); save(); drawTab(); };
     $$('[data-tab]', body).forEach((b) => (b.onclick = () => { M.tab = b.dataset.tab; draw(); }));
+    if(d.type === 'pl') bindChannel(g);
     drawTab();
   }
   function drawTab() {
@@ -864,83 +895,59 @@ ${window.WorkTitle.field('mkTitle')}
     if (M.tab === 'bs') return drawBS(box, g);
     return drawPreview(box, g);
   }
-  function refreshHeadBadge() { const g = G(); const b = $('.mk-head .mk-v'); if (b && g) b.outerHTML = badge(groupIssues(g)); }
+  function refreshHeadBadge() { const g = G(); const b = $('.mk-head .mk-v'); if (b && g) b.outerHTML = (D()?.type==='pl' ? localBadge : badge)(groupIssues(g)); }
 
   // ---------------------------------------------------------------- 파워링크 소재
-  function drawAds(box, g) {
-    box.innerHTML = `<div class="mk-tools"><button class="btn sm pri" id="mkNewAd">+ 새 소재</button><button class="btn sm" id="mkMerge" title="체크한 단일형 소재의 제목·설명을 모아 반응형 소재 하나로 만들어요">선택한 소재로 반응형 만들기</button><span class="muted">소재를 고치면 바로 저장돼요</span></div>
-      <div class="tbl-wrap"><table class="mk-tbl"><thead><tr><th></th><th>ON</th><th>유형</th><th>소재</th><th>검수 예상</th><th></th></tr></thead><tbody>
-      ${g.ads.map((a) => `<tr data-ad="${a.id}" class="${M.edit === a.id ? 'sel' : ''}"><td><input type="checkbox" data-sel ${M.sel.has(a.id) ? 'checked' : ''}></td><td><input type="checkbox" data-on ${a.on ? 'checked' : ''}></td><td>${a.type === 'resp' ? '반응형' : '단일형'}</td>
-        <td class="mk-sum"><b>${e2(a.site || '(사이트 이름)')}</b> <span class="mk-blue">${e2(a.titles.filter(Boolean).join(' · ') || '(제목)')}</span><div class="muted">${e2(a.descs.filter(Boolean).join(' / ') || '(설명)')}</div></td>
-        <td>${badge(checkAd(a))}</td><td class="mk-ra"><button class="btn sm" data-edit>${M.edit === a.id ? '편집 닫기' : '수정'}</button><button class="btn sm" data-dup>복제</button><button class="btn sm" data-del>삭제</button></td></tr>`).join('') || '<tr><td colspan="6" class="muted" style="padding:14px">소재가 없어요. [+ 새 소재]로 만들어 보세요.</td></tr>'}
-      </tbody></table></div><div id="mkEdit"></div>`;
-    $('#mkNewAd').onclick = () => { const a = newAd(g.ads[0]?.site || ''); a.dispUrl = g.ads[0]?.dispUrl || ''; g.ads.push(a); M.edit = a.id; save(); drawTab(); };
-    $('#mkMerge').onclick = () => {
-      const picked = g.ads.filter((a) => M.sel.has(a.id));
-      if (picked.length < 2) return toast('합칠 소재를 2개 이상 체크해 주세요', 'info');
-      const ts = [...new Set(picked.flatMap((a) => a.titles).filter((t) => t.trim()))].slice(0, 15);
-      const ds = [...new Set(picked.flatMap((a) => a.descs).filter((t) => t.trim()))].slice(0, 4);
-      const a = { ...newAd(picked[0].site), type: 'resp', dispUrl: picked[0].dispUrl, titles: ts, descs: ds, favicon: picked[0].favicon };
-      g.ads.push(a); M.edit = a.id; M.sel = new Set(); save(); drawTab();
-      toast(`반응형 소재를 만들었어요 (제목 ${ts.length}개 · 설명 ${ds.length}개)`, 'ok');
+  async function commitPL(g, listKey, item) {
+    const d=D();
+    if(!d?.groups.includes(g)) return false;
+    const prior=g[listKey], at=prior.findIndex(o=>o.id===item.id);
+    g[listKey]=at<0 ? [...prior,item] : prior.map((o,i)=>i===at?item:o);
+    if(!(await save(true,d))) {g[listKey]=prior;return false;}
+    if(G()===g) {drawTab();refreshHeadBadge();}
+    return true;
+  }
+  function openPL(g,a) {
+    const p=R.profile(g), canResp=!R.cap(g,'resp');
+    const draft=a || {...newAd(p.site),type:canResp?'resp':'single',dispUrl:p.pc};
+    const dlg=R.openCreative({ draft, group:g, existing:g.ads.filter(old=>old.id!==draft.id),
+      validate:o=>checkAd(o,g), format:localIssues, commit:async o=>{
+        if(R.cap(g,o.type,o.id) && !g.ads.some(old=>old.id===o.id && old.type===o.type))return false;
+        return commitPL(g,'ads',o);
+      }, preview:(o,dev,combo)=>{
+        const ad=myAd(g,o,{dev,combo,baseOnly:true});
+        return `<div class="nvm mini${dev==='mo'?' mo':''}"><div class="pl-section">${plItem({...ad,mine:false},g.keyword,dev)}</div></div>`;
+      } });
+    return dlg;
+  }
+  function drawAds(box,g) {
+    const capped = !!R.cap(g,'resp') && !!R.cap(g,'single');
+    box.innerHTML=`<div class="mk-tools"><button class="btn sm pri" id="mkNewAd" ${capped?'disabled':''}>+ 새 소재</button><button class="btn sm" id="mkMerge" ${R.cap(g,'resp')?'disabled':''}>선택한 소재로 반응형 만들기</button><span class="muted">단일형 ${g.ads.filter(a=>a.type==='single').length}/5 · 반응형 ${g.ads.filter(a=>a.type==='resp').length}/3 · 최대 8개</span></div>
+    <div class="tbl-wrap"><table class="mk-tbl"><thead><tr><th></th><th>ON</th><th>소재</th><th>소재 유형</th><th>로컬 입력 검사</th><th></th></tr></thead><tbody>
+    ${g.ads.map(a=>{const p=R.profile(g,a);return `<tr data-ad="${e2(a.id)}"><td><input type="checkbox" aria-label="소재 선택" data-sel ${M.sel.has(a.id)?'checked':''}></td><td><input type="checkbox" aria-label="목업에 표시" data-on ${a.on?'checked':''}></td>
+    <td class="mk-sum"><b>${e2(p.site||'(사이트 이름)')}</b> <span class="mk-blue">${e2((a.titles||[]).slice(0,a.type==='single'?1:15).filter(Boolean).join(' · ')||'(제목)')}</span><div class="muted">${e2((a.descs||[]).slice(0,a.type==='single'?1:4).filter(Boolean).join(' / ')||'(설명)')}</div>${a.localDraft?'<span class="muted">초안</span>':''}</td>
+    <td>${a.type==='resp'?'반응형':'단일형'}</td><td>${localBadge(checkAd(a,g))}</td><td class="mk-ra"><button class="btn sm" data-edit>수정</button><button class="btn sm" data-dup ${R.cap(g,a.type)?'disabled':''}>복제</button><button class="btn sm" data-del>삭제</button></td></tr>`;}).join('')||'<tr><td colspan="6" class="muted" style="padding:14px">소재가 없어요. [+ 새 소재]로 만들어 보세요.</td></tr>'}</tbody></table></div>`;
+    $('#mkNewAd').onclick=()=>openPL(g);
+    $('#mkMerge').onclick=()=>{
+      const picked=g.ads.filter(a=>M.sel.has(a.id));
+      if(picked.length<2)return toast('합칠 소재를 2개 이상 체크해 주세요','info');
+      if(R.cap(g,'resp'))return toast(R.cap(g,'resp'),'info');
+      const first=picked[0], draft={...newAd(first.site),type:'resp',dispUrl:first.dispUrl,localDraft:true,
+        titles:[...new Set(picked.flatMap(a=>a.titles||[]).filter(t=>String(t||'').trim()))].slice(0,15),
+        descs:[...new Set(picked.flatMap(a=>a.descs||[]).filter(t=>String(t||'').trim()))].slice(0,4)};
+      for(const dev of ['pc','mo']) {const l=R.landing(g,first,dev);if(l && picked.every(a=>R.landing(g,a,dev)===l))(draft.landing ||= {})[dev]=l;}
+      openPL(g,draft);
     };
-    $$('tr[data-ad]', box).forEach((tr) => {
-      const a = g.ads.find((x) => x.id === tr.dataset.ad);
-      tr.querySelector('[data-sel]').onchange = (e) => (e.target.checked ? M.sel.add(a.id) : M.sel.delete(a.id));
-      tr.querySelector('[data-on]').onchange = (e) => { a.on = e.target.checked; save(); };
-      tr.querySelector('[data-edit]').onclick = () => { M.edit = M.edit === a.id ? null : a.id; drawTab(); };
-      tr.querySelector('[data-dup]').onclick = () => { const c = JSON.parse(JSON.stringify(a)); c.id = uid('a'); g.ads.push(c); save(); drawTab(); };
-      tr.querySelector('[data-del]').onclick = async () => { if (!await uiConfirm('이 소재를 삭제할까요?')) return; g.ads = g.ads.filter((x) => x !== a); if (M.edit === a.id) M.edit = null; save(); drawTab(); };
+    $$('tr[data-ad]',box).forEach(tr=>{
+      const a=g.ads.find(x=>x.id===tr.dataset.ad);
+      tr.querySelector('[data-sel]').onchange=e=>e.target.checked?M.sel.add(a.id):M.sel.delete(a.id);
+      tr.querySelector('[data-on]').onchange=e=>{a.on=e.target.checked;save();refreshHeadBadge();};
+      tr.querySelector('[data-edit]').onclick=()=>openPL(g,a);
+      tr.querySelector('[data-dup]').onclick=()=>{if(!R.cap(g,a.type))openPL(g,{...JSON.parse(JSON.stringify(a)),id:uid('a')});};
+      tr.querySelector('[data-del]').onclick=async()=>{if(!await uiConfirm('이 로컬 목업 소재를 삭제할까요?'))return;g.ads=g.ads.filter(x=>x!==a);M.sel.delete(a.id);save();drawTab();refreshHeadBadge();};
     });
-    const a = g.ads.find((x) => x.id === M.edit);
-    if (a) drawAdEditor($('#mkEdit'), g, a);
   }
   const cnt = (s, max, min = 0) => { const n = S.len(s); return `<span class="cp-n ${n > max || (n && n < min) ? 'bad' : 'ok'}">${n}/${max}</span>`; };
-  function drawAdEditor(box, g, a) {
-    const resp = a.type === 'resp';
-    const ts = resp ? a.titles : a.titles.slice(0, 1);
-    const ds = resp ? a.descs : a.descs.slice(0, 1);
-    box.innerHTML = `<div class="mk-edit"><div class="mk-form card">
-      <h3>소재 ${resp ? '(반응형)' : '(단일형)'} <span class="seg"><button data-type="single" class="${resp ? '' : 'on'}">단일형</button><button data-type="resp" class="${resp ? 'on' : ''}">반응형</button></span></h3>
-      <div class="muted" style="margin:-4px 0 8px">${resp ? '제목 3~15개 · 설명 2~4개를 넣으면 네이버가 최대 제목 3개 · 설명 2개를 골라 보여줘요. 추가제목·추가설명 확장소재는 반응형에선 안 보여요.' : '제목 1개 · 설명 1개. 추가제목·추가설명 확장소재가 같이 보일 수 있어요.'}</div>
-      <label class="mk-f"><span>사이트 이름</span><input class="inp" data-f="site" value="${e2(a.site)}" maxlength="30" placeholder="예: ○○다이렉트">${cnt(a.site, 10)}</label>
-      <label class="mk-f"><span>표시 URL</span><input class="inp" data-f="dispUrl" value="${e2(a.dispUrl)}" maxlength="80" placeholder="예: direct.example.com"></label>
-      <div class="mk-sub">제목 <span class="muted">1~15자 · 업체·사이트 이름 필수</span></div>
-      ${ts.map((t, i) => `<div class="mk-f row"><input class="inp" data-t="${i}" value="${e2(t)}" maxlength="40" placeholder="제목 ${i + 1}">${cnt(t, 15)}${resp && ts.length > 1 ? `<button class="btn sm" data-tdel="${i}">×</button>` : ''}</div>`).join('')}
-      ${resp && ts.length < 15 ? '<button class="btn sm" id="mkTAdd">+ 제목</button>' : ''}
-      <div class="mk-sub">설명 <span class="muted">20~45자</span></div>
-      ${ds.map((t, i) => `<div class="mk-f row"><input class="inp" data-d="${i}" value="${e2(t)}" maxlength="80" placeholder="설명 ${i + 1}">${cnt(t, 45, 20)}${resp && ds.length > 1 ? `<button class="btn sm" data-ddel="${i}">×</button>` : ''}</div>`).join('')}
-      ${resp && ds.length < 4 ? '<button class="btn sm" id="mkDAdd">+ 설명</button>' : ''}
-      <div class="mk-sub">태그 <span class="muted">3개 · 각 3~6자 · 겹치면 안 돼요 (목업엔 안 보여요)</span></div>
-      <div class="mk-f row">${a.tags.map((t, i) => `<input class="inp" data-tag="${i}" value="${e2(t)}" maxlength="10" placeholder="태그 ${i + 1}">`).join('')}</div>
-      <div class="mk-sub">파비콘 <span class="muted">선택</span></div>
-      ${imgPick(a.favicon, 'fav')}
-    </div><div class="mk-live"><div class="mk-live-h">미리보기 <span class="muted">확장 소재 포함</span> ${deviceBtns(M.device)}</div><div id="mkLive"></div><div id="mkLiveIss"></div></div></div>`;
-    const live = () => {
-      $('#mkLive').innerHTML = editorPL(g, a);
-      $('#mkLiveIss').innerHTML = issList(checkAd(a));
-      const tr = $(`tr[data-ad="${a.id}"]`);
-      if (tr) { tr.querySelector('.mk-sum').innerHTML = `<b>${e2(a.site || '(사이트 이름)')}</b> <span class="mk-blue">${e2(a.titles.filter(Boolean).join(' · ') || '(제목)')}</span><div class="muted">${e2(a.descs.filter(Boolean).join(' / ') || '(설명)')}</div>`; tr.children[4].innerHTML = badge(checkAd(a)); }
-      refreshHeadBadge();
-    };
-    const upCnt = (inp, max, min) => { const c = inp.parentElement.querySelector('.cp-n'); if (c) c.outerHTML = cnt(inp.value, max, min); };
-    $$('[data-f]', box).forEach((inp) => (inp.oninput = () => { a[inp.dataset.f] = inp.value; if (inp.dataset.f === 'site') upCnt(inp, 10); save(); live(); }));
-    $$('[data-t]', box).forEach((inp) => (inp.oninput = () => { a.titles[+inp.dataset.t] = inp.value; upCnt(inp, 15); save(); live(); }));
-    $$('[data-d]', box).forEach((inp) => (inp.oninput = () => { a.descs[+inp.dataset.d] = inp.value; upCnt(inp, 45, 20); save(); live(); }));
-    $$('[data-tag]', box).forEach((inp) => (inp.oninput = () => { a.tags[+inp.dataset.tag] = inp.value; save(); live(); }));
-    $$('[data-type]', box).forEach((b) => (b.onclick = () => {
-      a.type = b.dataset.type;
-      if (a.type === 'resp') { while (a.titles.length < 3) a.titles.push(''); while (a.descs.length < 2) a.descs.push(''); }
-      save(); drawTab();
-    }));
-    $('#mkTAdd') && ($('#mkTAdd').onclick = () => { a.titles.push(''); save(); drawTab(); });
-    $('#mkDAdd') && ($('#mkDAdd').onclick = () => { a.descs.push(''); save(); drawTab(); });
-    $$('[data-tdel]', box).forEach((b) => (b.onclick = () => { a.titles.splice(+b.dataset.tdel, 1); save(); drawTab(); }));
-    $$('[data-ddel]', box).forEach((b) => (b.onclick = () => { a.descs.splice(+b.dataset.ddel, 1); save(); drawTab(); }));
-    bindPLDevices(box);
-    bindImg(box, (k, im) => { if (k === 'fav') { a.favicon = im; save(); drawTab(); } });
-    live();
-  }
   function imgPick(im, key, spec) {
     return `<div class="mk-img"><label class="mk-img-btn" data-file-drop title="이미지 파일을 놓거나 눌러 선택하세요">${im?.src ? `<img src="${safeUrl(im.src)}" alt="">` : '<span>이미지 선택<br>또는 드롭</span>'}<input type="file" accept="image/*" data-img="${e2(key)}" hidden></label>
       <div class="mk-img-i">${im ? `${im.w}×${im.h}px` : ''}${spec ? `<div class="muted">${e2(spec)}</div>` : ''}${im ? `<button class="btn sm" data-imgdel="${e2(key)}">지우기</button>` : ''}</div></div>`;
@@ -951,39 +958,25 @@ ${window.WorkTitle.field('mkTitle')}
   }
 
   // ---------------------------------------------------------------- 파워링크 확장 소재
-  function drawExt(box, g) {
-    const kinds = Object.keys(EXT);
-    box.innerHTML = `<div class="mk-edit"><div class="mk-form">
-      ${kinds.map((k) => { const sp = EXT[k]; const list = g.ext.filter((x) => x.kind === k); return `<div class="card mk-ext"><h3>${sp.name} <span class="muted">${list.length}/${sp.limit} · ${e2(sp.note)}</span><button class="btn sm" data-add="${k}" ${list.length >= sp.limit ? 'disabled' : ''}>+ 추가</button></h3>
-        ${list.map((x) => extRow(x, g)).join('') || '<div class="muted">없음</div>'}</div>`; }).join('')}
-      </div><div class="mk-live"><div class="mk-live-h">미리보기 <span class="muted">첫 번째 켜진 소재 기준</span> ${deviceBtns(M.device)} <button type="button" class="btn sm" id="mkExtCombo">다른 조합</button></div><div id="mkLive"></div></div></div>`;
-    const live = () => { const ad = g.ads.find((a) => a.on) || g.ads[0]; $('#mkLive').innerHTML = ad ? `${editorPL(g, ad)}${ad.type === 'resp' && g.ext.some((x) => x.on && (x.kind === 'addtitle' || x.kind === 'adddesc')) ? '<div class="muted" style="margin-top:6px">반응형 소재라 추가제목·추가설명은 안 보여요</div>' : ''}` : '<div class="muted">소재를 먼저 만들어 주세요</div>'; refreshHeadBadge(); };
+  function drawExt(box,g) {
+    const kinds=Object.keys(EXT), summaries=e=>e.links?.length ? e.links.map(l=>l.name).filter(Boolean).join(' · ') : e.text || e.url || e.channelMemo || e.query || '';
+    box.innerHTML=`<div class="mk-edit"><div class="mk-form"><div class="mk-tools">
+      <details class="mk-ext-menu"><summary class="btn sm pri">+ 새 확장 소재</summary><div class="card mk-ext-options">${kinds.map(k=>{const sp=EXT[k],n=g.ext.filter(e=>e.kind===k).length;return `<button type="button" class="btn sm" data-add="${k}" ${n>=sp.limit?'disabled':''}>${e2(sp.name)} <span class="muted">${n}/${sp.limit}</span></button>`;}).join('')}</div></details><span class="muted">광고그룹 확장 소재 · 계정 연동 없음</span></div>
+      <div class="tbl-wrap"><table class="mk-tbl"><thead><tr><th>ON</th><th>확장 소재</th><th>확장 소재 유형</th><th>요일/시간</th><th>로컬 입력 검사</th><th></th></tr></thead><tbody>
+      ${g.ext.map(e=>`<tr data-x="${e2(e.id)}"><td><input type="checkbox" aria-label="목업에 표시" data-xon ${e.on?'checked':''}></td><td class="mk-sum">${e2(summaries(e)||'–')}${e.localDraft?'<div class="muted">초안</div>':''}</td><td>${e2(EXT[e.kind]?.name||e.kind)}</td><td>${e.schedule?.mode==='custom'?'요일/시간 지정':'모든 요일 및 시간'}${e.schedule?.period==='custom'?'<div class="muted">기간 지정</div>':''}</td><td>${localBadge(checkExt(e,g))}</td><td class="mk-ra"><button class="btn sm" data-xedit ${EXT[e.kind]?'':'disabled'}>수정</button><button class="btn sm" data-xdel>삭제</button></td></tr>`).join('')||'<tr><td colspan="6" class="muted">확장 소재가 없어요.</td></tr>'}
+      </tbody></table></div></div><div class="mk-live"><div class="mk-live-h">미리보기 <span class="muted">예시 · 일정과 무관</span> ${deviceBtns(M.device)} <button type="button" class="btn sm" id="mkExtCombo">다른 조합</button></div><div id="mkLive"></div></div></div>`;
+    const live=()=>{const ad=g.ads.find(a=>a.on)||g.ads[0];$('#mkLive').innerHTML=ad ? editorPL(g,ad) : '<div class="muted">소재를 먼저 만들어 주세요</div>';};
+    const form=e=>R.openExtension({draft:e,validate:o=>checkExt(o,g),commit:o=>commitPL(g,'ext',o),format:localIssues,imgPick,bindImg});
     bindPLDevices(box);
-    $('#mkExtCombo').onclick = () => { M.combo++; live(); };
-    $$('[data-add]', box).forEach((b) => (b.onclick = () => { g.ext.push(newExt(b.dataset.add)); save(); drawTab(); }));
-    $$('.mk-xrow', box).forEach((row) => {
-      const x = g.ext.find((y) => y.id === row.dataset.x);
-      const iss = () => { row.querySelector('.mk-xiss').innerHTML = issList(checkExt(x, g)); live(); };
-      row.querySelector('[data-xon]').onchange = (e) => { x.on = e.target.checked; save(); iss(); };
-      row.querySelector('[data-xdel]').onclick = () => { g.ext = g.ext.filter((y) => y !== x); save(); drawTab(); };
-      const t = row.querySelector('[data-xt]'); if (t) t.oninput = () => { x.text = t.value; const c = t.parentElement.querySelector('.cp-n'); if (c && EXT[x.kind].max) c.outerHTML = cnt(t.value, EXT[x.kind].max); save(); iss(); };
-      const p = row.querySelector('[data-xp]'); if (p) p.onchange = () => { x.prefix = p.value; save(); iss(); };
-      $$('[data-ln]', row).forEach((inp) => (inp.oninput = () => { x.links[+inp.dataset.ln].name = inp.value; const c = inp.parentElement.querySelector('.cp-n'); if (c) c.outerHTML = cnt(inp.value, EXT[x.kind].max); save(); iss(); }));
-      const la = row.querySelector('[data-ladd]'); if (la) la.onclick = () => { x.links.push({ name: '', img: null }); save(); drawTab(); };
-      $$('[data-ldel]', row).forEach((b) => (b.onclick = () => { x.links.splice(+b.dataset.ldel, 1); save(); drawTab(); }));
-      bindImg(row, (k, im) => { if (k === 'main') x.img = im; else x.links[+k.slice(1)].img = im; save(); drawTab(); });
+    $('#mkExtCombo').onclick=()=>{M.combo++;live();};
+    $$('[data-add]',box).forEach(b=>b.onclick=()=>{b.closest('details').open=false;form(newExt(b.dataset.add));});
+    $$('[data-x]',box).forEach(row=>{
+      const e=g.ext.find(v=>v.id===row.dataset.x);
+      row.querySelector('[data-xon]').onchange=ev=>{e.on=ev.target.checked;save();live();refreshHeadBadge();};
+      row.querySelector('[data-xedit]').onclick=()=>form(e);
+      row.querySelector('[data-xdel]').onclick=async()=>{if(!await uiConfirm('이 로컬 목업 확장 소재를 삭제할까요?'))return;g.ext=g.ext.filter(v=>v!==e);save();drawTab();refreshHeadBadge();};
     });
     live();
-  }
-  function extRow(x, g) {
-    const sp = EXT[x.kind];
-    let f = '';
-    if (x.kind === 'addtitle' || x.kind === 'adddesc') f = `<div class="mk-f row"><input class="inp" data-xt value="${e2(x.text)}" maxlength="80" placeholder="${sp.name}">${sp.max ? cnt(x.text, sp.max) : ''}</div>`;
-    if (x.kind === 'promo') f = `<div class="mk-f row"><select class="hsel" data-xp>${[...new Set([...S.PROMO_PREFIX, '사은품', x.prefix].filter(Boolean))].map((o) => `<option ${o === x.prefix ? 'selected' : ''}>${e2(o)}</option>`).join('')}</select><input class="inp" data-xt value="${e2(x.text)}" maxlength="30" placeholder="홍보문구">${cnt(x.text, 14)}</div>`;
-    if (sp.links) f = x.links.map((l, i) => `<div class="mk-f row">${x.kind === 'imgsub' ? imgPick(l.img, 'l' + i, '214×214px 기준') : ''}<input class="inp" data-ln="${i}" value="${e2(l.name)}" maxlength="12" placeholder="이름 ${i + 1}">${cnt(l.name, sp.max)}${x.links.length > sp.links[0] ? `<button class="btn sm" data-ldel="${i}">×</button>` : ''}</div>`).join('') + (x.links.length < sp.links[1] ? '<button class="btn sm" data-ladd>+ 링크</button>' : '');
-    if (x.kind === 'plimg') f = imgPick(x.img, 'main', '정사각형 이미지');
-    if (sp.action) f = `<div class="muted mk-note">미리보기 버튼: ${e2(sp.action)} · 실제 서비스에는 연결하지 않아요.</div>`;
-    return `<div class="mk-xrow" data-x="${x.id}"><div class="mk-xh"><label class="mk-tg"><input type="checkbox" data-xon ${x.on ? 'checked' : ''}><span>ON</span></label><span class="cp-sp"></span><button class="btn sm" data-xdel>삭제</button></div>${f}<div class="mk-xiss">${issList(checkExt(x, g))}</div></div>`;
   }
 
   // ---------------------------------------------------------------- 브랜드검색 소재 (템플릿 폼)
@@ -1081,7 +1074,7 @@ ${window.WorkTitle.field('mkTitle')}
     const dev = isPL ? M.device : TPL[g.tpl].dev, mobile = dev === 'mo', cap = plLimit(dev);
     const showComp = isPL ? (mobile ? M.showCompMo : M.showComp) : (mobile ? M.belowMo : M.below);
     const allAds = isPL ? g.ads.filter(a => a.on) : [], clean = isPL && M.cleanPreview;
-    const ads = clean ? allAds.filter(a => verdict(checkAd(a))[0] === 'ok') : allAds;
+    const ads = clean ? allAds.filter(a => verdict(checkAd(a,g))[0] === 'ok') : allAds;
     const ext = clean ? g.ext.filter(x => x.on && verdict(checkExt(x, g))[0] === 'ok') : g.ext;
     const skipped = clean ? allAds.length - ads.length + g.ext.filter(x => x.on).length - ext.length : 0;
     const ad = ads.find(a => a.id === M.adId) || ads[0];
@@ -1177,13 +1170,13 @@ ${window.WorkTitle.field('mkTitle')}
       const site = brand.site || brand.name || '';
       const links = [];
       for (const it of items) {
-        if (it.format === 'pl_ad') { const a = newAd(g.ads[0]?.site || site); a.dispUrl = g.ads[0]?.dispUrl || brand.url || ''; a.titles = [it.f.title]; a.descs = [it.f.desc]; g.ads.push(a); n++; }
+        if (it.format === 'pl_ad') { if (R.cap(g,'single')) { skip++; continue; } const a = newAd(g.ads[0]?.site || site); a.dispUrl = g.ads[0]?.dispUrl || brand.url || ''; a.titles = [it.f.title]; a.descs = [it.f.desc]; g.ads.push(a); n++; }
         if (it.format === 'pl_addtitle' || it.format === 'pl_promo') { const kind = it.format === 'pl_promo' ? 'promo' : 'addtitle'; if (g.ext.filter((x) => x.kind === kind).length >= EXT[kind].limit) { skip++; continue; } const x = newExt(kind); x.text = it.f.text; if (kind === 'promo') x.prefix = it.f.prefix || '없음'; g.ext.push(x); n++; }
         if (it.format === 'pl_sublink') links.push(it.f.text);
       }
       for (let i = 0; i < links.length; i += 4) {
         if (g.ext.filter((x) => x.kind === 'sublink').length >= 2) { skip += links.length - i; break; }
-        const x = newExt('sublink'); x.links = links.slice(i, i + 4).map((name) => ({ name, img: null })); while (x.links.length < 3) x.links.push({ name: '', img: null });
+        const x = newExt('sublink'); x.links = links.slice(i, i + 4).map((name) => ({ name, url: '', img: null })); while (x.links.length < 3) x.links.push({ name: '', url: '', img: null });
         g.ext.push(x); n += Math.min(4, links.length - i);
       }
       if (!g.ads.length) { g.ads.push(newAd(site)); }
