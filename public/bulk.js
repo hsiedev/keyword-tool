@@ -303,7 +303,7 @@ ${window.WorkTitle.field('bTitle')}
         </div>
         <div id="bvProgBox"></div>
         <div class="muted" id="bvMsg" style="margin-top:6px"></div>
-        <div class="muted" style="font-size:12px;margin-top:6px;line-height:1.6">판정 기준 문장, '일관' 횟수, '&lt;10' 계산값은 설정 › 규칙·알고리즘 › 조건 재검증을 따라요. 최소 검색량 미만은 AI 판정과 상관없이 PC가 부적합으로 처리해요.</div>
+        <div class="muted" style="font-size:12px;margin-top:6px;line-height:1.6">판정 기준과 '일관' 횟수는 설정에서 바꿀 수 있어요. 월간 검색량이 확실히 기준 미만일 때만 경쟁 정도와 함께 판정해요. 미확인은 검색량으로 탈락시키지 않아요.</div>
       </div></div>
       <div class="sec hidden" id="bRes">
         <div id="bResHead"></div>
@@ -491,7 +491,7 @@ ${window.WorkTitle.field('bTitle')}
       const done = B.info;
       setP(`완료 · ${done.total.toLocaleString('ko-KR')}개 · ${Math.round((Date.now() - t0) / 1000)}초`, 100);
       const notes = [];
-      if (done.notFound) notes.push(`검색광고 데이터가 없는 키워드 ${done.notFound}개 (검색량이 거의 없거나 광고 불가 키워드)`);
+      if (done.notFound) notes.push(`검색광고가 검색량을 반환하지 않은 키워드 ${done.notFound}개`);
       if (done.failed) notes.push(`조회 실패 ${done.failed}개`);
       if (done.bidErr) notes.push({ html: '입찰가 조회 오류: ' + (window.friendlyErr ? friendlyErr(done.bidErr) : esc(done.bidErr)) });
       if (done.blogErr) notes.push({ html: '블로그 발행량 조회 오류: ' + (window.friendlyErr ? friendlyErr(done.blogErr) : esc(done.blogErr)) });
@@ -514,18 +514,18 @@ ${window.WorkTitle.field('bTitle')}
   }
 
   // ---------------------------------------------------------------- 결과 표
-  const lb = (r) => (r.notFound || r.error || r.pending || r.skipped ? null : (r.pcLow ? 0 : r.pc || 0) + (r.moLow ? 0 : r.mo || 0));
+  const lb = Vol.lo;
   const bidAt = (r, dev, p) => r.bids?.[dev]?.find((x) => x.position === p)?.bid ?? null;
   const satCls = (s) => { const b = RULES().analysis?.satBands || [30, 100, 300, 500]; return s < b[0] ? 'l1' : s < b[1] ? 'l2' : s < b[2] ? 'l3' : s < b[3] ? 'l4' : 'l5'; };
-  const sat = (r) => (r.blog != null && lb(r) ? Math.round((r.blog / lb(r)) * 100) : null);
+  const sat = r => { const v = Vol.exact(r); return r.blog != null && v > 0 ? Math.round(r.blog / v * 100) : null; };
   const vs = (r) => window.__AI?.vsum?.(r) || { n: 0, p: 0, label: '미검증', cls: 'none', group: '미검증' };
   const matchesV=(r,value)=>value==='적합만'?['일관 적합','적합 (1회)'].includes(vs(r).group):vs(r).group===value;
   const COLS = [
     ['keyword', '키워드', (r) => r.keyword],
     ['verify', 'AI 판정', (r) => { const v = vs(r); return v.n ? v.p / v.n + v.n / 1000 : -1; }],
     ['total', '월간 검색량', lb],
-    ['pc', 'PC', (r) => (r.pcLow ? 0 : r.pc)],
-    ['mo', 'Mobile', (r) => (r.moLow ? 0 : r.mo)],
+    ['pc', 'PC', r => Vol.deviceLo(r, 'pc')],
+    ['mo', 'Mobile', r => Vol.deviceLo(r, 'mo')],
     ['pcClk', 'PC 월 클릭', (r) => r.pcClk ?? null],
     ['moClk', '모바일 월 클릭', (r) => r.moClk ?? null],
     ['pcCtr', 'PC 클릭률', (r) => r.pcCtr ?? null],
@@ -546,7 +546,7 @@ ${window.WorkTitle.field('bTitle')}
   function viewRows() {
     const f = B.f;
     let rows = B.order.map((k) => B.rows.get(k)).filter(Boolean);
-    if (B.fb) rows = rows.filter((r) => B.fb.pass(r.keyword, (k) => (k === 'len' ? [...r.keyword.replace(/\s+/g, '')].length : r.pending || r.error || r.notFound || r.skipped ? null : getV(k, r) ?? null)));
+    if (B.fb) rows = rows.filter(r => B.fb.pass(r.keyword, k => k === 'len' ? [...r.keyword.replace(/\s+/g, '')].length : k === 'total' ? Vol.bounds(r) : k === 'pc' || k === 'mo' ? Vol.part(r, k) : r.pending || r.error || r.notFound || r.skipped ? null : getV(k, r) ?? null));
     if (f.comp) rows = rows.filter((r) => r.comp === f.comp);
     if (f.hideEmpty) rows = rows.filter((r) => lb(r) != null);
     if (f.v) rows = rows.filter((r) => matchesV(r,f.v));
@@ -566,15 +566,15 @@ ${window.WorkTitle.field('bTitle')}
     if (!B.order.length) { sec.classList.add('hidden'); $('#bVSec').classList.add('hidden'); return; }
     sec.classList.remove('hidden'); $('#bVSec').classList.remove('hidden');
     const all = B.order.map((k) => B.rows.get(k)).filter(Boolean);
-    const withVol = all.filter((r) => lb(r) != null);
-    const sumVol = withVol.reduce((a, r) => a + lb(r), 0);
+    const summary = Vol.summarize(all);
+
     const pc1 = all.map((r) => bidAt(r, 'pc', 1)).filter((v) => v != null);
     const mo1 = all.map((r) => bidAt(r, 'mobile', 1)).filter((v) => v != null);
     const avg = (a) => (a.length ? Math.round(a.reduce((x, y) => x + y, 0) / a.length) : null);
     $('#bResHead').innerHTML = `<h2>결과 <span class="muted" style="font-size:13px;font-weight:500">${B.info?.at ? new Date(B.info.at).toLocaleString('ko-KR') + ' 조회' : ''}${B.info?.partial ? ' · 일부만 조회됨' : ''}</span></h2>
       <div class="grid g4" style="margin-bottom:14px">
-        <div class="card"><div class="muted">키워드</div><div class="big">${all.length.toLocaleString('ko-KR')}</div><div class="muted">검색량 있음 ${withVol.length.toLocaleString('ko-KR')}개</div></div>
-        <div class="card"><div class="muted">월간 검색량 합계</div><div class="big">${sumVol.toLocaleString('ko-KR')}</div><div class="muted">'&lt;10'은 0으로 계산</div></div>
+        <div class="card"><div class="muted">키워드</div><div class="big">${all.length.toLocaleString('ko-KR')}</div><div class="muted">검색량 확인됨 ${summary.knownCount.toLocaleString('ko-KR')}개</div></div>
+        <div class="card"><div class="muted">${summary.unknownCount ? '확인된 검색량 합계' : '월간 검색량 합계'}</div><div class="big">${summary.label}</div><div class="muted">${summary.unknownCount ? '미확인 ' + summary.unknownCount.toLocaleString('ko-KR') + '개 제외' : '소량은 범위로 합산'}</div></div>
         <div class="card"><div class="muted">PC 1위 평균 입찰가</div><div class="big">${avg(pc1) == null ? '-' : avg(pc1).toLocaleString('ko-KR') + '원'}</div></div>
         <div class="card"><div class="muted">모바일 1위 평균 입찰가</div><div class="big">${avg(mo1) == null ? '-' : avg(mo1).toLocaleString('ko-KR') + '원'}</div></div>
       </div>`;
@@ -597,13 +597,13 @@ ${window.WorkTitle.field('bTitle')}
       if (k === 'keyword') return `<td class="l kwc"><a href="#" data-go="${esc(r.keyword)}">${esc(r.keyword)}</a></td>`;
       if (k === 'verify') return `<td class="l" style="min-width:150px">${verdictCell(r)}</td>`;
       if (r.pending) return k === 'total' ? '<td><span class="muted">조회 중…</span></td>' : '<td></td>';
-      if (r.notFound && k === 'total') return '<td><span class="muted" title="검색광고 키워드 도구에 데이터가 없어요">데이터 없음</span></td>';
+      if (r.notFound && k === 'total') return '<td><span class="muted" title="검색광고가 일치 키워드의 값을 반환하지 않았어요">일치값 없음</span></td>';
       if (r.error && k === 'total') return `<td><span style="color:#b91c1c" title="${esc(r.error)}">오류</span></td>`;
       if (r.skipped && k === 'total') return '<td><span class="muted">중지됨</span></td>';
       switch (k) {
-        case 'total': { const v = lb(r); if (v == null) return '<td></td>'; return `<td><b>${r.pcLow && r.moLow ? '&lt;20' : r.pcLow || r.moLow ? `${v.toLocaleString('ko-KR')}~${(v + 9).toLocaleString('ko-KR')}` : v.toLocaleString('ko-KR')}</b></td>`; }
-        case 'pc': return `<td class="pc">${r.pc == null ? '' : r.pcLow ? '&lt;10' : n0(r.pc)}</td>`;
-        case 'mo': return `<td class="mo">${r.mo == null ? '' : r.moLow ? '&lt;10' : n0(r.mo)}</td>`;
+        case 'total': return `<td><b>${Vol.html(r, esc(Vol.status(r)))}</b></td>`;
+        case 'pc': return `<td class="pc">${Vol.deviceHtml(r, 'pc')}</td>`;
+        case 'mo': return `<td class="mo">${Vol.deviceHtml(r, 'mo')}</td>`;
         case 'pcClk': return `<td class="pc">${r.pcClk == null ? '' : n0(r.pcClk)}</td>`;
         case 'moClk': return `<td class="mo">${r.moClk == null ? '' : n0(r.moClk)}</td>`;
         case 'pcCtr': return `<td class="pc">${r.pcCtr == null ? '' : r.pcCtr + '%'}</td>`;
@@ -616,7 +616,7 @@ ${window.WorkTitle.field('bTitle')}
       }
     };
     const exportRows = viewRows();
-    const unavailable = exportRows.filter(r => r.pending || r.skipped || r.error || r.notFound).length;
+    const unavailable = exportRows.filter(r => !Vol.known(r)).length;
     const tools = $('#bTools');
     tools.innerHTML = `
       <select id="bfComp"><option value="">경쟁 전체</option>${['높음', '중간', '낮음'].map((x) => `<option ${B.f.comp === x ? 'selected' : ''}>${x}</option>`).join('')}</select>
@@ -628,7 +628,7 @@ ${window.WorkTitle.field('bTitle')}
       <button class="btn ok-btn" id="bOkSel" title="체크한 키워드를 '적합 (직접)'으로 확정해요. 다음 재검증에서 빠지고, AI에게 예시로 전달돼요.">체크한 키워드 적합으로</button>
       <button class="btn" id="bDelSel">체크한 키워드 삭제</button>
       <span class="muted"><b>${rows.length.toLocaleString('ko-KR')}</b>개 표시${rows.length !== all.length ? ` / 전체 ${all.length.toLocaleString('ko-KR')}` : ''}</span>
-      <span class="muted">다운로드: 필터 ${exportRows.length.toLocaleString('ko-KR')}개 / 전체 ${all.length.toLocaleString('ko-KR')}개${unavailable ? ` · 미조회·데이터 없음 ${unavailable}개 포함` : ''}</span>
+      <span class="muted">다운로드: 필터 ${exportRows.length.toLocaleString('ko-KR')}개 / 전체 ${all.length.toLocaleString('ko-KR')}개${unavailable ? ` · 검색량 미확인 ${unavailable}개 포함` : ''}</span>
       <button class="btn pri" id="bXlsx">엑셀 다운로드</button>
       <button class="btn" id="bCsv">CSV</button>
       <button class="btn" id="bTxt" title="지금 필터에 맞는 키워드만, 한 줄에 하나씩">TXT</button>`;
@@ -677,14 +677,14 @@ ${window.WorkTitle.field('bTitle')}
       return downloadTxt(rows.map((r) => r.keyword), `대량분석_${d.getFullYear()}${p2(d.getMonth() + 1)}${p2(d.getDate())}_${p2(d.getHours())}${p2(d.getMinutes())}`);
     }
     const head = ['키워드', '월간 검색량(합계)', 'PC 검색량', '모바일 검색량', 'PC 월평균 클릭', '모바일 월평균 클릭', 'PC 클릭률(%)', '모바일 클릭률(%)', '경쟁 정도', '월평균 노출 광고수',
-      'PC 1위', 'PC 2위', 'PC 3위', 'PC 4위', 'PC 5위', '모바일 1위', '모바일 2위', '모바일 3위', '모바일 4위', '모바일 5위', '블로그 누적 발행량', '포화 지수(%)', '비고'];
+      'PC 1위', 'PC 2위', 'PC 3위', 'PC 4위', 'PC 5위', '모바일 1위', '모바일 2위', '모바일 3위', '모바일 4위', '모바일 5위', '블로그 누적 발행량', '포화 지수(%)', '검색량 상태'];
     const v = (x) => (x == null ? '' : x);
     const hasChecks = rows.some((r) => (r.checks || []).length);
     if (hasChecks) head.splice(1, 0, 'AI 판정', '적합/판정 횟수', '최근 판정 근거');
     const data = rows.map((r) => [
-      r.keyword, r.notFound || r.error || r.pending || r.skipped ? '' : v(Vol.out(r)), r.pcLow ? '<10' : v(r.pc), r.moLow ? '<10' : v(r.mo), v(r.pcClk), v(r.moClk), v(r.pcCtr), v(r.moCtr), v(r.comp), v(r.adDepth),
+      r.keyword, Vol.out(r), Vol.deviceOut(r, 'pc'), Vol.deviceOut(r, 'mo'), v(r.pcClk), v(r.moClk), v(r.pcCtr), v(r.moCtr), v(r.comp), v(r.adDepth),
       ...[1, 2, 3, 4, 5].map((p) => v(bidAt(r, 'pc', p))), ...[1, 2, 3, 4, 5].map((p) => v(bidAt(r, 'mobile', p))),
-      v(r.blog), v(sat(r)), r.notFound ? '검색광고 데이터 없음' : r.error ? '조회 실패' : r.skipped ? '중지로 미조회' : '',
+      v(r.blog), v(sat(r)), Vol.status(r),
     ]);
     if (hasChecks) data.forEach((row, i) => { const r = rows[i], s = vs(r), cs = r.checks || []; row.splice(1, 0, s.label, s.n ? `${s.p}/${s.n}` : '', cs.length ? cs[cs.length - 1].reason : ''); });
     const d = new Date(), p2 = (n) => String(n).padStart(2, '0');
@@ -706,10 +706,10 @@ ${window.WorkTitle.field('bTitle')}
   // ---------------------------------------------------------------- AI 조건 재검증
   const vmsg = (t, err) => { $('#bvMsg').innerHTML = err ? `<span style="color:#b91c1c">${esc(t)}</span>` : esc(t); };
   const saveVC = () => persist(false, false);
-  const lowAs = () => Math.max(0, Math.min(9, RULES().verify?.lowAs ?? 0));
+
   // 판정용 검색량: -1 = 네이버 데이터 없음, null = 모름, '<10'은 설정값(기본 0)으로 계산
-  const volOf = (r) => (r.notFound ? -1 : r.error || r.pending || r.skipped || (r.pc == null && !r.pcLow) ? null : (r.pcLow ? lowAs() : r.pc || 0) + (r.moLow ? lowAs() : r.mo || 0));
-  const volText = (r) => { const x = lb(r); return r.notFound ? '데이터 없음' : x == null ? '미조회' : r.pcLow && r.moLow ? 'PC·모바일 모두 10 미만' : r.pcLow || r.moLow ? `${x}~${x + 9}` : x.toLocaleString('ko-KR'); };
+  const volOf = Vol.exact;
+  const volText = r => Vol.label(r) || Vol.status(r);
   function verdictCell(r) {
     const v = vs(r), cs = r.checks || [];
     if (!v.n) return '<span class="vb none">미검증</span>';
@@ -831,7 +831,7 @@ ${window.WorkTitle.field('bTitle')}
         if (stopped) throw Object.assign(new Error('aborted'), { name: 'AbortError' });
         const part = targets.slice(i, i + SZ);
         P.setBase(done, batches > 1 ? `묶음 ${i / SZ + 1} / ${batches} (${part.length}개)` : '');
-        const body = { conditions, minVol, provider: ai.provider, model: ai.model, keywords: part.map((r) => ({ keyword: r.keyword, volume: volOf(r), label: volOf(r) == null || r.notFound ? null : r.pcLow || r.moLow ? volText(r) : null })) };
+        const body = { conditions, minVol, provider: ai.provider, model: ai.model, keywords: part.map((r) => ({ keyword: r.keyword, volume:volOf(r), volumeRange:Vol.bounds(r), volumeStatus:Vol.status(r), comp:r.comp })) };
         const j = await streamPost('/api/ai/verify-stream', body, (ev) => P.event(ev), ctrl.signal, holder);
         model = j.model || model;
         const byN = new Map((j.results || []).map((x) => [nk(x.keyword), x]));
@@ -839,19 +839,19 @@ ${window.WorkTitle.field('bTitle')}
           const x = byN.get(nk(r.keyword)) || (j.results?.length === part.length ? j.results[k] : null);
           if (!x) { missing++; return; }
           const v = volOf(r);
-          const g = window.volGate(v, minVol, r.comp, x, volText(r));
+          const g = window.volGate(Vol.bounds(r), minVol, r.comp, x, volText(r));
           if (g.low) lowVol++;
           const ok = g.pass, reason = g.reason;
-          (r.checks = r.checks || []).push({ pass: ok, reason, ai: x.pass, vol: v, minVol, comp: r.comp || null, at: Date.now(), model: j.model, ...(g.mix ? { mix: true } : {}) });
+          (r.checks = r.checks || []).push({ pass: ok, reason, ai: x.pass, vol: v, volumeRange:Vol.bounds(r), minVol, comp: r.comp || null, at: Date.now(), model: j.model, ...(g.mix ? { mix: true } : {}) });
           ok ? pass++ : fail++;
         });
         done += part.length;
         persist(); drawResult();
       }
       const consistent = targets.filter((t) => vs(t).cls === 'ok').length;
-      const noVol = minVol > 0 ? targets.filter((t) => volOf(t) === null).length : 0;
+      const noVol = minVol > 0 ? targets.filter(t => { const z = Vol.bounds(t); return !z || z[0] < minVol && z[1] >= minVol; }).length : 0;
       P.finish(`${runNo}회차 완료 · 적합 ${pass} · 부적합 ${fail}`);
-      vmsg(`${runNo}회차 검증 완료 (${targets.length.toLocaleString('ko-KR')}개): 적합 ${pass} · 부적합 ${fail}${lowVol ? ` (그중 검색량 ${minVol} 미만 ${lowVol}개)` : ''}${missing ? ` · 응답 누락 ${missing}` : ''} → 일관 적합 ${consistent}개${model ? ` · ${model}` : ''}${noVol ? ` · 검색량을 모르는 ${noVol}개는 검색량 기준 없이 판정` : ''}`);
+      vmsg(`${runNo}회차 검증 완료 (${targets.length.toLocaleString('ko-KR')}개): 적합 ${pass} · 부적합 ${fail}${lowVol ? ` (그중 검색량 ${minVol} 미만 ${lowVol}개)` : ''}${missing ? ` · 응답 누락 ${missing}` : ''} → 일관 적합 ${consistent}개${model ? ` · ${model}` : ''}${noVol ? ` · 검색량 기준 미확인 ${noVol}개는 검색량으로 탈락시키지 않았어요` : ''}`);
     } catch (e) {
       const aborted = stopped || e.name === 'AbortError';
       P.finish(aborted ? `중지했어요 (${done}/${targets.length}개 반영)` : '실패', aborted ? 'stop' : 'fail');

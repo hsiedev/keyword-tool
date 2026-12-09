@@ -120,22 +120,15 @@
   const tokensKey = (s) => String(s).toLowerCase().split(/\s+/).filter(Boolean).sort().join(' ');
   const bigrams = (n) => { const s = new Set(); for (let i = 0; i + 2 <= n.length; i++) s.add(n.slice(i, i + 2)); if (n.length === 1) s.add(n); return s; };
   const charLen = (k) => String(k).replace(/\s+/g, '').length;
-  // 네이버는 10 미만을 '<10'으로만 알려줌 → 기준 판단은 0으로 보수적으로 계산(하한값)
-  const lowAs = () => Math.max(0, Math.min(9, RULES().verify?.lowAs ?? 0));
-  const volLB = (v) => (!v || v.error || v.notFound ? 0 : (v.pcLow ? lowAs() : v.pc || 0) + (v.moLow ? lowAs() : v.mo || 0));
-  function volLabel(v, plain) {
-    if (!v || v.error) return '미조회';
-    if (v.notFound) return '데이터 없음';
-    const lb = (v.pcLow ? 0 : v.pc || 0) + (v.moLow ? 0 : v.mo || 0);
-    if (v.pcLow && v.moLow) return plain ? 'PC·모바일 모두 10 미만' : '<20';
-    if (v.pcLow || v.moLow) return `${lb.toLocaleString('ko-KR')}~${(lb + 9).toLocaleString('ko-KR')}`;
-    return lb.toLocaleString('ko-KR');
-  }
+  const volLabel = v => Vol.label(v) || Vol.status(v);
   const isBad = (it) => vsum(it).group === '부적합';
   const isHeld = it => ['hold','exclude'].includes(it.discovery);
   const isPersonaItem = it => Object.hasOwn(Brief.TAIL_LABELS,it.tail) && !!it.discovery;
   const volumeReview = (it, cutoff) => {
-    const state = !it.vol && AI.hasAd === false ? '미표시' : Brief.volumeState(it.vol, cutoff);
+    const v = it.vol, z = Vol.bounds(v);
+    const state = !v ? (AI.hasAd === false ? '미표시' : '미조회') : !z ? Vol.status(v)
+      : cutoff > 0 && z[1] < cutoff ? '기준 미달' : cutoff > 0 && z[0] < cutoff ? '소량·판정 보류'
+      : Vol.exact(v) == null ? '소량 표기 있음' : '조회됨';
     if (state === '기준 미달') return { group:'below', label:state };
     if (state === '소량·판정 보류') return { group:'uncertain', label:'기준 충족 여부 미확인' };
     if (state === '조회됨' || state === '소량 표기 있음') {
@@ -143,12 +136,7 @@
     }
     return { group:'missing', label:state };
   };
-  const personaTotal = it => {
-    const v = it.vol;
-    if (!v || v.error || v.notFound || Brief.volumeState(v) === '일부 미확인') return '';
-    const singleLowWithZero = v.pcLow && !v.moLow && v.mo === 0 || v.moLow && !v.pcLow && v.pc === 0;
-    return singleLowWithZero ? '<10' : volLabel(v);
-  };
+  const personaTotal = it => Vol.label(it.vol);
   const statusText = it => it.discovery==='exclude'?'제외 검토':it.discovery==='hold'?'보류':'검증 대기';
   const targetNames = it => (Array.isArray(it.personas)?it.personas:[]).map(t=>t.name).filter(Boolean);
   const exportFilters = () => [AI.filter,AI.vfilter,Brief.TAIL_LABELS[AI.tailFilter],AI.targetFilter,({candidate:'검토후보',hold:'보류'})[AI.reviewFilter],({met:'검색량충족',below:'검색량미달',uncertain:'검색량불확실',missing:'검색량미확인',checked:'검색량조회'})[AI.volumeFilter],({core:'핵심',adjacent:'주변',gap:'AI새표현'})[AI.fitFilter],AI.trendOnly?'추세추천':''].filter(x=>x&&x!=='전체').join('_').replace(/[\\/:*?"<>|]/g,'').slice(0,68);
@@ -404,7 +392,7 @@ ${window.WorkTitle.field('aiTitle')}
                 <div class="gscale"><span>2자</span><span>30자</span></div>
               </div>
               <label class="muted" style="display:flex;gap:6px;align-items:center;margin-top:10px"><input type="checkbox" id="aiSendExisting"> 기존 키워드도 AI에 보내 처음부터 피하게 하기 (②에서 켜 둔 목록, 최대 2,000개)</label>
-              <div class="av-row"><label class="muted" style="display:flex;gap:6px;align-items:center" title="생성이 끝나면 새로 들어온 키워드를 바로 이 탭의 주제·예시·요청 사항과 최소 월간 검색량으로 한 번 판정해요 (AI를 한 번 더 써요)"><input type="checkbox" id="aiAutoVerify"> <span id="aiAutoVerifyText">생성하면서 조건 재검증까지 하기 (진행은 막대 하나로)</span></label><label class="av-mv muted" title="이 값보다 월간 검색량(PC+Mobile)이 적으면 부적합으로 처리해요. 0이면 검색량 기준 없이 AI 판단만 써요. 아래 결과의 '최소 월간 검색량'과 같은 값이에요."><span id="aiMinVol2Text">최소 월간 검색량</span> <input type="number" id="aiMinVol2" min="0" step="10"></label></div>
+              <div class="av-row"><label class="muted" style="display:flex;gap:6px;align-items:center" title="생성이 끝나면 새로 들어온 키워드를 바로 이 탭의 주제·예시·요청 사항과 최소 월간 검색량으로 한 번 판정해요 (AI를 한 번 더 써요)"><input type="checkbox" id="aiAutoVerify"> <span id="aiAutoVerifyText">생성하면서 조건 재검증까지 하기 (진행은 막대 하나로)</span></label><label class="av-mv muted" title="월간 검색량(PC+Mobile)이 확실히 기준 미만일 때만 경쟁 정도와 함께 판정해요. 0이면 검색량 기준 없이 AI 판단만 써요. 아래 결과의 '최소 월간 검색량'과 같은 값이에요."><span id="aiMinVol2Text">최소 월간 검색량</span> <input type="number" id="aiMinVol2" min="0" step="10"></label></div>
               <label class="muted" style="display:flex;gap:6px;align-items:center;margin-top:6px" title="AI가 브리프에서 뽑은 씨앗 단어마다 네이버 키워드 도구·자동완성·관련 검색어를 조회해 실제 검색 데이터를 모으고, AI가 그 안에서 고르고 빈 각도를 채워요"><input type="checkbox" id="aiSeed"> 네이버 실제 검색 데이터로 서칭하기 (키워드 도구 · 자동완성 · 관련 검색어)</label>
               <label class="muted" style="display:flex;gap:6px;align-items:center;margin-top:6px" title="웹 검색이 되는 로그인형 AI(Claude 또는 GPT)가 브리프 주제를 먼저 조사해요: 공식 페이지·이벤트 조건, 후기·커뮤니티 표현, 경쟁 광고 문구. 그 결과로 씨앗 단어를 정해요. 1~3분 더 걸리고 구독 사용량을 더 써요"><input type="checkbox" id="aiWeb"> AI가 웹을 먼저 조사하기 (1~3분 더)<span id="aiWebWho" style="font-size:12px"></span></label>
               </details>
@@ -457,7 +445,7 @@ ${window.WorkTitle.field('aiTitle')}
             <div class="verify-bar vb-first">
               <button class="btn pri" id="aiVerify">조건 재검증 (AI)</button>
               <button class="btn hidden" id="aiVStop">중지</button>
-              <label class="mv" title="이 값보다 월간 검색량(PC+Mobile)이 적으면 부적합으로 처리해요. 0이면 검색량 기준 없이 AI 판단만 써요."><span id="aiMinVolText">최소 월간 검색량</span> <input type="number" id="aiMinVol" min="0" step="10"></label>
+              <label class="mv" title="월간 검색량(PC+Mobile)이 확실히 기준 미만일 때만 경쟁 정도와 함께 판정해요. 0이면 검색량 기준 없이 AI 판단만 써요."><span id="aiMinVolText">최소 월간 검색량</span> <input type="number" id="aiMinVol" min="0" step="10"></label>
               <button class="btn" id="aiVReset">검증 기록 지우기</button>
               <span class="muted" id="aiVHelp" style="flex-basis:100%"></span>
                <span class="muted" id="aiVMsg" style="flex-basis:100%" aria-live="polite"></span>
@@ -738,7 +726,7 @@ ${window.WorkTitle.field('aiTitle')}
     $('#aiGenDetails').open=!guided;
     const minVol2 = $('#aiMinVol2');
     minVol2.closest('label').classList.toggle('off', !guided && !$('#aiAutoVerify').checked);
-    minVol2.closest('label').title = guided ? '검색량 상태를 나눠 보는 기준이에요. 0이면 기준을 끄고, 미달·미확인 후보도 남겨요.' : '이 값보다 월간 검색량이 적으면 재검증에서 부적합으로 처리해요.';
+    minVol2.closest('label').title = guided ? '검색량 상태를 나눠 보는 기준이에요. 0이면 기준을 끄고, 미달·미확인 후보도 남겨요.' : '확실히 기준 미만일 때만 검색량을 재검증에 반영해요.';
     $('#aiMinVol2Text').textContent = guided ? '월간 검색량 검토 기준' : '최소 월간 검색량';
     const auto = $('#aiAutoVerify');
     $('#aiAutoVerifyText').textContent = guided ? '생성한 후보의 브리프 관련성도 AI로 재검토' : '생성하면서 조건 재검증까지 하기 (진행은 막대 하나로)';
@@ -1283,8 +1271,7 @@ ${window.WorkTitle.field('aiTitle')}
     const stats = { brief:{n:0,pass:0,fail:0}, direct:{n:0,pass:0,fail:0} };
     let missing = 0, lowVol = 0, model = '', done = 0;
     const minVol = form.minVol;
-    // 검색량 하한값: -1 = 네이버 데이터 없음, null = 모름, '<10'은 0으로 셈
-    const directVol = t => !t.vol || t.vol.error ? null : t.vol.notFound ? -1 : volLB(t.vol);
+    const directVol = t => Vol.exact(t.vol);
     try {
       // 검색량이 없는 키워드는 판정 전에 먼저 조회
       const need = targets.filter((t) => !t.vol || t.vol.error).map((t) => t.keyword);
@@ -1295,7 +1282,7 @@ ${window.WorkTitle.field('aiTitle')}
       for (const {brief,items} of groups) for (let i = 0; i < items.length; i += B) {
         const part = items.slice(i, i + B), tally = stats[brief ? 'brief' : 'direct'];
         P.setBase(done, batches > 1 ? `묶음 ${++batch} / ${batches} (${part.length}개)` : '');
-        const keywords = part.map(t => brief ? {keyword:t.keyword} : {keyword:t.keyword,volume:directVol(t),comp:t.vol?.comp||null,label:t.vol&&!t.vol.error?volLabel(t.vol,true):null});
+        const keywords = part.map(t => brief ? {keyword:t.keyword} : {keyword:t.keyword,volume:directVol(t),volumeRange:Vol.bounds(t.vol),volumeStatus:t.vol ? Vol.status(t.vol) : AI.hasAd === false ? 'API 키 미설정' : '미확인',comp:t.vol?.comp||null});
         const j = await streamPost('/api/ai/verify-stream', { conditions:{ ...conditions, judged:MixedReview.judged(AI.items.filter(it => isPersonaItem(it) === brief)) }, minVol:brief ? 0 : minVol, keywords }, ev => P.event(ev), ctrl.signal, holder);
         model = j.model || model;
         const byN = new Map(j.results.map(r => [norm(r.keyword), r]));
@@ -1303,10 +1290,10 @@ ${window.WorkTitle.field('aiTitle')}
           const r = byN.get(norm(it.keyword)) || (j.results.length === part.length ? j.results[k] : null);
           if (!r) { missing++; return; }
           const v = brief ? null : directVol(it);
-          const g = brief ? r : window.volGate(v,minVol,it.vol?.comp,r,volLabel(it.vol,true));
+          const g = brief ? r : window.volGate(Vol.bounds(it.vol),minVol,it.vol?.comp,r,volLabel(it.vol));
           if (!brief && g.low) lowVol++;
           const check = {pass:g.pass, reason:g.reason, ai:r.pass, at:Date.now(), model:j.model};
-          Object.assign(check, brief ? {scope:'brief'} : {vol:v,minVol,comp:it.vol?.comp||null,...(g.mix ? {mix:true} : {})});
+          Object.assign(check, brief ? {scope:'brief'} : {vol:v,volumeRange:Vol.bounds(it.vol),minVol,comp:it.vol?.comp||null,...(g.mix ? {mix:true} : {})});
           (it.checks = it.checks || []).push(check);
           tally.n++;
           tally[g.pass ? 'pass' : 'fail']++;
@@ -1317,8 +1304,8 @@ ${window.WorkTitle.field('aiTitle')}
       const result = reviewTally(stats) || '판정 응답 없음';
       const consistent = targets.filter(t => !isPersonaItem(t) && vsum(t).cls === 'ok').length;
       if (!inGen) P.finish(`${runNo}회차 완료 · ${result}`);
-      const noVol = minVol > 0 ? targets.filter(t => !isPersonaItem(t) && directVol(t) === null).length : 0;
-      vmsg(`${runNo}회차 검증 완료 (${targets.length}개${sel.length ? ', 체크한 것만' : ''}): ${result}${lowVol ? ` (검색량 ${minVol} 미만 ${lowVol}개)` : ''}${missing ? ` · 응답 누락 ${missing}` : ''}${stats.direct.n ? ` · 일관 적합 ${consistent}개` : ''}${model ? ` · ${model}` : ''}${noVol ? ` · 검색량을 모르는 ${noVol}개는 검색량 기준 없이 판정${AI.hasAd ? '' : ' (검색광고 API 키 필요)'}` : ''}`);
+      const noVol = minVol > 0 ? targets.filter(t => { const z = Vol.bounds(t.vol); return !isPersonaItem(t) && (!z || z[0] < minVol && z[1] >= minVol); }).length : 0;
+      vmsg(`${runNo}회차 검증 완료 (${targets.length}개${sel.length ? ', 체크한 것만' : ''}): ${result}${lowVol ? ` (검색량 ${minVol} 미만 ${lowVol}개)` : ''}${missing ? ` · 응답 누락 ${missing}` : ''}${stats.direct.n ? ` · 일관 적합 ${consistent}개` : ''}${model ? ` · ${model}` : ''}${noVol ? ` · 검색량 기준 미확인 ${noVol}개는 검색량으로 탈락시키지 않았어요${AI.hasAd ? '' : ' (검색광고 API 키 필요)'}` : ''}`);
     } catch (e) {
       const aborted = stopped || e.name === 'AbortError';
       if (!inGen) P.finish(aborted ? `중지했어요 (${done}/${targets.length}개 반영)` : '실패', aborted ? 'stop' : 'fail');
@@ -1629,9 +1616,9 @@ ${window.WorkTitle.field('aiTitle')}
   // ---------------------------------------------------------------- 표
   const COLS = [['keyword', '키워드', 'l'], ['status', '중복 상태', 'l'], ['verify', '조건 검증', 'l'], ['match', '겹치는 기존 키워드', 'l'], ['intent', '의도', 'l'], ['reason', '이유', 'l'], ['total', '월간 검색량'], ['pc', 'PC'], ['mo', 'Mobile'], ['comp', '경쟁']];
   const val = (it, k) => {
-    if (k === 'total') return it.vol && !it.vol.error ? (it.vol.notFound ? -0.5 : volLB(it.vol)) : undefined;
+    if (k === 'total') return Vol.lo(it.vol);
     if (k === 'comp') return ({ 높음: 3, 중간: 2, 낮음: 1 })[it.vol?.comp]; // 가나다가 아니라 정도 순
-    if (['pc', 'mo'].includes(k)) return it.vol?.[k];
+    if (k === 'pc' || k === 'mo') return Vol.deviceLo(it.vol, k);
     if (k === 'verify') { const v = vsum(it); return v.n ? v.p / v.n + v.n / 1000 : -1; }
     return it[k];
   };
@@ -1673,7 +1660,7 @@ ${window.WorkTitle.field('aiTitle')}
   const rankPersona = (it,minVol) => isHeld(it)?4:!isPersonaItem(it)?3:['below','uncertain','missing'].includes(volumeReview(it,minVol).group)?2:it.fit==='core'?0:1;
   const intentOrder = name => Brief.INTENTS.indexOf(name)+1||5;
   function sortPersona(a,b,minVol) {
-    return rankPersona(a,minVol)-rankPersona(b,minVol) || (a.fit==='core'?0:1)-(b.fit==='core'?0:1) || intentOrder(a.intent)-intentOrder(b.intent) || (b.vol?.total??-1)-(a.vol?.total??-1);
+    return rankPersona(a,minVol)-rankPersona(b,minVol) || (a.fit==='core'?0:1)-(b.fit==='core'?0:1) || intentOrder(a.intent)-intentOrder(b.intent) || (Vol.lo(b.vol) ?? -1) - (Vol.lo(a.vol) ?? -1);
   }
   // 실제 데이터 우선 방식으로 들어온 키워드: AI 분류(핵심·주변) 또는 AI가 새로 지은 표현
   const fitOf = it => it.via==='gap' ? 'gap' : it.via==='data' ? (it.fit==='core'?'core':'adjacent') : '';
@@ -1697,7 +1684,7 @@ ${window.WorkTitle.field('aiTitle')}
     $('#aiVHeading').textContent = heading;
     $('#aiVerify').textContent = mode === 'mixed' ? '관련성·조건 재검증 (AI)' : mode === 'brief' ? '브리프 관련성 검토 (AI)' : '조건 재검증 (AI)';
     $('#aiMinVolText').textContent = mode === 'direct' ? '최소 월간 검색량' : '월간 검색량 검토 기준';
-    $('#aiMinVol').closest('label').title = mode === 'direct' ? '이 값보다 월간 검색량(PC+Mobile)이 적으면 부적합으로 처리해요. 0이면 검색량 기준 없이 AI 판단만 써요.' : '0이면 검색량 기준을 끄고, 미달·미확인 후보도 남겨요.';
+    $('#aiMinVol').closest('label').title = mode === 'direct' ? '월간 검색량(PC+Mobile)이 확실히 기준 미만일 때만 경쟁 정도와 함께 판정해요. 0이면 검색량 기준 없이 AI 판단만 써요.' : '0이면 검색량 기준을 끄고, 미달·미확인 후보도 남겨요.';
     const directHelp = '체크한 키워드만, 체크가 없으면 전체를 이 탭의 주제·예시·요청 사항과 월간 검색량으로 다시 판정해요. 여러 번 눌러 판정이 계속 같으면 "일관 적합"이 돼요.';
     const briefHelp = 'AI는 브리프 관련성만 판단해요. 월간 검색량(PC+모바일)은 별도 표시하며, 확인된 0회, 10회 미만, 미확인을 구분해요. 검색량 기준 미달·미확인 후보도 남겨요.';
     $('#aiVHelp').textContent = mode === 'direct' ? directHelp : briefHelp + (mode === 'mixed' ? ' 직접 입력 후보는 기존처럼 조건과 검색량을 함께 판정해요. 기존 판정은 그대로 표시해요.' : ' 체크한 후보만, 체크가 없으면 전체를 검토해요.');
@@ -1733,16 +1720,14 @@ ${window.WorkTitle.field('aiTitle')}
         }
         if(!v||v.error||v.notFound) return '';
         if(k==='comp') return esc(v.comp||'–');
-        return v[k+'Low']?'&lt;10':v[k]==null?'<span class="muted">미확인</span>':fmt(v[k]);
+        return Vol.deviceHtml(v, k, '<span class="muted">미확인</span>');
       }
       if (!it.vol) return AI.hasAd === false ? (k === 'total' ? '<span class="muted" title="API 설정에서 검색광고 키를 넣으면 자동으로 표시돼요">키 필요</span>' : '') : '<span class="muted" title="[검색량 붙이기]를 누르면 조회해요">-</span>';
       if (it.vol.error) return '<span class="muted" title="' + esc(it.vol.error) + '">오류</span>';
-      if (it.vol.notFound) return k === 'total' ? '<span class="muted">데이터 없음</span>' : '';
+      if (it.vol.notFound) return k === 'total' ? '<span class="muted">일치값 없음</span>' : '';
       if (k === 'comp') return `<span class="comp ${esc(it.vol.comp)}">${esc(it.vol.comp)}</span>`;
-      if (k === 'pc' && it.vol.pcLow) return '&lt;10';
-      if (k === 'mo' && it.vol.moLow) return '&lt;10';
-      if (k === 'total') { const lab = volLabel(it.vol); return it.vol.pcLow && it.vol.moLow ? `<span class="muted" title="PC·모바일 모두 10 미만 (거의 검색 안 됨)">${lab}</span>` : `<b>${lab}</b>`; }
-      return fmt(it.vol[k]);
+      if (k === 'total') return `<b>${Vol.html(it.vol, esc(volLabel(it.vol)))}</b>`;
+      return Vol.deviceHtml(it.vol, k, '<span class="muted">미확인</span>');
     };
     const header = `<thead><tr><th data-ai-col="check" class="l" style="width:30px"><input type="checkbox" id="aiAll" title="표에 보이는 키워드 전체 체크 / 다시 누르면 전체 해제"></th><th data-ai-col="rowNumber" class="rn">#</th>${COLS.map(([k,n,c]) => `<th data-ai-col="${k}" data-k="${k}" class="${c || ''}">${k==='verify' ? heading : n}<span class="ar">↕</span></th>`).join('')}<th data-ai-col="searchTrend" class="l" title="네이버 데이터랩 상대지수 · 키워드별 추세">검색 추세</th><th data-ai-col="remove"></th></tr></thead>`;
     const rendered = rows.map((it) => ({ key:it.keyword, checked:!!it._sel, html:`<tr>
@@ -1799,16 +1784,7 @@ ${window.WorkTitle.field('aiTitle')}
     $('#aiRejClear').onclick = async () => { if (await uiConfirm(`제외 목록 ${rej.length}개를 모두 비울까요? 비우면 다음 생성에서 다시 나올 수 있어요.`)) { AI.cur.rejected = []; save(); draw(); } };
     $$('[data-unrej]', $('#aiRej')).forEach((a) => (a.onclick = (e) => { e.preventDefault(); AI.cur.rejected = rej.filter((r) => r.keyword !== a.dataset.unrej); save(); draw(); $('#aiRejBox').open = true; }));
   }
-  const fval = (it, k) => {
-    if (k === 'len') return charLen(it.keyword);
-    const v=it.vol;
-    if(isPersonaItem(it)&&(!v||v.error||v.notFound||v[k+'Low']||(k==='total'&&(v.pcLow||v.moLow||v.total==null))))return null;
-    if (!v || v.error || v.notFound) return null;
-    if (k === 'total') return (v.pcLow ? 0 : v.pc || 0) + (v.moLow ? 0 : v.mo || 0);
-    if (k === 'pc') return v.pcLow ? 0 : v.pc ?? null;
-    if (k === 'mo') return v.moLow ? 0 : v.mo ?? null;
-    return null;
-  };
+  const fval = (it, k) => k === 'len' ? charLen(it.keyword) : k === 'total' ? Vol.bounds(it.vol) : Vol.part(it.vol, k);
   function viewRows() {
     const minVol = Math.max(0, Math.round(Number($('#aiMinVol').value) || 0));
     const personaMatch = it => (!AI.tailFilter || it.tail === AI.tailFilter) && (!AI.targetFilter || targetNames(it).includes(AI.targetFilter)) &&
@@ -1824,14 +1800,14 @@ ${window.WorkTitle.field('aiTitle')}
     const guided=AI.items.some(isPersonaItem), minVol=readForm().minVol;
     const extra=guided?['유형','부모 시드','페르소나','발굴 상태','브리프 관련성 (AI)','관련성 검토 횟수','마지막 관련성 사유','월간 검색량 검토 기준','검색량 상태','발견일','검색량 조회일','PC 검색 결과 확인','모바일 검색 결과 확인']:[];
     const dataCol=AI.items.some(it=>it.via);
-    const head = ['키워드', '글자 수', '중복 상태', '구분', '겹치는 기존 키워드', '조건 검증', '적합 횟수', '검증 횟수', '마지막 판정 사유', '의도', '이유', '출처', '월간 검색량', 'PC', 'Mobile', '경쟁 정도', ...extra, ...(dataCol?['실제 데이터 우선 분류']:[])];
-    const num=(it,k)=>it.vol&&!it.vol.error&&!it.vol.notFound?(k==='total'?(isPersonaItem(it)?(personaTotal(it)===''?'':it.vol.pcLow||it.vol.moLow?personaTotal(it):it.vol.pc+it.vol.mo):Vol.out(it.vol)):it.vol[k+'Low']?'<10':it.vol[k]??''):'';
+    const head = ['키워드', '글자 수', '중복 상태', '구분', '겹치는 기존 키워드', '조건 검증', '적합 횟수', '검증 횟수', '마지막 판정 사유', '의도', '이유', '출처', '월간 검색량', 'PC', 'Mobile', '경쟁 정도', '검색량 조회 상태', ...extra, ...(dataCol?['실제 데이터 우선 분류']:[])];
+    const num=(it,k)=>k==='total' ? Vol.out(it.vol) : Vol.deviceOut(it.vol,k);
     const data = [head, ...rows.map((it) => {
       const cs = historicalChecks(it), scoped = briefChecks(it);
       const v = vsum({...it, checks:cs});
-      return [it.keyword, charLen(it.keyword), it.status, it.kind || '', it.match || '', isPersonaItem(it) && !cs.length && !it.decision ? '' : v.label, v.p, v.n, cs.length ? cs[cs.length - 1].reason : '', it.intent || '', it.reason || '', it.source || '', num(it, 'total'), num(it, 'pc'), num(it, 'mo'), it.vol?.comp&&!it.vol.notFound?it.vol.comp:'', ...(guided?(isPersonaItem(it)?[Brief.TAIL_LABELS[it.tail],it.seed||'',(it.personas||[]).map(p=>p.name+(p.source===Brief.SOURCE.ai?' (가설)':'')).join(' · '),statusText(it),isHeld(it)?'':briefVerdict(it),scoped.length,scoped.at(-1)?.reason||'',minVol,volumeReview(it,minVol).label,it.foundAt||'',it.vol?.checkedAt||'','미확인','미확인']:extra.map(()=>'')):[]), ...(dataCol?[it.via==='gap'?'AI 새 표현':it.via==='data'?(it.fit==='core'?'핵심':'주변'):'']:[])];
+      return [it.keyword, charLen(it.keyword), it.status, it.kind || '', it.match || '', isPersonaItem(it) && !cs.length && !it.decision ? '' : v.label, v.p, v.n, cs.length ? cs[cs.length - 1].reason : '', it.intent || '', it.reason || '', it.source || '', num(it, 'total'), num(it, 'pc'), num(it, 'mo'), it.vol?.comp&&!it.vol.notFound?it.vol.comp:'', !it.vol && AI.hasAd === false ? 'API 키 미설정' : Vol.status(it.vol), ...(guided?(isPersonaItem(it)?[Brief.TAIL_LABELS[it.tail],it.seed||'',(it.personas||[]).map(p=>p.name+(p.source===Brief.SOURCE.ai?' (가설)':'')).join(' · '),statusText(it),isHeld(it)?'':briefVerdict(it),scoped.length,scoped.at(-1)?.reason||'',minVol,volumeReview(it,minVol).label,it.foundAt||'',it.vol?.checkedAt||'','미확인','미확인']:extra.map(()=>'')):[]), ...(dataCol?[it.via==='gap'?'AI 새 표현':it.via==='data'?(it.fit==='core'?'핵심':'주변'):'']:[])];
     })];
-    const blob = XlsxLite.writeXlsx([{ name: 'AI 키워드', rows: data, widths: [28,8,10,22,22,12,9,9,22,10,22,15,12,10,10,10,...(guided?[10,24,25,14,20,14,24,20,21,24,24,18,18]:[]),...(dataCol?[16]:[])] }]);
+    const blob = XlsxLite.writeXlsx([{ name: 'AI 키워드', rows: data, widths: [28,8,10,22,22,12,9,9,22,10,22,15,12,10,10,10,16,...(guided?[10,24,25,14,20,14,24,20,21,24,24,18,18]:[]),...(dataCol?[16]:[])] }]);
     const a = document.createElement('a');
     const name = (AI.cur.name || 'AI키워드').replace(/[\\/:*?"<>|]/g, '').slice(0, 30);
     const tag=exportFilters();

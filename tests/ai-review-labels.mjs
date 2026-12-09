@@ -24,7 +24,7 @@ const context = vm.createContext({
   esc:s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]),
   document:{addEventListener(){},createElement:() => ({click(){}})},
   localStorage:{getItem:() => '0'},
-  URL:{createObjectURL:() => 'blob:fixture'}, Vol:{out:v => v.total},
+  URL:{createObjectURL:() => 'blob:fixture'},
   XlsxLite:{writeXlsx:([s]) => { sheet = s; }},
   mockVerify:async (url, body) => {
     assert.equal(url,'/api/ai/verify-stream');
@@ -33,6 +33,7 @@ const context = vm.createContext({
   },
 });
 context.window = context;
+vm.runInContext(read('vol.js'), context);
 vm.runInContext(read('review.js'), context);
 vm.runInContext(read('ai-search-trend.js'), context);
 const ui = read('ai.js');
@@ -114,7 +115,7 @@ assert.match(table,/브리프 관련성 \/ 조건 검증/);
 const row = name => table.split('</tr>').find(html => html.includes('data-go="' + name + '"'));
 assert.match(row('실측영'),/관련 있음[\s\S]*기존 조건 검증: 부적합[\s\S]*<b>0<\/b>[\s\S]*기준 미달/);
 assert.match(row('소량표기'),/&lt;10[\s\S]*기준 미달/);
-assert.match(row('검색량없음'),/데이터 없음/);
+assert.match(row('검색량없음'),/일치값 없음/);
 assert.match(row('고검색량비관련'),/관련성 낮음[\s\S]*기준 충족/);
 exportXlsx();
 const exported = Object.fromEntries(sheet.rows.slice(1).map(row => [row[0], Object.fromEntries(row.map((v,i) => [sheet.rows[0][i],v]))]));
@@ -125,7 +126,8 @@ assert.equal(exported.실측영['마지막 판정 사유'],'이전 검색량 판
 assert.equal(exported.소량표기['월간 검색량'],'<10');
 assert.equal(exported.검색량없음['월간 검색량'],'');
 assert.equal(exported.일부누락['월간 검색량'],'');
-assert.equal(exported.검색량없음['검색량 상태'],'데이터 없음');
+assert.equal(exported.검색량없음['검색량 상태'],'일치값 없음');
+assert.equal(exported.일부누락['검색량 조회 상태'],'일부 미확인');
 assert.equal(exported.검색량없음['월간 검색량 검토 기준'],30);
 assert.equal(exported.직접검색량미달['조건 검증'],'부적합');
 assert.equal(exported.직접검색량미달['브리프 관련성 (AI)'],'');

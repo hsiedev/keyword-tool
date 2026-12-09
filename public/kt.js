@@ -87,8 +87,8 @@
     $('#ktEvent').value = S.q.event || '';
     $('#ktSplit').checked = S.q.split !== false;
     const onHints = () => { S.q.hints = $('#ktHints').value; chips(); saveQ(); };
-    $('#ktHints').oninput = onHints;
-    $('#ktHints').onkeydown = (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); run(); } };
+    AppIME.onCommittedInput($('#ktHints'), onHints);
+    $('#ktHints').onkeydown = e => { if (e.key === 'Enter' && !AppIME.isActive(e)) { e.preventDefault(); run(); } };
     $('#ktHints').onpaste = (e) => { // 엑셀 표나 줄바꿈 목록을 붙여넣으면 쉼표로 바꿈
       const t = e.clipboardData?.getData('text') || '';
       if (!/[\n\t]/.test(t)) return;
@@ -190,33 +190,31 @@
       if (f.hideHint && r.hint) return false;
       if (inc.length && !inc.some((w) => k.includes(w))) return false;
       if (exc.some((w) => k.includes(w))) return false;
-      if (min != null && Vol.lo(r) < min) return false;
-      if (max != null && Vol.lo(r) > max) return false;
+      if (!Vol.matches(r, min, max)) return false;
       if (f.comp && r.comp !== f.comp) return false;
       if (f.from && !(r.from || []).includes(f.from)) return false;
       return true;
     });
     const { key, dir } = S.sort;
-    const val = (r) => (key === 'comp' ? COMP[r.comp] || 0 : key === 'keyword' ? r.keyword : key === 'from' ? (r.from || []).join(',') : key === 'total' ? Vol.lo(r) : Number(r[key]) || 0);
-    list = list.slice().sort((a, b) => (b.hint - a.hint) || (typeof val(a) === 'string' ? val(a).localeCompare(val(b), 'ko') * dir : (val(a) - val(b)) * dir));
-    return list;
+    const val = r => key === 'comp' ? COMP[r.comp] || 0 : key === 'keyword' ? r.keyword : key === 'from' ? (r.from || []).join(',') : key === 'total' ? Vol.lo(r) : key === 'pc' || key === 'mo' ? Vol.deviceLo(r, key) : r[key];
+    return list.sort((a, b) => {
+      const x = val(a), y = val(b);
+      if (x == null || y == null) return Number(x == null) - Number(y == null);
+      return (Number(b.hint) - Number(a.hint)) || (typeof x === 'string' ? x.localeCompare(y, 'ko') * dir : (x - y) * dir);
+    });
   }
-  const lowTxt = (n, low) => (low ? '<span class="muted">&lt; 10</span>' : num(n));
+  let renderedResult;
   function drawRes() {
     const box = $('#ktRes'); if (!box) return;
     if (!S.res) { box.innerHTML = `<div class="card kt-empty"><b>이렇게 써 보세요</b><ul><li>대표 키워드 2~5개를 함께 넣으면 서로 겹치는 연관 키워드까지 한 표로 볼 수 있어요.</li><li>'크리스마스' 테마나 '12월'을 고르면 그 시즌에 많이 찾는 키워드가 나와요. 키워드와 같이 쓰면 시즌에 맞춰 좁혀져요.</li><li>결과에서 고른 키워드는 대량 분석이나 AI 키워드 생성기로 바로 보낼 수 있어요.</li></ul></div>`; return; }
     const all = S.res.rows, list = rows(), shown = list.slice(0, S.show);
-    const sum = (k) => list.reduce((a, r) => a + (Number(r[k]) || 0), 0);
+    const summary = Vol.summarize(list);
     const hints = S.res.hints || [];
     const sel = [...S.checked].filter((k) => all.some((r) => r.keyword === k));
     const arrow = (k) => (S.sort.key === k ? (S.sort.dir < 0 ? ' ▼' : ' ▲') : '');
-    box.innerHTML = `
-      <div class="kt-sum">
-        <div><span>연관 키워드</span><b>${num(all.length)}</b></div>
-        <div><span>필터 후</span><b>${num(list.length)}</b></div>
-        <div><span>월간 검색량 합계</span><b>${num(sum('total'))}</b></div>
-        <div><span>경쟁 높음</span><b>${num(list.filter((r) => r.comp === '높음').length)}</b></div>
-      </div>
+    // 같은 조회 결과에서는 필터 DOM을 유지해요. 한글 조합·커서·포커스가 그대로 남아요.
+    if (renderedResult !== S.res || !box.querySelector('#ktResultRows')) {
+      box.innerHTML = `<div class="kt-sum" id="ktSum"></div>
       <div class="card kt-resc">
         <div class="kt-head"><div><b>${esc(label(S.res.q))}</b> <span class="muted">${new Date(S.res.at).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })} 조회 · 최근 30일 기준</span></div></div>
         <div class="kt-filters">
@@ -226,8 +224,20 @@
           <div class="seg" id="kfComp">${['', '높음', '중간', '낮음'].map((c) => `<button type="button" data-c="${c}" class="${S.f.comp === c ? 'on' : ''}">${c || '경쟁 전체'}</button>`).join('')}</div>
           ${hints.length > 1 && S.res.q.split ? `<label>찾은 기준 <select class="inp" id="kfFrom"><option value="">전체</option>${hints.map((h) => `<option ${S.f.from === h ? 'selected' : ''}>${esc(h)}</option>`).join('')}</select></label>` : ''}
           <label class="inl"><input type="checkbox" class="sw" id="kfHide" ${S.f.hideHint ? 'checked' : ''}> 입력 키워드 숨기기</label>
-          ${S.f.inc || S.f.exc || S.f.min || S.f.max || S.f.comp || S.f.from || S.f.hideHint ? '<button type="button" class="ext" id="kfClear">필터 지우기</button>' : ''}
+          <button type="button" class="ext hidden" id="kfClear">필터 지우기</button>
         </div>
+        <div id="ktResultRows"></div>
+      </div>`;
+      renderedResult = S.res;
+      bindFilters();
+    }
+    $('#kfClear').classList.toggle('hidden', !Object.values(S.f).some(Boolean));
+    $('#ktSum').innerHTML = `
+      <div><span>연관 키워드</span><b>${num(all.length)}</b></div>
+      <div><span>필터 후</span><b>${num(list.length)}</b></div>
+      <div title="확인된 값과 소량 범위만 더한 값이에요"><span>${summary.unknownCount ? '확인된 검색량 합계' : '월간 검색량 합계'}</span><b>${summary.label}</b>${summary.unknownCount ? '<span>미확인 ' + num(summary.unknownCount) + '개 제외</span>' : ''}</div>
+      <div><span>경쟁 높음</span><b>${num(list.filter(r => r.comp === '높음').length)}</b></div>`;
+    $('#ktResultRows').innerHTML = `
         <div class="kt-acts">
           <span class="kt-target">${sel.length ? `<b>체크한 ${num(sel.length)}개</b>` : `체크 없음 → <b>필터 결과 ${num(list.length)}개</b>`}에</span>
           <button class="btn pri" id="ktToBulk">대량 분석으로</button>
@@ -240,22 +250,39 @@
         <div class="tbl-wrap kt-tbl"><table class="rel" id="ktTbl">
           <thead><tr class="kt-grp"><th rowspan="2" class="ck"><input type="checkbox" id="ktAll" title="보이는 키워드 전체 선택 · 다시 누르면 해제"></th><th rowspan="2">#</th><th rowspan="2" class="l s" data-s="keyword">키워드${arrow('keyword')}</th>${hints.length > 1 && S.res.q.split ? `<th rowspan="2" class="l s" data-s="from">찾은 기준${arrow('from')}</th>` : ''}<th colspan="3">월간 검색량</th><th colspan="2">월평균 클릭수</th><th colspan="2">월평균 클릭률</th><th rowspan="2" class="s" data-s="comp">경쟁${arrow('comp')}</th><th rowspan="2" class="s" data-s="adDepth" title="월평균 노출 광고 수">노출 광고${arrow('adDepth')}</th></tr>
           <tr>${['pc', 'mo', 'total', 'pcClk', 'moClk', 'pcCtr', 'moCtr'].map((k) => `<th class="s" data-s="${k}">${COLS.find((c) => c[0] === k)[1]}${arrow(k)}</th>`).join('')}</tr></thead>
-          <tbody>${shown.map((r, i) => `<tr class="${r.hint ? 'kt-hint' : ''}${S.checked.has(r.keyword) ? ' sel' : ''}"><td class="ck"><input type="checkbox" data-k="${esc(r.keyword)}" ${S.checked.has(r.keyword) ? 'checked' : ''}></td><td class="muted">${i + 1}</td><td class="l kwc"><a href="#" data-go="${esc(r.keyword)}">${esc(r.keyword)}</a>${r.hint ? ' <span class="kt-badge">입력</span>' : ''}</td>${hints.length > 1 && S.res.q.split ? `<td class="l kt-from">${(r.from || []).length ? r.from.map((h) => `<span class="chip">${esc(h)}</span>`).join(' ') : '<span class="muted">함께</span>'}</td>` : ''}<td>${lowTxt(r.pc, r.pcLow)}</td><td>${lowTxt(r.mo, r.moLow)}</td><td><b>${Vol.html(r)}</b></td><td>${r.pcClk}</td><td>${r.moClk}</td><td>${r.pcCtr}%</td><td>${r.moCtr}%</td><td><span class="comp c${COMP[r.comp] || 0}">${esc(r.comp)}</span></td><td>${r.adDepth}</td></tr>`).join('') || `<tr><td colspan="14" class="muted" style="padding:28px">필터에 맞는 키워드가 없어요</td></tr>`}</tbody></table></div>
+          <tbody>${shown.map((r, i) => `<tr class="${r.hint ? 'kt-hint' : ''}${S.checked.has(r.keyword) ? ' sel' : ''}"><td class="ck"><input type="checkbox" data-k="${esc(r.keyword)}" ${S.checked.has(r.keyword) ? 'checked' : ''}></td><td class="muted">${i + 1}</td><td class="l kwc"><a href="#" data-go="${esc(r.keyword)}">${esc(r.keyword)}</a>${r.hint ? ' <span class="kt-badge">입력</span>' : ''}</td>${hints.length > 1 && S.res.q.split ? `<td class="l kt-from">${(r.from || []).length ? r.from.map((h) => `<span class="chip">${esc(h)}</span>`).join(' ') : '<span class="muted">함께</span>'}</td>` : ''}<td>${Vol.deviceHtml(r, 'pc')}</td><td>${Vol.deviceHtml(r, 'mo')}</td><td><b>${Vol.html(r, esc(Vol.status(r)))}</b></td><td>${r.pcClk}</td><td>${r.moClk}</td><td>${r.pcCtr}%</td><td>${r.moCtr}%</td><td><span class="comp c${COMP[r.comp] || 0}">${esc(r.comp)}</span></td><td>${r.adDepth}</td></tr>`).join('') || `<tr><td colspan="14" class="muted" style="padding:28px">필터에 맞는 키워드가 없어요</td></tr>`}</tbody></table></div>
         ${list.length > shown.length ? `<div class="kt-more"><button class="btn" id="ktMore">${num(Math.min(200, list.length - shown.length))}개 더 보기</button> <span class="muted">${num(shown.length)} / ${num(list.length)}개 표시</span></div>` : ''}
-        <p class="muted kt-note">검색량은 네이버 키워드 도구의 최근 30일 값이에요. '&lt; 10'은 10회 미만이라, 합계는 그쪽을 0~9로 보고 범위로 보여줘요(예: 100~109, 둘 다면 &lt;20). 클릭수·클릭률은 광고 기준 평균이에요. 키워드를 누르면 키워드 분석으로 열려요.</p>
-      </div>`;
+        <p class="muted kt-note">검색량은 네이버 키워드 도구의 최근 30일 값이에요. '&lt; 10'은 10회 미만이라, 합계는 그쪽을 0~9로 보고 범위로 보여줘요(예: 100~109, 둘 다면 &lt;20). 숫자 필터는 범위 전체가 조건을 만족하는 경우만 남겨요. 클릭수·클릭률은 광고 기준 평균이에요. 키워드를 누르면 키워드 분석으로 열려요.</p>`;
     bindRes(list);
   }
+  function bindFilters() {
+    let timer = 0;
+    const fields = { '#kfInc':'inc', '#kfExc':'exc', '#kfMin':'min', '#kfMax':'max' };
+    for (const [id, key] of Object.entries(fields)) {
+      const el = $(id);
+      AppIME.onCommittedInput(el, () => {
+        if (!el.isConnected) return;
+        S.f[key] = el.value;
+        clearTimeout(timer);
+        timer = setTimeout(() => { if (el.isConnected) drawRes(); }, 250);
+      });
+    }
+    $$('#kfComp button').forEach(b => b.onclick = () => {
+      S.f.comp = b.dataset.c; $$('#kfComp button').forEach(x => x.classList.toggle('on', x === b)); drawRes();
+    });
+    if ($('#kfFrom')) $('#kfFrom').onchange = e => { S.f.from = e.target.value; drawRes(); };
+    $('#kfHide').onchange = e => { S.f.hideHint = e.target.checked; drawRes(); };
+    $('#kfClear').onclick = () => {
+      clearTimeout(timer);
+      S.f = { inc:'', exc:'', min:'', max:'', comp:'', from:'', hideHint:false };
+      for (const id of Object.keys(fields)) $(id).value = '';
+      if ($('#kfFrom')) $('#kfFrom').value = '';
+      $('#kfHide').checked = false;
+      $$('#kfComp button').forEach(b => b.classList.toggle('on', !b.dataset.c));
+      drawRes();
+    };
+  }
   function bindRes(list) {
-    let t = 0;
-    const later = (fn) => { clearTimeout(t); t = setTimeout(fn, 250); };
-    const keep = (id, fn) => { const el = $(id); if (!el) return; el.oninput = () => later(() => { fn(el); const pos = el.selectionStart; drawRes(); const n = $(id); n.focus(); try { n.setSelectionRange(pos, pos); } catch {} }); };
-    keep('#kfInc', (el) => (S.f.inc = el.value)); keep('#kfExc', (el) => (S.f.exc = el.value));
-    keep('#kfMin', (el) => (S.f.min = el.value)); keep('#kfMax', (el) => (S.f.max = el.value));
-    $$('#kfComp button').forEach((b) => (b.onclick = () => { S.f.comp = b.dataset.c; drawRes(); }));
-    if ($('#kfFrom')) $('#kfFrom').onchange = (e) => { S.f.from = e.target.value; drawRes(); };
-    $('#kfHide').onchange = (e) => { S.f.hideHint = e.target.checked; drawRes(); };
-    if ($('#kfClear')) $('#kfClear').onclick = () => { S.f = { inc: '', exc: '', min: '', max: '', comp: '', from: '', hideHint: false }; drawRes(); };
     $$('#ktTbl th[data-s]').forEach((th) => (th.onclick = () => { const k = th.dataset.s; S.sort = { key: k, dir: S.sort.key === k ? -S.sort.dir : k === 'keyword' || k === 'from' ? 1 : -1 }; drawRes(); }));
     $$('#ktTbl input[data-k]').forEach((c) => (c.onchange = () => { if (c.checked) S.checked.add(c.dataset.k); else S.checked.delete(c.dataset.k); c.closest('tr').classList.toggle('sel', c.checked); acts(list); }));
     const vis = $$('#ktTbl input[data-k]').map((c) => c.dataset.k);
@@ -282,9 +309,9 @@
     $('#ktTxt').onclick = () => dl(new Blob(['\ufeff' + pick().join('\r\n')], { type: 'text/plain;charset=utf-8' }), 'txt');
     $('#ktXlsx').onclick = () => {
       const keys = new Set(pick()), src = list.filter((r) => keys.has(r.keyword));
-      const head = ['키워드', '찾은 기준', 'PC 검색량', '모바일 검색량', '합계', 'PC 클릭수', '모바일 클릭수', 'PC 클릭률(%)', '모바일 클릭률(%)', '경쟁', '노출 광고 수'];
-      const data = src.map((r) => [r.keyword, (r.from || []).join(', ') || (r.hint ? '입력' : ''), r.pcLow ? '< 10' : r.pc, r.moLow ? '< 10' : r.mo, Vol.out(r), r.pcClk, r.moClk, r.pcCtr, r.moCtr, r.comp, r.adDepth]);
-      dl(window.XlsxLite.writeXlsx([{ name: '키워드 도구', rows: [head, ...data], widths: [26, 18, 11, 11, 11, 10, 10, 10, 10, 8, 10] }]), 'xlsx');
+      const head = ['키워드', '찾은 기준', 'PC 검색량', '모바일 검색량', '합계', 'PC 클릭수', '모바일 클릭수', 'PC 클릭률(%)', '모바일 클릭률(%)', '경쟁', '노출 광고 수', '검색량 상태'];
+      const data = src.map((r) => [r.keyword, (r.from || []).join(', ') || (r.hint ? '입력' : ''), Vol.deviceOut(r, 'pc'), Vol.deviceOut(r, 'mo'), Vol.out(r), r.pcClk, r.moClk, r.pcCtr, r.moCtr, r.comp, r.adDepth, Vol.status(r)]);
+      dl(window.XlsxLite.writeXlsx([{ name: '키워드 도구', rows: [head, ...data], widths: [26, 18, 11, 11, 11, 10, 10, 10, 10, 8, 10, 16] }]), 'xlsx');
     };
   }
   function acts(list) {

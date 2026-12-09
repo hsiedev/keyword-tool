@@ -16,12 +16,13 @@ window.FilterBar = function (el, { ranges = [], main = [], onChange = () => {}, 
       ${more.length ? '<button type="button" class="btn fmore">상세 필터 ▾</button>' : ''}
       <button type="button" class="btn freset hidden">필터 초기화</button>
       <span class="fwarn"></span>
-    </div>${more.length ? `<div class="fdetail hidden">${more.map(rangeHTML).join('')}<div class="muted fhint">범위는 그 값을 포함해요 (예: 최소 100 = 100 이상). 값이 없는 키워드(조회 안 됨·데이터 없음)는 범위를 지정하면 빠져요.</div></div>` : ''}`;
+    </div>${more.length ? `<div class="fdetail hidden">${more.map(rangeHTML).join('')}<div class="muted fhint">범위는 그 값을 포함해요 (예: 최소 100 = 100 이상). 미확인 값과, 조건을 확실히 충족하지 않는 소량 범위는 제외해요.</div></div>` : ''}`;
   const q = (s) => el.querySelector(s);
   let timer = null;
   const fire = () => { status(); clearTimeout(timer); timer = setTimeout(onChange, 120); };
-  q('.fq').oninput = (e) => { st.q = e.target.value; fire(); };
-  q('.fex').oninput = (e) => { st.ex = e.target.value; fire(); };
+  for (const [selector, key] of [['.fq', 'q'], ['.fex', 'ex']]) {
+    AppIME.onCommittedInput(q(selector), el => { st[key] = el.value; fire(); });
+  }
   el.querySelectorAll('.fmin,.fmax').forEach((inp) => (inp.oninput = () => {
     const k = inp.dataset.k;
     st.r[k] = st.r[k] || {};
@@ -57,7 +58,7 @@ window.FilterBar = function (el, { ranges = [], main = [], onChange = () => {}, 
   }
   function reset() { st.q = ''; st.ex = ''; st.r = {}; sync(); }
   const nk = (s) => String(s || '').toLowerCase().replace(/\s+/g, '');
-  // getV(key) → 숫자 (없으면 null)
+  // getV(key) → 숫자 또는 [하한, 상한]. 없으면 null.
   function pass(kw, getV) {
     const k = nk(kw);
     const inc = st.q.split(/[,\s]+/).map(nk).filter(Boolean);
@@ -67,10 +68,10 @@ window.FilterBar = function (el, { ranges = [], main = [], onChange = () => {}, 
     for (const key in st.r) {
       const a = num(st.r[key].min), b = num(st.r[key].max);
       if (a == null && b == null) continue;
-      const v = getV(key);
-      if (v == null || typeof v !== 'number' || isNaN(v)) return false;
-      if (a != null && v < a) return false;
-      if (b != null && v > b) return false;
+      const v = getV(key), [lower, upper] = Array.isArray(v) ? v : [v, v];
+      if (!Number.isFinite(lower) || !Number.isFinite(upper)) return false;
+      if (a != null && lower < a) return false;
+      if (b != null && upper > b) return false;
     }
     return true;
   }

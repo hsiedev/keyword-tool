@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 const src = fs.readFileSync(new URL('../public/bulk.js', import.meta.url), 'utf8');
 const title = fs.readFileSync(new URL('../public/work-title.js', import.meta.url), 'utf8');
+const volume = fs.readFileSync(new URL('../public/vol.js', import.meta.url), 'utf8');
 const nodes = new Map();
 const $ = id => {
   if (!nodes.has(id)) nodes.set(id, { style: {}, classList: { toggle(){}, add(){}, remove(){} }, textContent: '', closest: () => ({ classList: { toggle(){}, add(){}, remove(){} } }) });
@@ -24,7 +25,7 @@ async function fetch(url, opts) {
     $('#bStop').onclick();
     throw new DOMException('stopped', 'AbortError');
   }
-  const events = [{ type: 'start', steps: ['검색량'] }, { type: 'rows', rows: body.keywords.map(keyword => ({ keyword, total: 20 })) }, { type: 'done', total: body.keywords.length }];
+  const events = [{ type: 'start', steps: ['검색량'] }, { type: 'rows', rows: body.keywords.map(keyword => ({ keyword, pc:10, mo:10, total:20 })) }, { type: 'done', total: body.keywords.length }];
   return new Response(events.map(e => 'data: ' + JSON.stringify(e) + '\n\n').join(''), { headers: { 'content-type': 'text/event-stream' } });
 }
 function boot() {
@@ -33,6 +34,8 @@ function boot() {
   assert.notEqual(fixture, src);
   const sandbox = vm.createContext(ctx);
   vm.runInContext(title, sandbox); // index.html처럼 공통 제목 모듈을 먼저 로드
+  vm.runInContext(volume, sandbox);
+  ctx.Vol = ctx.window.Vol;
   vm.runInContext(fixture, sandbox);
   return ctx.window.__BULK;
 }

@@ -8,6 +8,7 @@
 <script>(function(){try{var t=localStorage.getItem('theme')||'light';if(t==='dark'||(t==='system'&&matchMedia('(prefers-color-scheme: dark)').matches))document.documentElement.classList.add('dark');}catch(e){}})();</script>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
 <script src="vol.js"></script>
+<script src="ime.js"></script>
 <link rel="stylesheet" href="app.css">
 <link rel="stylesheet" href="ai-brief.css">
 <link rel="stylesheet" href="ai-search-trend.css">
@@ -208,12 +209,17 @@ function hideTip() { tip.style.display = 'none'; }
 
 /* ---------------------------------------------------------------- 차트 (SVG) */
 function niceMax(v) { if (v <= 0) return 1; const p = Math.pow(10, Math.floor(Math.log10(v))); const n = v / p; return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 5 ? 5 : 10) * p; }
-function register(el, fn) { charts.push({ el, fn }); fn(); }
+function register(el, fn) {
+  for (let i = charts.length - 1; i >= 0; i--) if (charts[i].el === el || !charts[i].el.isConnected) charts.splice(i, 1);
+  charts.push({ el, fn }); fn();
+}
 
 function lineChart(el, { labels, series, height = 260, yFmt = fmtK, area = true, tipLabel = (l) => l }) {
   register(el, () => {
     const W = el.clientWidth || 700, H = height, pl = 52, pr = 14, pt = 12, pb = 28;
-    const max = niceMax(Math.max(1, ...series.flatMap((s) => s.values)));
+    const valid = series.flatMap(s => s.values.filter(Number.isFinite));
+    if (!labels.length || !valid.length) { el.textContent = '표시할 추이 데이터가 없어요.'; return; }
+    const max = niceMax(Math.max(1, ...valid));
     const n = labels.length, step = (W - pl - pr) / Math.max(1, n - 1);
     const X = (i) => pl + i * step, Y = (v) => pt + (H - pt - pb) * (1 - v / max);
     let g = '';
@@ -224,9 +230,18 @@ function lineChart(el, { labels, series, height = 260, yFmt = fmtK, area = true,
       if (show) g += `<text x="${X(i)}" y="${H - 8}" font-size="11" fill="var(--chart-text)" text-anchor="${i === 0 ? 'start' : i === n - 1 ? 'end' : 'middle'}">${esc(l)}</text>`;
     });
     for (const s of series) {
-      const pts = s.values.map((v, i) => `${X(i)},${Y(v)}`).join(' ');
-      if (area && series.length === 1) g += `<polygon points="${X(0)},${Y(0)} ${pts} ${X(n - 1)},${Y(0)}" fill="${s.color}" opacity=".12"/>`;
-      g += `<polyline points="${pts}" fill="none" stroke="${s.color}" stroke-width="2.2" stroke-linejoin="round" ${s.dash ? 'stroke-dasharray="5 4"' : ''}/>`;
+      // 누락 구간을 0으로 찍거나 가로질러 잇지 않아요.
+      const drawSpan = (start, end) => {
+        if (start === end) { g += `<circle cx="${X(start)}" cy="${Y(s.values[start])}" r="2.6" fill="${s.color}"/>`; return; }
+        const pts = s.values.slice(start, end + 1).map((v, i) => `${X(start + i)},${Y(v)}`).join(' ');
+        if (area && series.length === 1) g += `<polygon points="${X(start)},${Y(0)} ${pts} ${X(end)},${Y(0)}" fill="${s.color}" opacity=".12"/>`;
+        g += `<polyline points="${pts}" fill="none" stroke="${s.color}" stroke-width="2.2" stroke-linejoin="round" ${s.dash ? 'stroke-dasharray="5 4"' : ''}/>`;
+      };
+      let start = -1;
+      for (let i = 0; i <= n; i++) {
+        if (i < n && Number.isFinite(s.values[i])) { if (start < 0) start = i; }
+        else if (start >= 0) { drawSpan(start, i - 1); start = -1; }
+      }
     }
     g += `<line class="hl" x1="0" x2="0" y1="${pt}" y2="${H - pb}" stroke="var(--muted-fg)" stroke-dasharray="3 3" style="display:none"/>`;
     g += series.map((s, si) => `<circle class="dot d${si}" r="4" fill="var(--card)" stroke="${s.color}" stroke-width="2" style="display:none"/>`).join('');
@@ -235,8 +250,12 @@ function lineChart(el, { labels, series, height = 260, yFmt = fmtK, area = true,
     svg.lastChild.addEventListener('mousemove', (e) => {
       const r = svg.getBoundingClientRect(); const i = Math.max(0, Math.min(n - 1, Math.round((e.clientX - r.left - pl) / step)));
       hl.setAttribute('x1', X(i)); hl.setAttribute('x2', X(i)); hl.style.display = '';
-      series.forEach((s, si) => { const d = $('.d' + si, svg); d.setAttribute('cx', X(i)); d.setAttribute('cy', Y(s.values[i])); d.style.display = ''; });
-      showTip(e, `<b>${esc(tipLabel(labels[i], i))}</b><br>` + series.map((s) => `<span style="color:${s.color}">●</span> ${esc(s.name)}: ${s.fmt ? s.fmt(s.values[i], i) : fmt(s.values[i])}`).join('<br>'));
+      series.forEach((s, si) => {
+        const d = $('.d' + si, svg), v = s.values[i];
+        if (!Number.isFinite(v)) { d.style.display = 'none'; return; }
+        d.setAttribute('cx', X(i)); d.setAttribute('cy', Y(v)); d.style.display = '';
+      });
+      showTip(e, `<b>${esc(tipLabel(labels[i], i))}</b><br>` + series.map((s) => `<span style="color:${s.color}">●</span> ${esc(s.name)}: ${!Number.isFinite(s.values[i]) ? '미확인' : s.fmt ? s.fmt(s.values[i], i) : fmt(s.values[i])}`).join('<br>'));
     });
     svg.lastChild.addEventListener('mouseleave', () => { hl.style.display = 'none'; $$('.dot', svg).forEach((d) => (d.style.display = 'none')); hideTip(); });
   });
@@ -715,11 +734,11 @@ function render() {
 /* ---------------------------------------------------------------- 기본 정보 */
 function renderBasic(d) {
   const v = d.volume || {}, c = d.content, t = d.trend, ins = d.insight || {};
-  const low = (flag, n) => (flag ? '&lt; 10' : fmt(n));
+  const vv = d.volume || (d.missing?.ad ? { unconfigured:true } : d.errors?.['검색량'] ? { error:true } : null);
   const g = ins.grade;
   const sat = ins.saturation;
   const bids = d.bids;
-  const prevPct = t && t.lastMonth ? ((t.projected - t.lastMonth) / t.lastMonth) * 100 : null;
+  const prevPct = t?.projected != null && t.lastMonth > 0 ? ((t.projected - t.lastMonth) / t.lastMonth) * 100 : null;
   $('#sec-basic').innerHTML = `
     <h2>기본 정보 <span class="kw">'${esc(d.keyword)}'</span></h2>
     <div class="chips" style="margin-bottom:14px">
@@ -727,18 +746,18 @@ function renderBasic(d) {
       <span class="chip">키워드 등급 ${g ? `<span class="grade ${g.grade}">${g.grade}</span> <span class="muted">${esc(g.desc)}</span>` : NA}</span>
       <span class="chip">성인 키워드 <b>${d.adult == null ? NA : d.adult ? '성인 키워드' : '비성인 키워드'}</b></span>
       ${d.errata ? `<span class="chip click" data-go="${esc(d.errata)}">혹시 <b>${esc(d.errata)}</b>?</span>` : ''}
-      ${v.notFound ? `<span class="chip" style="color:#b91c1c">검색광고 키워드 도구에 없는 키워드예요</span>` : ''}
+      ${v.notFound ? '<span class="chip">검색광고가 일치 키워드의 값을 반환하지 않았어요</span>' : ''}
     </div>
     <div class="grid g3">
       <div class="card"><h3>월간 검색량 <span class="muted">최근 30일</span></h3>
-        <div class="stat3"><div><div class="v pc">${low(v.pcLow, v.pc)}</div><div class="l">PC</div></div><div><div class="v mo">${low(v.moLow, v.mo)}</div><div class="l">Mobile</div></div><div><div class="v">${Vol.html(v, NA)}</div><div class="l">Total</div></div></div>
+        <div class="stat3"><div><div class="v pc">${Vol.deviceHtml(vv, 'pc', NA)}</div><div class="l">PC</div></div><div><div class="v mo">${Vol.deviceHtml(vv, 'mo', NA)}</div><div class="l">Mobile</div></div><div><div class="v">${Vol.html(vv, esc(Vol.status(vv)))}</div><div class="l">Total</div></div></div>
       </div>
       <div class="card"><h3>월간 콘텐츠 발행량 <span class="muted">누적 문서 수</span></h3>
         <div class="stat3"><div><div class="v">${fmtK(c?.blog)}</div><div class="l">블로그</div></div><div><div class="v">${fmtK(c?.cafe)}</div><div class="l">카페</div></div><div><div class="v">${fmtK(c?.total)}</div><div class="l">전체</div></div></div>
         ${c ? `<div class="muted" style="margin-top:8px;text-align:center">최근 30일 블로그 신규 발행 약 <b>${fmt(c.blogRecent30)}</b>건</div>` : ''}
       </div>
       <div class="card"><h3>${t ? Number(t.curMonth.slice(5)) + '월' : '이번 달'} 예상 검색량</h3>
-        <div class="big">${fmt(t?.projected)}</div>
+        <div class="big">${t && t.projected == null ? '미산정' : fmt(t?.projected)}</div>
         <div class="kv"><span>${t ? `${Number(t.curMonth.slice(5))}월 1일~어제 누적` : '누적'}</span><b>${fmt(t?.mtd)}</b></div>
         <div class="kv"><span>지난달 검색량 (추정)</span><b>${fmt(t?.lastMonth)} ${prevPct == null ? '' : `<span style="color:${prevPct >= 0 ? '#16a34a' : '#ef4444'}">(${prevPct >= 0 ? '+' : ''}${prevPct.toFixed(1)}%)</span>`}</b></div>
       </div>
@@ -801,24 +820,25 @@ function relRows() {
   const f = REL.filters;
   let rows = (STATE.related || []).map((r) => {
     const blog = REL.blog[r.keyword];
-    const sat = blog != null && r.total ? (blog / r.total) * 100 : null;
+    const total = Vol.exact(r);
+    const sat = blog != null && total > 0 ? (blog / total) * 100 : null;
     return { ...r, clk: r.pcClk + r.moClk, ctr: +(((r.pcCtr + r.moCtr) / 2).toFixed(2)), blog, sat };
   });
   if (REL.cluster) rows = rows.filter((r) => r.keyword.includes(REL.cluster));
   const incs = f.inc.split(/[,\s]+/).filter(Boolean), excs = f.exc.split(/[,\s]+/).filter(Boolean);
   if (incs.length) rows = rows.filter((r) => incs.every((w) => r.keyword.includes(w)));
   if (excs.length) rows = rows.filter((r) => !excs.some((w) => r.keyword.includes(w)));
-  if (f.min !== '') rows = rows.filter((r) => Vol.lo(r) >= +f.min);
-  if (f.max !== '') rows = rows.filter((r) => Vol.lo(r) <= +f.max);
+  rows = rows.filter(r => Vol.matches(r, f.min === '' ? null : +f.min, f.max === '' ? null : +f.max));
   if (f.comp) rows = rows.filter((r) => r.comp === f.comp);
   const { key, dir } = REL.sort;
   rows.sort((a, b) => {
     const CR = { 높음: 3, 중간: 2, 낮음: 1 }; // 경쟁은 가나다가 아니라 정도 순으로
     // 검색량은 아래쪽 값으로 (<10 = 0, 모든 화면 같은 규칙)
-    const pick = (r) => (key === 'comp' ? CR[r.comp] ?? 0 : key === 'total' ? Vol.lo(r) : r[key]);
+    const pick = (r) => (key === 'comp' ? CR[r.comp] ?? 0 : key === 'total' ? Vol.lo(r) : key === 'pc' || key === 'mo' ? Vol.deviceLo(r, key) : r[key]);
     const x = pick(a), y = pick(b);
     if (typeof x === 'string') return x.localeCompare(y, 'ko') * dir;
-    return ((x ?? -1) - (y ?? -1)) * dir;
+    if (x == null || y == null) return Number(x == null) - Number(y == null);
+    return (x - y) * dir;
   });
   return rows;
 }
@@ -855,7 +875,8 @@ function renderRelated() {
     </div>`;
   $$('#clusters [data-cl]').forEach((x) => (x.onclick = () => { REL.cluster = x.dataset.cl; REL.page = 1; $$('#clusters .chip').forEach((c) => c.classList.toggle('on', c === x)); drawRelTable(); }));
   const bind = (id, k) => ($('#' + id).oninput = (e) => { REL.filters[k] = e.target.value; REL.page = 1; drawRelTable(); });
-  bind('fInc', 'inc'); bind('fExc', 'exc'); bind('fMin', 'min'); bind('fMax', 'max'); bind('fComp', 'comp');
+  for (const [id,k] of [['fInc','inc'],['fExc','exc']]) AppIME.onCommittedInput($('#'+id), el => { REL.filters[k] = el.value; REL.page = 1; drawRelTable(); });
+  bind('fMin', 'min'); bind('fMax', 'max'); bind('fComp', 'comp');
   $('#csvBtn').onclick = downloadCsv;
   $('#relTxt').onclick = () => downloadTxt(relRows().map((r) => r.keyword), `연관키워드_${STATE.keyword}_${new Date().toISOString().slice(0, 10)}`);
   $('#loadBlog').onclick = loadBlogCounts;
@@ -876,17 +897,18 @@ function drawRelTable() {
   const view = rows.slice((REL.page - 1) * PAGE_REL(), REL.page * PAGE_REL());
   const { key, dir } = REL.sort;
   const gradeOf = (r) => {
-    if (r.blog == null) return '<span class="muted">-</span>';
-    const rr = r.blog / Math.max(1, r.total);
+    const total = Vol.exact(r);
+    if (r.blog == null || total == null) return '<span class="muted">-</span>';
+    const rr = r.blog / Math.max(1, total);
     const A = RULES().analysis || {}, gb = A.gradeBands || [1, 3, 10, 50];
-    const g = r.total < (A.gradeMinVol ?? 100) ? 'D' : rr < gb[0] ? 'S' : rr < gb[1] ? 'A' : rr < gb[2] ? 'B' : rr < gb[3] ? 'C' : 'D';
+    const g = total < (A.gradeMinVol ?? 100) ? 'D' : rr < gb[0] ? 'S' : rr < gb[1] ? 'A' : rr < gb[2] ? 'B' : rr < gb[3] ? 'C' : 'D';
     return `<span class="grade ${g}" style="width:22px;height:22px;font-size:12px">${g}</span>`;
   };
   $('#relTbl').innerHTML = `<thead><tr><th class="l" style="width:30px"><input type="checkbox" id="relAll" title="표에 보이는 키워드 전체 체크 (필터 적용, 모든 페이지) / 다시 누르면 전체 해제"></th>${COLS.map(([k, n, cl]) => `<th data-k="${k}" class="${cl || ''} ${key === k ? 'sorted' : ''}">${n}<span class="ar">${key === k ? (dir < 0 ? '▼' : '▲') : '↕'}</span></th>`).join('')}<th>등급</th></tr></thead>
   <tbody>${view.map((r) => `<tr>
     <td class="l"><input type="checkbox" data-sel="${esc(r.keyword)}" ${REL.selected.has(r.keyword) ? 'checked' : ''}></td>
     <td class="l kwc"><a href="?keyword=${encodeURIComponent(r.keyword)}" data-run="${esc(r.keyword)}">${esc(r.keyword)}</a></td>
-    <td><b>${Vol.html(r, NA)}</b></td><td class="pc">${r.pcLow ? '&lt;10' : fmt(r.pc)}</td><td class="mo">${r.moLow ? '&lt;10' : fmt(r.mo)}</td>
+    <td><b>${Vol.html(r, esc(Vol.status(r)))}</b></td><td class="pc">${Vol.deviceHtml(r, 'pc', NA)}</td><td class="mo">${Vol.deviceHtml(r, 'mo', NA)}</td>
     <td>${fmt(r.clk)}</td><td>${r.ctr}%</td><td><span class="comp ${esc(r.comp)}">${esc(r.comp)}</span></td><td>${r.adDepth}</td>
     <td>${r.blog == null ? '<span class="muted">-</span>' : fmt(r.blog)}</td><td>${r.sat == null ? '<span class="muted">-</span>' : fmt(r.sat) + '%'}</td><td>${gradeOf(r)}</td>
   </tr>`).join('') || `<tr><td colspan="12" class="l muted" style="padding:20px">${STATE.missing?.ad ? '미표시: 검색광고 API 키를 넣으면 연관 키워드가 표시돼요.' : '조건에 맞는 키워드가 없어요'}</td></tr>`}</tbody>`;
@@ -931,7 +953,7 @@ function downloadTxt(keywords, name) {
 function downloadCsv() {
   const rows = relRows();
   const head = ['키워드', '월간검색량(합계)', 'PC', '모바일', 'PC월평균클릭', '모바일월평균클릭', 'PC클릭률(%)', '모바일클릭률(%)', '경쟁정도', '월평균노출광고수', '블로그누적발행량', '포화지수(%)'];
-  const lines = [head, ...rows.map((r) => [r.keyword, Vol.out(r), r.pcLow ? '<10' : r.pc, r.moLow ? '<10' : r.mo, r.pcClk, r.moClk, r.pcCtr, r.moCtr, r.comp, r.adDepth, r.blog ?? '', r.sat == null ? '' : Math.round(r.sat)])];
+  const lines = [[...head, '검색량 상태'], ...rows.map(r => [r.keyword, Vol.out(r), Vol.deviceOut(r, 'pc'), Vol.deviceOut(r, 'mo'), r.pcClk, r.moClk, r.pcCtr, r.moCtr, r.comp, r.adDepth, r.blog ?? '', r.sat == null ? '' : Math.round(r.sat), Vol.status(r)])];
   const csv = '\ufeff' + lines.map((l) => l.map((x) => `"${String(x).replace(/^([=+\-@\t\r])(?![\d.,]+$)/, "'$1").replace(/"/g, '""')}"`).join(',')).join('\r\n');
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
@@ -941,9 +963,16 @@ function downloadCsv() {
 
 /* ---------------------------------------------------------------- 트렌드 */
 let trendRange = 36;
+const comparePanel = kw => `<div class="card" style="margin-top:14px"><h3>키워드 비교 <span class="muted">최대 5개, 최근 3년</span></h3>
+  <div class="toolbar"><input id="cmpInput" style="flex:1;min-width:0" value="${esc(kw)}" placeholder="쉼표로 구분 (예: 운전자보험, 암보험, 실손보험)"><button class="btn pri" id="cmpBtn">비교</button></div>
+  <div id="cmpOut" class="muted">키워드를 쉼표로 넣고 비교를 누르세요.</div></div>`;
+function bindCompare() {
+  $('#cmpBtn').onclick = runCompare;
+  $('#cmpInput').onkeydown = e => { if (e.key === 'Enter' && !AppIME.isActive(e)) { e.preventDefault(); runCompare(); } };
+}
 function renderTrend(d) {
   const t = d.trend;
-  if (!t) { $('#sec-trend').innerHTML = `<h2>트렌드 분석</h2><div class="card muted">${d.missing?.open ? '미표시: 검색어 트렌드 API 키를 넣으면 검색량 추이, 월별·요일별 비율, 키워드 비교가 표시돼요.' : '트렌드 데이터를 가져오지 못했어요.'}</div>`; return; }
+  if (!t) { $('#sec-trend').innerHTML = `<h2>트렌드 분석</h2><div class="card muted">${d.missing?.open ? '미표시: 검색어 트렌드 API 키를 넣으면 검색량 추이, 월별·요일별 비율, 키워드 비교가 표시돼요.' : '트렌드 데이터를 가져오지 못했어요.'}</div>${comparePanel(d.keyword)}`; bindCompare(); return; }
   $('#sec-trend').innerHTML = `
     <h2>트렌드 분석</h2>
     <div class="grid g4" style="margin-bottom:14px">
@@ -954,19 +983,16 @@ function renderTrend(d) {
     </div>
     <div class="card"><h3>검색량 트렌드 <span class="seg" id="tr-range">${[[12, '1년'], [36, '3년'], [0, '전체']].map(([v, l]) => `<button data-r="${v}" class="${trendRange === v ? 'on' : ''}">${l}</button>`).join('')}</span></h3>
       <div class="chart" id="ch-month"></div>
-      <div class="muted">${t.scaled ? '데이터랩 상대지수를 검색광고 월간 검색량에 맞춰 환산한 추정치예요. 이번 달은 예상값.' : '검색광고 검색량이 없어 데이터랩 상대지수(최고점=100)로 표시해요.'}</div></div>
-    <div class="card" style="margin-top:14px"><h3>일별 검색량 <span class="muted">최근 90일</span></h3><div class="chart" id="ch-day"></div></div>
+      <div class="muted">${t.scaled ? '데이터랩 상대지수를 검색광고 월간 검색량으로 환산한 추정치예요. 이번 달은 예상값이고, 미확인 구간은 선을 끊어 표시해요.' : '검색량을 환산할 근거가 충분하지 않아 데이터랩 상대지수(최고점=100)로 표시해요. 선이 끊긴 구간은 미확인이에요.'}</div></div>
+    <div class="card" style="margin-top:14px"><h3>${t.dailyScaled ? '일별 검색량 (추정)' : '일별 상대지수'} <span class="muted">최근 90일</span></h3><div class="chart" id="ch-day"></div></div>
     <div class="grid g2" style="margin-top:14px">
       <div class="card"><h3>월별 검색 비율 <span class="muted">최근 3년 평균</span></h3><div class="chart" id="ch-mshare"></div></div>
       <div class="card"><h3>요일별 검색 비율 <span class="muted">최근 52주</span></h3><div class="chart" id="ch-wshare"></div></div>
     </div>
-    <div class="card" style="margin-top:14px"><h3>키워드 비교 <span class="muted">최대 5개, 최근 3년 월별 검색량 (추정)</span></h3>
-      <div class="toolbar"><input id="cmpInput" style="flex:1;min-width:260px" value="${esc(d.keyword)}" placeholder="쉼표로 구분 (예: 운전자보험, 암보험, 실손보험)"><button class="btn pri" id="cmpBtn">비교</button></div>
-      <div id="cmpOut" class="muted">키워드를 쉼표로 넣고 비교를 누르세요.</div></div>`;
+    ${comparePanel(d.keyword)}`;
   const drawMonth = () => {
     const m = trendRange ? t.monthly.slice(-trendRange) : t.monthly;
     const el = $('#ch-month');
-    charts.splice(charts.findIndex((c) => c.el === el) >>> 0, charts.some((c) => c.el === el) ? 1 : 0);
     lineChart(el, {
       labels: m.map((x) => x.month.replace('-', '.')),
       series: [{ name: t.scaled ? '검색량' : '상대지수', color: '#16a34a', values: m.map((x) => (t.scaled ? x.est : x.ratio)), fmt: (v, i) => fmt(v) + (m[i].partial ? ' (예상)' : '') }],
@@ -980,33 +1006,51 @@ function renderTrend(d) {
   const WD = ['일', '월', '화', '수', '목', '금', '토'];
   lineChart($('#ch-day'), {
     labels: dd.map((x) => x.date.slice(5).replace('-', '.')),
-    series: [{ name: t.scaled ? '검색량' : '상대지수', color: '#3b82f6', values: dd.map((x) => (t.scaled ? x.est : x.ratio)) }],
-    height: 220, yFmt: t.scaled ? fmtK : (v) => Math.round(v),
+    series: [{ name: t.dailyScaled ? '검색량 (추정)' : '상대지수', color: '#3b82f6', values: dd.map(x => t.dailyScaled ? x.est : x.ratio) }],
+    height: 220, yFmt: t.dailyScaled ? fmtK : v => Math.round(v),
     tipLabel: (l, i) => `${dd[i].date} (${WD[new Date(dd[i].date + 'T00:00:00Z').getUTCDay()]})`,
   });
-  barChart($('#ch-mshare'), { labels: Array.from({ length: 12 }, (_, i) => i + 1 + '월'), values: t.monthShare, height: 210 });
+  if (t.monthShare) barChart($('#ch-mshare'), { labels:Array.from({ length:12 }, (_, i) => i + 1 + '월'), values:t.monthShare, height:210 });
+  else $('#ch-mshare').textContent = '비율을 계산할 데이터가 부족해요.';
   const order = [1, 2, 3, 4, 5, 6, 0];
-  barChart($('#ch-wshare'), { labels: order.map((i) => WD[i]), values: order.map((i) => t.weekdayShare[i]), height: 210, color: '#3b82f6' });
-  $('#cmpBtn').onclick = runCompare;
-  $('#cmpInput').onkeydown = (e) => { if (e.key === 'Enter') runCompare(); };
+  if (t.weekdayShare) barChart($('#ch-wshare'), { labels:order.map(i => WD[i]), values:order.map(i => t.weekdayShare[i]), height:210, color:'#3b82f6' });
+  else $('#ch-wshare').textContent = '비율을 계산할 데이터가 부족해요.';
+  bindCompare();
 }
 const PAL = ['#16a34a', '#3b82f6', '#f59e0b', '#ef4444', '#8b5cf6'];
+let compareSeq = 0;
 async function runCompare() {
-  const kws = $('#cmpInput').value.split(',').map((s) => s.trim()).filter(Boolean).slice(0, 5);
+  const kws = $('#cmpInput').value.split(',').map(s => s.trim()).filter(Boolean).slice(0, 5);
   if (!kws.length) return;
-  $('#cmpOut').innerHTML = '<div class="loading" style="padding:20px"><div class="spin"></div>비교 중...</div>';
-  const j = await (await fetch('/api/compare', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ keywords: kws }) })).json();
+  const out = $('#cmpOut'), seq = ++compareSeq;
+  out.innerHTML = '<div class="loading" style="padding:20px"><div class="spin"></div>비교 중...</div>';
+  try {
+    const r = await fetch('/api/compare', { method: 'POST', headers: { 'Content-Type':'application/json' }, body: JSON.stringify({ keywords:kws }) });
+    const j = await r.json();
+    if (!r.ok || j.error) throw new Error(j.error || '비교 자료를 받지 못했어요.');
+    if (seq === compareSeq && out.isConnected) drawCompare(out, j, false);
+  } catch (e) {
+    if (seq === compareSeq && out.isConnected) out.textContent = '비교 실패: ' + e.message;
+  }
+}
+function drawCompare(out, j, estimated) {
   const errs = Object.entries(j.errors || {});
-  $('#cmpOut').innerHTML = `${errs.length ? `<div class="banner err" style="margin:0 0 10px">${errs.map(([k, v]) => esc(k + ': ' + v)).join('<br>')}</div>` : ''}
+  out.innerHTML = `${errs.length ? `<div class="banner err" style="margin:0 0 10px">${errs.map(([k,v]) => esc(k + ': ' + v)).join('<br>')}</div>` : ''}
+    ${j.scaled ? `<div class="seg" aria-label="비교 단위"><button type="button" data-mode="relative" aria-pressed="${!estimated}" class="${estimated ? '' : 'on'}">상대지수</button><button type="button" data-mode="estimate" aria-pressed="${estimated}" class="${estimated ? 'on' : ''}">검색량 환산 추정</button></div>` : ''}
     <div class="chart" id="ch-cmp"></div>
-    <div class="legend">${j.keywords.map((k, i) => `<span><i style="background:${PAL[i]}"></i>${esc(k)}</span>`).join('')}</div>
+    <div class="legend">${j.keywords.map((k,i) => `<span><i style="background:${PAL[i]}"></i>${esc(k)}${estimated && !j.series[i]?.scale ? ' (환산 불가)' : ''}</span>`).join('')}</div>
     <table class="mini" style="margin-top:12px"><tr><th>키워드</th><th>PC</th><th>Mobile</th><th>월간 검색량</th><th>경쟁 정도</th></tr>
-    ${j.volumes.map((v, i) => `<tr><td><span style="color:${PAL[i]}">●</span> ${esc(v.keyword)}</td><td>${v.pcLow ? '&lt;10' : fmt(v.pc)}</td><td>${v.moLow ? '&lt;10' : fmt(v.mo)}</td><td><b>${Vol.html(v, NA)}</b></td><td>${esc(v.comp || '-')}</td></tr>`).join('')}</table>
-    ${j.missing?.open ? '<div class="muted" style="margin-top:6px">추이 차트는 검색어 트렌드 API 키를 넣으면 표시돼요.</div>' : `<div class="muted" style="margin-top:6px">${j.scaled ? '월 검색량은 데이터랩 상대지수를 키워드별 검색광고 월간 검색량에 맞춰 환산한 추정치예요 (이번 달은 진행 중이라 작게 보여요).' : '데이터랩 상대지수(최고점=100)예요. 검색광고 API 키가 있으면 월 검색량으로 환산돼요.'}${j.warn ? ' <b style="color:#b45309">' + esc(j.warn) + '</b>' : ''}</div>`}`;
-  if (j.series.length) lineChart($('#ch-cmp'), {
-    labels: j.series[0].data.map((x) => x.month.replace('-', '.')),
-    series: j.series.map((s, i) => ({ name: s.keyword, color: PAL[i], values: s.data.map((x) => (j.scaled ? x.est ?? 0 : +x.ratio.toFixed(1))), fmt: (v) => (j.scaled ? fmt(v) + '회' : v.toFixed(1)) })),
-    height: 260, yFmt: j.scaled ? fmtK : (v) => Math.round(v), area: false,
+    ${j.volumes.map((v,i) => `<tr><td><span style="color:${PAL[i]}">●</span> ${esc(v.keyword)}</td><td>${Vol.deviceHtml(v,'pc',NA)}</td><td>${Vol.deviceHtml(v,'mo',NA)}</td><td><b>${Vol.html(v, esc(Vol.status(v)))}</b></td><td>${esc(v.comp || '-')}</td></tr>`).join('')}</table>
+    <div class="muted" style="margin-top:6px">${j.missing?.open ? '검색어 트렌드 API 키를 넣으면 추이도 확인할 수 있어요.' : estimated ? '확인된 검색량으로 환산한 추정치예요. 미확인과 환산 불가 구간은 표시하지 않아요.' : '같은 조회의 데이터랩 상대지수(최고점=100)예요. 값이 빠진 구간은 선을 끊어 표시해요.'}${j.warn && estimated ? ' <b>' + esc(j.warn) + '</b>' : ''}</div>`;
+  out.querySelectorAll('[data-mode]').forEach(btn => btn.onclick = () => {
+    const mode = btn.dataset.mode;
+    drawCompare(out, j, mode === 'estimate');
+    out.querySelector('[data-mode="' + mode + '"]')?.focus();
+  });
+  if (j.series.length) lineChart(out.querySelector('#ch-cmp'), {
+    labels:j.series[0].data.map(x => x.month.replace('-', '.')),
+    series:j.series.map((s,i) => ({ name:s.keyword, color:PAL[i], values:s.data.map(x => estimated ? x.est : x.ratio), fmt:(v,k) => (estimated ? fmt(v) + '회 (추정)' : v.toFixed(1)) + (s.data[k].partial ? ' · 진행 중' : '') })),
+    height:260, yFmt:estimated ? fmtK : v => Math.round(v), area:false,
   });
 }
 
@@ -1066,8 +1110,8 @@ function renderIntent(d) {
         </div></div>
     </div>
     <div class="grid g2" style="margin-top:14px">
-      <div class="card"><h3>이슈성 ${t ? lvl(t.issue.label) : ''}</h3>
-        ${t ? `<div class="gauge"><div class="mk" style="left:${t.issue.score}%"></div></div><div class="gscale"><span>꾸준함</span><span>${t.issue.score}점</span><span>이슈성</span></div>
+      <div class="card"><h3>이슈성 ${t?.issue ? lvl(t.issue.label) : ''}</h3>
+        ${t?.issue ? `<div class="gauge"><div class="mk" style="left:${t.issue.score}%"></div></div><div class="gscale"><span>꾸준함</span><span>${t.issue.score}점</span><span>이슈성</span></div>
         <ul class="sig"><li>최근 12개월 변동계수 ${t.issue.cv} (클수록 달마다 들쑥날쑥)</li><li>최근 90일 최고점이 평소(중앙값)의 ${t.issue.peak}배</li></ul>
         <div class="muted" style="margin-top:6px">이슈성이 낮으면 꾸준히 찾는 키워드라 장기 콘텐츠에 유리해요.</div>` : NA}</div>
       <div class="card"><h3>정보성 / 상업성 ${cm ? `<span class="lvl l3">${esc(cm.label)}</span>` : ''}</h3>
@@ -1143,7 +1187,7 @@ async function reportHtml() {
   const rel = body.querySelector('#relTbl');
   if (rel && typeof relRows === 'function') {
     const rows = relRows().slice(0, 100);
-    rel.innerHTML = `<thead><tr><th class="l">키워드</th><th>월간 검색량</th><th>PC</th><th>모바일</th><th>경쟁</th><th>광고수</th><th>블로그 누적</th></tr></thead><tbody>${rows.map((r) => `<tr><td class="l">${esc(r.keyword)}</td><td>${Vol.html(r, NA)}</td><td>${r.pcLow ? '&lt;10' : fmt(r.pc)}</td><td>${r.moLow ? '&lt;10' : fmt(r.mo)}</td><td>${esc(r.comp || '')}</td><td>${r.adDepth ?? ''}</td><td>${r.blog == null ? '-' : fmt(r.blog)}</td></tr>`).join('')}</tbody>`;
+    rel.innerHTML = `<thead><tr><th class="l">키워드</th><th>월간 검색량</th><th>PC</th><th>모바일</th><th>경쟁</th><th>광고수</th><th>블로그 누적</th></tr></thead><tbody>${rows.map((r) => `<tr><td class="l">${esc(r.keyword)}</td><td>${Vol.html(r, esc(Vol.status(r)))}</td><td>${Vol.deviceHtml(r, 'pc', NA)}</td><td>${Vol.deviceHtml(r, 'mo', NA)}</td><td>${esc(r.comp || '')}</td><td>${r.adDepth ?? ''}</td><td>${r.blog == null ? '-' : fmt(r.blog)}</td></tr>`).join('')}</tbody>`;
   }
   const when = new Date().toLocaleString('ko-KR');
   const html = `<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>'${esc(STATE.keyword)}' 키워드 분석 보고서</title><style>${css}

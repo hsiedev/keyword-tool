@@ -221,16 +221,36 @@ const BID_RAW = createBidRaw(bidAccount);
 const BID_REVIEW = createBidReview({...bidAccount,readBody});
 
 const normKw = (s) => String(s).replace(/\s+/g, '').toUpperCase();
-const cnt = (v) => (typeof v === 'number' ? v : String(v).includes('<') ? 5 : Number(v) || 0);
+// 검색량은 실제 정수, '<10' 구간, 미확인을 별도로 저장해요.
+const countObserved = value => {
+  const text = typeof value === 'string' ? value.trim() : '';
+  if (/^<\s*10$/.test(text)) return { count: null, low: true };
+  const n = typeof value === 'number' ? value : /^(?:\d+|\d{1,3}(?:,\d{3})+)$/.test(text) ? Number(text.replace(/,/g, '')) : NaN;
+  return { count: Number.isSafeInteger(n) && n >= 0 ? n : null, low: false };
+};
+const noVolume = (keyword, state) => ({ keyword, pc: null, mo: null, total: null, ...state });
+const adRows = j => {
+  if (!Array.isArray(j?.keywordList)) throw new Error('검색광고가 올바른 검색량 목록을 반환하지 않았어요.');
+  const checkedAt = new Date().toISOString();
+  return j.keywordList.filter(row => typeof row?.relKeyword === 'string' && row.relKeyword.trim()).map(row => mapAd(row, checkedAt));
+};
+const volumeLabel = ({ pc, mo, pcLow, moLow, total }) => {
+  if (total != null) return String(total);
+  if (pcLow && moLow) return '<20';
+  if (pcLow && mo != null) return `${mo}~${mo + 9}`;
+  if (moLow && pc != null) return `${pc}~${pc + 9}`;
+  return '?';
+};
 
-function mapAd(r) {
-  const pc = cnt(r.monthlyPcQcCnt);
-  const mo = cnt(r.monthlyMobileQcCnt);
+function mapAd(r, checkedAt) {
+  const pc = countObserved(r.monthlyPcQcCnt), mo = countObserved(r.monthlyMobileQcCnt);
   return {
     keyword: r.relKeyword,
-    pc, mo, total: pc + mo,
-    pcLow: typeof r.monthlyPcQcCnt !== 'number',
-    moLow: typeof r.monthlyMobileQcCnt !== 'number',
+    pc: pc.count, mo: mo.count,
+    total: pc.count == null || mo.count == null ? null : pc.count + mo.count,
+    pcLow: pc.low,
+    moLow: mo.low,
+    ...(checkedAt ? { checkedAt } : {}),
     pcClk: Number(r.monthlyAvePcClkCnt) || 0,
     moClk: Number(r.monthlyAveMobileClkCnt) || 0,
     pcCtr: Number(r.monthlyAvePcCtr) || 0,
@@ -240,29 +260,19 @@ function mapAd(r) {
   };
 }
 
-const countObserved = value => {
-  if (typeof value === 'string' && /^<\s*10$/.test(value.trim())) return { count: null, low: true };
-  const asText = typeof value === 'string' ? value.trim().replace(/,/g, '') : '';
-  const n = typeof value === 'number' ? value : /^\d+$/.test(asText) ? Number(asText) : NaN;
-  return { count: Number.isFinite(n) && n >= 0 ? n : null, low: false };
-};
-function typedAd(raw, checkedAt) {
-  const pc = countObserved(raw.monthlyPcQcCnt), mo = countObserved(raw.monthlyMobileQcCnt);
-  return { ...mapAd(raw), pc:pc.count, mo:mo.count, total:pc.count==null || mo.count==null ? null : pc.count+mo.count, pcLow:pc.low, moLow:mo.low, checkedAt };
-}
-async function keywordTool(hints, typed = false) {
+async function keywordTool(hints) {
   const hint = hints.map((h) => h.replace(/\s+/g, '')).filter(Boolean).slice(0, 5).join(',');
-  return cached((typed ? 'kt:typed:' : 'kt:') + hint, 12 * HOUR, async () => {
+  // 이전 캐시의 0·5 치환 자료를 새 응답으로 읽지 않아요.
+  return cached('kt:observed:' + hint, 12 * HOUR, async () => {
     const j = await adRequest('GET', '/keywordstool', { query: { hintKeywords: hint, showDetail: '1' } });
-    const at = new Date().toISOString();
-    return (j.keywordList || []).map(row => typed ? typedAd(row, at) : mapAd(row));
+    return adRows(j);
   });
 }
 // 키워드 도구 화면: 힌트(최대 5개) · 시즌 월 · 시즌 테마 · 비즈채널(사이트) 조건으로 연관 키워드
 async function ktRaw(q) {
-  return cached('ktq:' + JSON.stringify(q), 12 * HOUR, async () => {
+  return cached('ktq:observed:' + JSON.stringify(q), 12 * HOUR, async () => {
     const j = await adRequest('GET', '/keywordstool', { query: { ...q, showDetail: '1' } });
-    return (j.keywordList || []).map(mapAd);
+    return adRows(j);
   });
 }
 async function ktQuery(b) {
@@ -367,7 +377,7 @@ async function bulkStream(b, emit, signal) {
       rows = chunk.map((k) => {
         const hit = res.find((r) => normKw(r.keyword) === normKw(k));
         if (!hit) notFound++;
-        return hit ? { ...hit, keyword: k } : { keyword: k, notFound: true };
+        return hit ? { ...hit, keyword: k } : noVolume(k, { notFound: true });
       });
     } catch (e) {
       failed += chunk.length;
@@ -448,7 +458,7 @@ const trendQuery = createTrendQuery({
     return new Map(keywords.flatMap(kw=>{
       const row=(j.keywordList||[]).find(r=>normKw(r.relKeyword)===normKw(kw));
       if(!row) return [];
-      const {pc,mo,pcLow,moLow}=typedAd(row,checkedAt);
+      const {pc,mo,pcLow,moLow}=mapAd(row,checkedAt);
       return [[kw,{pc,mo,pcLow,moLow,checkedAt}]];
     }));
   },
@@ -492,19 +502,25 @@ async function datalab(groups, startDate, endDate, timeUnit) {
 }
 
 // ---------------------------------------------------------------- 트렌드 계산
+// 데이터랩의 실제 지수 0과 API에서 빠진 구간은 다른 값이에요.
+const observedRatio = (v) => {
+  const n = typeof v === 'number' ? v : typeof v === 'string' && /^\d+(?:\.\d+)?$/.test(v.trim()) ? Number(v) : NaN;
+  return Number.isFinite(n) && n >= 0 && n <= 100 ? n : null;
+};
+const sumRatios = (rows) => rows.length && rows.every(r => r.ratio != null) ? rows.reduce((a, b) => a + b.ratio, 0) : null;
 function fillDaily(data, start, end) {
-  const m = new Map(data.map((d) => [d.period, d.ratio]));
+  const m = new Map(data.filter(d => typeof d?.period === 'string').map(d => [d.period, observedRatio(d.ratio)]));
   const out = [];
-  for (let d = new Date(start + 'T00:00:00Z'); ymd(d) <= end; d = addDays(d, 1)) out.push({ date: ymd(d), ratio: m.get(ymd(d)) || 0 });
+  for (let d = new Date(start + 'T00:00:00Z'); ymd(d) <= end; d = addDays(d, 1)) out.push({ date: ymd(d), ratio: m.get(ymd(d)) ?? null });
   return out;
 }
 function fillMonthly(data, start, end) {
-  const m = new Map(data.map((d) => [d.period.slice(0, 7), d.ratio]));
+  const m = new Map(data.filter(d => typeof d?.period === 'string').map(d => [d.period.slice(0, 7), observedRatio(d.ratio)]));
   const out = [];
   const d = new Date(start.slice(0, 7) + '-01T00:00:00Z');
   while (ymd(d).slice(0, 7) <= end.slice(0, 7)) {
     const k = ymd(d).slice(0, 7);
-    out.push({ month: k, ratio: m.get(k) || 0 });
+    out.push({ month: k, ratio: m.get(k) ?? null });
     d.setUTCMonth(d.getUTCMonth() + 1);
   }
   return out;
@@ -521,60 +537,57 @@ async function buildTrend(keyword, total) {
   const daily = fillDaily(dRes[0]?.data || [], dStart, end);
   const monthlyRaw = fillMonthly(mRes[0]?.data || [], '2016-01-01', end);
 
-  // 검색광고 월간 검색수(최근 30일) = 데이터랩 최근 30일 비율 합계 → 비율을 실제 검색수로 환산
-  const s30 = daily.slice(-30).reduce((a, b) => a + b.ratio, 0);
-  const scale = s30 > 0 && total > 0 ? total / s30 : 0;
-  daily.forEach((d) => (d.est = Math.round(d.ratio * scale)));
+  if (!daily.some(d => d.ratio != null) && !monthlyRaw.some(m => m.ratio != null)) return null;
+  // 양수인 확정 검색량과 누락 없는 날짜가 있을 때만 환산해요. 실제 0도 과거 검색량의 기준은 아니에요.
+  const s30 = sumRatios(daily.slice(-30));
+  const scale = s30 > 0 && total > 0 ? total / s30 : null;
+  daily.forEach(d => { d.est = scale != null && d.ratio != null ? Math.round(d.ratio * scale) : null; });
 
-  // 월 단위 환산: 일별 데이터로 완전히 덮이는 최근 달을 기준으로 맞춤
-  const dailySumBy = {};
-  for (const d of daily) dailySumBy[d.date.slice(0, 7)] = (dailySumBy[d.date.slice(0, 7)] || 0) + d.est;
   const curMonth = ymd(today).slice(0, 7);
-  let scaleM = 0;
-  for (let i = monthlyRaw.length - 2; i >= 0; i--) {
+  let scaleM = null;
+  if (scale != null) for (let i = monthlyRaw.length - 1; i >= 0; i--) {
     const mm = monthlyRaw[i];
+    if (mm.month >= curMonth || !(mm.ratio > 0)) continue;
     if (mm.month <= dStart.slice(0, 7)) break;
-    if (mm.ratio > 0 && dailySumBy[mm.month] > 0) { scaleM = dailySumBy[mm.month] / mm.ratio; break; }
+    const share = sumRatios(daily.filter(d => d.date.startsWith(mm.month)));
+    if (share > 0) { scaleM = share * scale / mm.ratio; break; }
   }
 
-  // 이번 달 예상 검색량
-  const mtd = daily.filter((d) => d.date.startsWith(curMonth)).reduce((a, b) => a + b.est, 0);
+  const current = daily.filter(d => d.date.startsWith(curMonth));
+  const countedDays = current.length;
   const daysInMonth = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() + 1, 0)).getUTCDate();
-  const countedDays = daily.filter((d) => d.date.startsWith(curMonth)).length;
-  const last7 = daily.slice(-7);
-  const avg7 = last7.reduce((a, b) => a + b.est, 0) / Math.max(1, last7.length);
-  const projected = Math.round(mtd + avg7 * (daysInMonth - countedDays));
-
-  const monthly = monthlyRaw.map((m) => ({
+  const mtdRatio = sumRatios(current), last7Ratio = sumRatios(daily.slice(-7));
+  const mtd = scale != null && mtdRatio != null ? Math.round(mtdRatio * scale) : null;
+  const projected = scale != null && mtdRatio != null && last7Ratio != null ? Math.round((mtdRatio + last7Ratio / 7 * (daysInMonth - countedDays)) * scale) : null;
+  const monthly = monthlyRaw.map(m => ({
     month: m.month,
     ratio: m.ratio,
-    est: m.month === curMonth ? projected : Math.round(m.ratio * scaleM),
+    est: m.month === curMonth ? projected : scaleM != null && m.ratio != null ? Math.round(m.ratio * scaleM) : null,
     partial: m.month === curMonth,
   }));
 
   const firstIdx = monthlyRaw.findIndex((m) => m.ratio > 0);
   const firstSeen = firstIdx < 0 ? null : firstIdx === 0 ? '2016-01 이전' : monthlyRaw[firstIdx].month;
 
-  // 월별 검색 비율 (최근 3년, 같은 달끼리 평균)
-  const full = monthly.filter((m) => !m.partial).slice(-36);
-  const byMonth = Array.from({ length: 12 }, () => []);
-  for (const m of full) byMonth[Number(m.month.slice(5, 7)) - 1].push(scaleM ? m.est : m.ratio);
-  const mAvg = byMonth.map((a) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0));
-  const mSum = mAvg.reduce((a, b) => a + b, 0) || 1;
-  const monthShare = mAvg.map((v) => +((v / mSum) * 100).toFixed(1));
+  // 월별·요일별 비중: 빠진 기간을 0으로 포함하면 비중이 왜곡돼요.
+  const full = monthly.filter(m => !m.partial).slice(-36);
+  const mSum = full.length === 36 ? sumRatios(full) : null;
+  const byMonth = Array(12).fill(0);
+  if (mSum > 0) for (const m of full) byMonth[Number(m.month.slice(5, 7)) - 1] += m.ratio;
+  const monthShare = mSum > 0 ? byMonth.map(v => +(v / mSum * 100).toFixed(1)) : null;
 
-  // 요일별 검색 비율 (최근 52주)
+  const weekDays = daily.slice(-364);
+  const wSum = weekDays.length === 364 ? sumRatios(weekDays) : null;
   const wk = Array(7).fill(0);
-  for (const d of daily.slice(-364)) wk[new Date(d.date + 'T00:00:00Z').getUTCDay()] += d.ratio;
-  const wSum = wk.reduce((a, b) => a + b, 0) || 1;
-  const weekdayShare = wk.map((v) => +((v / wSum) * 100).toFixed(1)); // 0=일요일
+  if (wSum > 0) for (const d of weekDays) wk[new Date(d.date + 'T00:00:00Z').getUTCDay()] += d.ratio;
+  const weekdayShare = wSum > 0 ? wk.map(v => +(v / wSum * 100).toFixed(1)) : null;
 
   // 이슈성: 최근 12개월 변동계수 + 최근 90일 최고점/중앙값
-  const last12 = full.slice(-12).map((m) => m.ratio);
+  const last12 = full.slice(-12).map((m) => m.ratio).filter(v => v != null);
   const mean = last12.reduce((a, b) => a + b, 0) / Math.max(1, last12.length);
   const sd = Math.sqrt(last12.reduce((a, b) => a + (b - mean) ** 2, 0) / Math.max(1, last12.length));
   const cv = mean ? sd / mean : 0;
-  const r90 = daily.slice(-90).map((d) => d.ratio).sort((a, b) => a - b);
+  const r90 = daily.slice(-90).map((d) => d.ratio).filter(v => v != null).sort((a, b) => a - b);
   const median = r90[Math.floor(r90.length / 2)] || 0;
   const peak = median ? r90[r90.length - 1] / median : 0;
   const issueScore = Math.max(0, Math.min(100, Math.round(cv * 110 + Math.max(0, peak - 1.5) * 8)));
@@ -582,17 +595,15 @@ async function buildTrend(keyword, total) {
   const issueLabel = issueScore < ib[0] ? '매우 낮음' : issueScore < ib[1] ? '낮음' : issueScore < ib[2] ? '보통' : issueScore < ib[3] ? '높음' : '매우 높음';
 
   // 전년 대비 (최근 3개월 vs 1년 전 같은 3개월)
-  const f = full.map((m) => m.ratio);
-  const recent3 = f.slice(-3).reduce((a, b) => a + b, 0);
-  const prev3 = f.slice(-15, -12).reduce((a, b) => a + b, 0);
-  const yoy = prev3 ? +(((recent3 - prev3) / prev3) * 100).toFixed(1) : null;
+  const recent3 = sumRatios(full.slice(-3)), prev3 = sumRatios(full.slice(-15, -12));
+  const yoy = prev3 > 0 && recent3 != null ? +(((recent3 - prev3) / prev3) * 100).toFixed(1) : null;
 
-  const lastFull = monthly.filter((m) => !m.partial).slice(-1)[0];
+  const lastFull = monthly.filter((m) => !m.partial).at(-1);
   return {
-    daily, monthly, scaled: scale > 0, firstSeen,
-    mtd: Math.round(mtd), projected, lastMonth: lastFull ? lastFull.est : 0, curMonth, countedDays, daysInMonth,
+    daily, monthly, scaled: scaleM != null, dailyScaled: scale != null, firstSeen,
+    mtd, projected, lastMonth: lastFull?.est ?? null, curMonth, countedDays, daysInMonth,
     monthShare, weekdayShare,
-    issue: { score: issueScore, label: issueLabel, cv: +cv.toFixed(2), peak: +peak.toFixed(1) },
+    issue: last12.length === 12 && r90.length === 90 && mean > 0 && median > 0 ? { score: issueScore, label: issueLabel, cv: +cv.toFixed(2), peak: +peak.toFixed(1) } : null,
     yoy,
   };
 }
@@ -652,9 +663,8 @@ async function analyze(keyword) {
   const adP = safe('검색량', async () => {
     if (missing.ad) return { seed: null, related: [] };
     const list = await keywordTool([kw]);
-    const seed = list.find((r) => normKw(r.keyword) === normKw(kw)) ||
-      { keyword: kw, pc: 0, mo: 0, total: 0, pcClk: 0, moClk: 0, pcCtr: 0, moCtr: 0, adDepth: 0, comp: '-', notFound: true };
-    return { seed, related: list.filter((r) => r !== seed) };
+    const seed = list.find((r) => normKw(r.keyword) === normKw(kw));
+    return { seed: seed || noVolume(kw, { notFound: true }), related: list.filter((r) => r !== seed) };
   }, { seed: null, related: [] });
 
   const contentP = safe('콘텐츠 발행량', async () => {
@@ -668,18 +678,18 @@ async function analyze(keyword) {
   const bidsP = safe('예상 입찰가', async () => (missing.ad ? null : bidEstimate(kw)), null);
 
   const ad = await adP;
-  const total = ad.seed?.total || 0;
+  const total = ad.seed?.total ?? null;
   const [content, adult, errata, bids, trend] = await Promise.all([
     contentP, adultP, errataP, bidsP,
     missing.open ? null : safe('트렌드', () => buildTrend(kw, total), null),
   ]);
 
   const v = ad.seed;
-  const insight = v
+  const insight = v && !v.notFound
     ? {
         commercial: commercialScore(kw, v),
-        grade: content ? keywordGrade(total, content.blog) : null,
-        saturation: content
+        grade: content && total != null ? keywordGrade(total, content.blog) : null,
+        saturation: content && total > 0
           ? { blog: saturationLevel(content.blog, total), cafe: saturationLevel(content.cafe, total), total: saturationLevel(content.total, total) }
           : null,
       }
@@ -693,41 +703,47 @@ async function compare(keywords) {
   const today = kstNow();
   const end = ymd(addDays(today, -1));
   const start = ymd(new Date(Date.UTC(today.getUTCFullYear() - 3, today.getUTCMonth(), 1)));
+  const curM = ymd(today).slice(0, 7);
   const errors = {};
+  const byTitle = (list, kw) => list.find(row => row.title === kw)?.data || [];
   let series = [];
   if (hasOpen()) {
     try {
       const res = await datalab(kws, start, end, 'month');
-      series = kws.map((k, i) => ({ keyword: k, data: fillMonthly(res[i]?.data || [], start, end) }));
+      series = kws.map(k => ({ keyword: k, data: fillMonthly(byTitle(res, k), start, end).map(x => ({ ...x, est:null, partial:x.month===curM })) }));
     } catch (e) { errors['트렌드'] = e.message; }
   }
-  let volumes = kws.map((k) => ({ keyword: k, pc: null, mo: null, total: null, comp: null }));
+  let volumes = kws.map(k => noVolume(k, { unconfigured:true }));
   if (hasAd()) {
     try {
       const list = await keywordTool(kws);
-      volumes = kws.map((k) => list.find((r) => normKw(r.keyword) === normKw(k)) || { keyword: k, pc: 0, mo: 0, total: 0 });
-    } catch (e) { errors['검색량'] = e.message; }
+      volumes = kws.map(k => {
+        const row = list.find(r => normKw(r.keyword) === normKw(k));
+        return row ? { ...row, keyword:k } : noVolume(k, { notFound:true });
+      });
+    } catch (e) { errors['검색량'] = e.message; volumes = kws.map(k => noVolume(k, { error:true })); }
   }
   // 상대지수 → 월 검색량 추정 (키워드마다): 최근 30일 일별 지수 합을 검색광고 월간 검색수에 맞추고,
   // 일별로 꽉 찬 지난달 합계와 그 달 월간 지수의 비율로 월 단위 환산 계수를 구함
   let scaled = false, warn = '';
-  if (series.length && hasAd() && !errors['검색량']) {
+  if (series.length && volumes.some(v => v.total > 0)) {
     try {
       const dStart = ymd(addDays(today, -75));
       const dres = await datalab(kws, dStart, end, 'date');
       const lastM = ymd(new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() - 1, 1))).slice(0, 7);
       const ks = [];
       series.forEach((sr, i) => {
-        const daily = fillDaily(dres[i]?.data || [], dStart, end);
-        const s30 = daily.slice(-30).reduce((a, b) => a + b.ratio, 0);
-        const total = volumes[i]?.total || 0;
-        const k = s30 > 0 && total > 0 ? total / s30 : 0;
-        const mSum = daily.filter((x) => x.date.startsWith(lastM)).reduce((a, b) => a + b.ratio * k, 0);
-        const mRatio = sr.data.find((x) => x.month === lastM)?.ratio || 0;
-        const scaleM = mRatio > 0 ? mSum / mRatio : 0;
+        const total = volumes[i]?.total;
+        if (!(total > 0)) return;
+        const daily = fillDaily(byTitle(dres, sr.keyword), dStart, end);
+        const s30 = sumRatios(daily.slice(-30));
+        const mSum = sumRatios(daily.filter(x => x.date.startsWith(lastM)));
+        const mRatio = sr.data.find(x => x.month === lastM)?.ratio;
+        if (!(s30 > 0 && mSum > 0 && mRatio > 0)) return;
+        const scaleM = mSum * (total / s30) / mRatio;
         sr.scale = scaleM;
-        sr.data.forEach((x) => (x.est = scaleM ? Math.round(x.ratio * scaleM) : null));
-        if (scaleM && total >= 100) ks.push(scaleM);
+        sr.data.forEach(x => { if (x.ratio != null) x.est = Math.round(x.ratio * scaleM); });
+        if (total >= 100) ks.push(scaleM);
       });
       scaled = series.some((sr) => sr.scale);
       if (ks.length > 1 && Math.max(...ks) / Math.min(...ks) > 2) warn = '키워드끼리 환산 계수가 2배 넘게 달라요. 검색량이 작은 키워드는 데이터랩 지수가 거칠어서 오차가 클 수 있어요.';
@@ -1200,8 +1216,8 @@ function generateRequest({ topic = '', examples = [], count = 50, extra = '', av
     lenRule,
     `- intent는 ${INTENTS.join(', ')} 중 하나`,
     '- reason은 왜 유망한지 15자 이내',
-    sug.length ? `\n[실제 검색 데이터 ① 네이버·구글 자동완성과 관련 검색어] (사람들이 실제로 입력하는 표현. 괄호는 월간 검색량, ?는 미확인):\n${sug.map((x) => `${x.keyword}(${x.total == null ? '?' : x.total})`).join(', ')}` : '',
-    sd.length ? `\n[실제 검색 데이터 ② 네이버 키워드 도구 연관 키워드 ${sd.length}개] (괄호는 실제 월간 검색량):\n${sd.map((x) => `${String(x.keyword).replace(/\s+/g, '')}(${Number(x.total) || 0})`).join(', ')}\n→ 브리프에 맞는 것은 그대로 골라도 된다. 괄호 속 검색량을 보면 짧고 흔한 표현일수록 많이 검색되니, 새로 만들 때도 실제 사람들이 검색창에 칠 만한 짧은 조합(2~3개 단어)을 우선하고 너무 길거나 꾸민 표현(예: ~꿀팁정리, ~총정리비교)은 피할 것. 브리프와 무관한 연관 키워드는 무시할 것.` : '',
+    sug.length ? `\n[실제 검색 데이터 ① 네이버·구글 자동완성과 관련 검색어] (사람들이 실제로 입력하는 표현. 괄호는 월간 검색량, ?는 미확인):\n${sug.map((x) => `${x.keyword}(${volumeLabel(x)})`).join(', ')}` : '',
+    sd.length ? `\n[실제 검색 데이터 ② 네이버 키워드 도구 연관 키워드 ${sd.length}개] (괄호는 월간 검색량 또는 소량 범위, ?는 미확인):\n${sd.map((x) => `${String(x.keyword).replace(/\s+/g, '')}(${volumeLabel(x)})`).join(', ')}\n→ 브리프에 맞는 것은 그대로 골라도 된다. 새로 만들 때도 실제 사람들이 검색창에 칠 만한 짧은 조합(2~3개 단어)을 우선하고 너무 길거나 꾸민 표현(예: ~꿀팁정리, ~총정리비교)은 피할 것. 브리프와 무관한 연관 키워드는 무시할 것.` : '',
     avoid.length ? `\n제외 목록 (이미 확보한 키워드):\n${avoid.slice(-600).join(', ')}` : '',
     ex.length ? `\n기존에 이미 운영 중인 키워드 ${ex.length}개 (이것들과 같거나, 대소문자·어순·조사만 다르거나, 의미가 사실상 같은 키워드는 절대 제안하지 말 것. 이 목록에 없는 새로운 각도로 넓힐 것):\n${ex.join(', ')}` : '',
     rej.length ? `\n부적합 판정을 받은 키워드 (다시 제안하지 말고, 같은 이유로 부적합할 만한 비슷한 유형도 피할 것. 특히 검색량 부족이면 더 널리 검색되는 표현을 쓸 것):\n${rej.map((r) => `${r.keyword} (${String(r.reason || '').slice(0, 30)})`).join('\n')}` : '',
@@ -1360,17 +1376,26 @@ async function aiVerifyStream(b, emit, signal) {
 const cleanVerify = (data) => (Array.isArray(data) ? data : []).map((x) => ({ keyword: String(x.keyword || '').replace(/\s*\(월간 검색량[^)]*\)\s*$/, '').trim(), pass: !!x.pass, reason: String(x.reason || '').slice(0, 40) }));
 // keywords: 문자열 또는 { keyword, volume } (volume: 월간 검색량 합계, null이면 미조회, -1이면 네이버 데이터 없음)
 function verifyRequest({ conditions = {}, keywords = [], minVol = 0 }) {
-  const vol = new Map(), labels = new Map(), comps = new Map();
+  const vol = new Map(), counts = new Set(), comps = new Map();
   const names = keywords.map((k) => {
     const name = String(typeof k === 'string' ? k : k?.keyword || '').trim();
-    if (name && typeof k === 'object' && k.volume !== undefined && k.volume !== null) vol.set(name, Number(k.volume));
-    if (name && typeof k === 'object' && k.label) labels.set(name, String(k.label).slice(0, 40));
-    if (name && typeof k === 'object' && ['높음', '중간', '낮음'].includes(k.comp)) comps.set(name, k.comp);
+    if (!name || typeof k !== 'object') return name;
+    const z = k.volumeRange;
+    const integer = n => Number.isSafeInteger(n) && n >= 0;
+    if (Array.isArray(z) && z.length === 2 && z.every(integer) && z[1] >= z[0]) {
+      counts.add(name);
+      vol.set(name, z[0] === z[1] ? z[0].toLocaleString('ko-KR') + '회' : z[0].toLocaleString('ko-KR') + '~' + z[1].toLocaleString('ko-KR') + '회 (소량 범위)');
+    } else if (integer(k.volume)) {
+      counts.add(name);
+      vol.set(name, k.volume.toLocaleString('ko-KR') + '회');
+    } else if (['일치값 없음','조회 실패','API 키 미설정','일부 미확인','미확인','중지로 미조회','조회 중'].includes(k.volumeStatus)) vol.set(name, k.volumeStatus);
+    else if (k.volume === -1) vol.set(name, '일치값 없음');
+    if (['높음', '중간', '낮음'].includes(k.comp)) comps.set(name, k.comp);
     return name;
   });
   const list = [...new Set(names.filter(Boolean))].slice(0, 120);
-  const hasVol = RV().useVolume && list.some((k) => vol.has(k));
-  const volText = (k) => (!vol.has(k) ? '미조회' : vol.get(k) < 0 ? '데이터 없음(거의 검색 안 됨)' : labels.has(k) && /미만/.test(labels.get(k)) ? `${labels.get(k)}(거의 검색 안 됨)` : labels.has(k) && /~/.test(labels.get(k)) ? `${labels.get(k)}회` : `${vol.get(k).toLocaleString('ko-KR')}회`);
+  const hasVol = RV().useVolume && list.some(k => counts.has(k));
+  const volText = k => vol.get(k) || '미확인';
   const c = conditions;
   const prompt = [
     '너는 검색 키워드 검수자다. 아래 조건을 기준으로 각 키워드가 적합한지 엄격하게 판정해줘.',
@@ -1386,7 +1411,7 @@ function verifyRequest({ conditions = {}, keywords = [], minVol = 0 }) {
       return ['', '사용자가 직접 판정한 예시 (판정이 엇갈렸던 키워드에 대한 사용자의 결정이다. 비슷한 유형의 키워드는 이 기준을 따른다):',
         ...j.map((x) => `- ${String(x.keyword).slice(0, 40)}: ${x.pass ? '적합' : '부적합'}${!x.pass && x.reason ? ` (${String(x.reason).slice(0, 40)})` : ''}`), ''];
     })(),
-    hasVol ? `검색량 기준) 괄호 안 월간 검색량(네이버 PC+모바일)을 참고한다. 검색량이 매우 적거나 "데이터 없음"이면 사람들이 실제로 쓰는 표현이 아닐 가능성이 크다. 검색량이 충분하면 3)의 자연스러움에 유리한 근거다. 광고 경쟁이 '높음'이면 광고주들이 실제로 돈을 내고 사는 상업적 표현이므로, 검색량이 적어도 실제로 쓰는 표현으로 본다.${minVol > 0 ? ` (최소 기준 ${minVol}회 미만은 프로그램이 경쟁 정도와 함께 따로 처리하므로, 너는 검색량이 적다는 이유만으로 부적합하게 하지 말고 나머지 기준으로 판단한다)` : ''}` : '',
+    hasVol ? `검색량 기준) 괄호 안 월간 검색량(네이버 PC+모바일)을 참고한다. 검색량 미확인·미반환·조회 실패는 0이나 부족이 아니다. 소량은 적힌 범위로만 참고한다. 검색량이 충분하면 3)의 자연스러움에 유리한 근거다. 광고 경쟁이 '높음'이면 광고주들이 실제로 돈을 내고 사는 상업적 표현이므로, 검색량이 적어도 실제로 쓰는 표현으로 본다.${minVol > 0 ? ` (최소 기준 ${minVol}회 미만은 프로그램이 경쟁 정도와 함께 따로 처리하므로, 너는 검색량이 적다는 이유만으로 부적합하게 하지 말고 나머지 기준으로 판단한다)` : ''}` : '',
     '글자 수는 따로 검사하므로 판단에서 제외한다.',
     'pass는 적합이면 true, reason은 판정 근거 15자 이내. 모든 키워드에 빠짐없이 답하고, keyword에는 괄호 앞의 키워드만 주어진 그대로 적는다.',
     '',
@@ -1570,7 +1595,7 @@ async function research({ seeds = [], refs = [], persona = false }, signal) {
   const kt = new Map();
   if (hasAd()) {
     const per = new Map();
-    for (const h of sd) { stop(); try { per.set(h, await keywordTool([h], persona === true)); } catch (e) { errors.push(`키워드 도구(${h}): ${e.message}`); } await sleep(120); }
+    for (const h of sd) { stop(); try { per.set(h, await keywordTool([h])); } catch (e) { errors.push(`키워드 도구(${h}): ${e.message}`); } await sleep(120); }
     // 씨앗들을 번갈아 가며 합쳐서 한 씨앗이 목록을 다 차지하지 않게
     for (let i = 0; i < 40; i++) for (const h of sd) { const r = per.get(h)?.[i]; if (r && !kt.has(normKw(r.keyword))) kt.set(normKw(r.keyword), { ...r, from: h }); }
   } else errors.push('검색광고 API 키가 없어 키워드 도구는 건너뜀');
@@ -1588,7 +1613,7 @@ async function research({ seeds = [], refs = [], persona = false }, signal) {
   const suggestOnly = [...sug.values()].filter((x) => !kt.has(normKw(x.keyword))).slice(0, 150);
   if (hasAd() && suggestOnly.length) {
     try {
-      const v = await volumes(suggestOnly.map(x=>x.keyword), persona === true, signal);
+      const v = await volumes(suggestOnly.map(x=>x.keyword), signal);
       for (const x of suggestOnly) { const o = v[x.keyword]; if (o && !o.error) Object.assign(x, {...foundVolume(o), notFound:!!o.notFound}); }
     } catch (e) { errors.push('자동완성 검색량: ' + e.message); }
   }
@@ -1612,7 +1637,7 @@ async function aiPoolStream({ seeds = [], refs = [], persona = false, sugN = 10 
   emit('start', { total });
   for (const h of sd) {
     stop();
-    try { kt.set(h, await keywordTool([h], typed)); } catch (e) { errors.push(`키워드 도구(${h}): ${e.message}`); }
+    try { kt.set(h, await keywordTool([h])); } catch (e) { errors.push(`키워드 도구(${h}): ${e.message}`); }
     emit('progress', { count: ++done, total });
     await sleep(120);
   }
@@ -1633,7 +1658,7 @@ async function aiPoolStream({ seeds = [], refs = [], persona = false, sugN = 10 
     const part = need.slice(i, i + 300);
     emit('status', { text: `자동완성 표현 검색량 확인 중 (${Math.min(i + 300, need.length)}/${need.length}개)` });
     try {
-      const v = await volumes(part.map((x) => x.keyword), typed, signal);
+      const v = await volumes(part.map((x) => x.keyword), signal);
       for (const x of part) { const o = v[x.keyword]; if (o && !o.error) Object.assign(x, foundVolume(o), { known: true }, o.notFound ? { notFound: true } : {}); }
     } catch (e) { if (e.name === 'AbortError') throw e; errors.push('자동완성 검색량: ' + e.message); }
   }
@@ -1657,7 +1682,7 @@ async function aiClassifyStream(b, emit, signal) {
 async function aiGroup({ keywords = [], topic = '', size = '' }) {
   const list = [];
   const seen = new Set();
-  for (const x of Array.isArray(keywords) ? keywords : []) { const k = String(x?.keyword ?? x ?? '').trim(); if (k && !seen.has(normKw(k))) { seen.add(normKw(k)); list.push({ keyword: k, total: Number(x?.total) || 0 }); } }
+  for (const x of Array.isArray(keywords) ? keywords : []) { const k = String(x?.keyword ?? x ?? '').trim(); if (k && !seen.has(normKw(k))) { seen.add(normKw(k)); list.push({ keyword:k, total:countObserved(x?.total).count }); } }
   if (list.length < 2) throw new Error('묶을 키워드가 2개 이상 있어야 해요');
   if (list.length > 400) throw new Error('한 번에 400개까지 묶을 수 있어요. 체크해서 나눠 주세요');
   const prompt = [
@@ -1671,7 +1696,7 @@ async function aiGroup({ keywords = [], topic = '', size = '' }) {
     '- 그룹 이름은 광고그룹 이름으로 쓸 수 있게 짧게 (예: "운전자보험_가격", 15자 이내)',
     '',
     '키워드 (괄호는 월간 검색량):',
-    list.map((x) => `${x.keyword}(${x.total})`).join(', '),
+    list.map(x => `${x.keyword}(${volumeLabel(x)})`).join(', '),
   ].join('\n');
   const schema = { type: 'ARRAY', items: { type: 'OBJECT', properties: { group: { type: 'STRING' }, keywords: { type: 'ARRAY', items: { type: 'STRING' } } }, required: ['group', 'keywords'] } };
   const { data, model } = await llmJson(prompt, schema, { temperature: 0.2, system: '너는 네이버 검색광고 계정 구조를 짜는 전문가다. 설명 없이 JSON만 출력한다.' });
@@ -1690,7 +1715,7 @@ async function aiGroup({ keywords = [], topic = '', size = '' }) {
 }
 
 // 키워드 여러 개의 검색량 (검색광고 API, 5개씩)
-async function volumes(keywords, typed = false, signal) {
+async function volumes(keywords, signal) {
   if (!hasAd()) throw new Error('검색광고 API 키가 없어 검색량을 붙일 수 없어요');
   const list = [...new Set(keywords.map((k) => String(k).trim()).filter(Boolean))].slice(0, 300);
   const out = {};
@@ -1698,10 +1723,10 @@ async function volumes(keywords, typed = false, signal) {
     if (signal?.aborted) throw Object.assign(new Error('중지됨'), {name:'AbortError'});
     const chunk = list.slice(i, i + 5);
     try {
-      const rows = await keywordTool(chunk,typed);
+      const rows = await keywordTool(chunk);
       for (const k of chunk) {
         const hit = rows.find(r => normKw(r.keyword) === normKw(k));
-        out[k] = hit ? foundVolume(hit) : typed ? {notFound:true, checkedAt:new Date().toISOString()} : {pc:0,mo:0,total:0,comp:'-',notFound:true};
+        out[k] = hit ? foundVolume(hit) : { pc:null, mo:null, total:null, notFound:true, checkedAt:new Date().toISOString() };
       }
     } catch (e) {
       for (const k of chunk) out[k] = { error: e.message };
@@ -2005,7 +2030,7 @@ const server = http.createServer(async (req, res) => {
           const used = [...hints];
           if (m.size < 30 && cores.length) { await take(cores); used.push(...cores); }
           if (!m.size && err) return send(res, 502, { error: '키워드 도구 조회 실패: ' + err });
-          return send(res, 200, { hints: used, match: [...new Set([...hints, ...words])], list: [...m.values()].map((r) => ({ keyword: r.keyword, pc: r.pc, mo: r.mo, total: r.total, comp: r.comp, pcLow: r.pcLow, moLow: r.moLow })) });
+          return send(res, 200, { hints: used, match: [...new Set([...hints, ...words])], list: [...m.values()].map(r => ({ keyword:r.keyword, ...foundVolume(r) })) });
         }
         if (u.pathname === '/api/ai/cli-status') {
           const out = {};
@@ -2059,7 +2084,7 @@ const server = http.createServer(async (req, res) => {
         if (u.pathname === '/api/ai/embed-near') return send(res, 200, await embedNear(b));
         if (u.pathname === '/api/ai/semantic') return send(res, 200, { results: await aiSemantic(b) });
         if (u.pathname === '/api/ai/verify') return send(res, 200, await aiVerify(b));
-        if (u.pathname === '/api/volumes') return send(res, 200, { volumes:await volumes(b.keywords || [], b.persona === true) });
+        if (u.pathname === '/api/volumes') return send(res, 200, { volumes:await volumes(b.keywords || []) });
       } catch (e) { return send(res, 200, { error: e.message }); }
     }
     if (u.pathname === '/api/analyze') {

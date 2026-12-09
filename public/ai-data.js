@@ -11,11 +11,9 @@
   const ns = (s) => String(s ?? '').replace(/\s+/g, '');
   const key = (s) => ns(s).toLowerCase();
   const fmtN = (n) => Number(n || 0).toLocaleString('ko-KR');
-  // 검색량 아래쪽 값 ('<10'은 0) · 위쪽 값 ('<10'은 9)
-  const lb = (v) => (!v || v.notFound ? 0 : (v.pcLow ? 0 : Number(v.pc) || 0) + (v.moLow ? 0 : Number(v.mo) || 0));
-  const hb = (v) => (v.pcLow ? 9 : Number(v.pc) || 0) + (v.moLow ? 9 : Number(v.mo) || 0);
-  // 최소 검색량에 확실히 못 미치는지. '<10'은 9로 봐서 기준에 닿을 수 있으면 남기고, 검색량을 모르면(조회 실패) 남김
-  const belowCut = (v, cut) => cut > 0 && !!v && (!!v.notFound || (v.known !== false && !v.error && hb(v) < cut));
+  const lb = Vol.lo;
+  // 상한도 기준에 못 미칠 때만 제외해요. 미확인·미반환은 후보로 남겨요.
+  const belowCut = (v, cut) => { const z = Vol.bounds(v); return cut > 0 && !!v && v.known !== false && !!z && z[1] < cut; };
   const volOf = (r) => (r.known || r.notFound ? { pc: r.pc, mo: r.mo, total: r.total, comp: r.comp, pcLow: !!r.pcLow, moLow: !!r.moLow, ...(r.checkedAt ? { checkedAt: r.checkedAt } : {}), ...(r.notFound ? { notFound: true } : {}) } : null);
 
   function filterPool(list, f) {
@@ -63,7 +61,7 @@
   // 한 번 더 넓힐 씨앗: 이번에 핵심으로 나온 키워드 중 검색량이 큰 짧은 표현
   function hopSeeds(items, used, n = HOP_N) {
     return (items || []).filter((it) => it.fit === 'core' && it.via === 'data' && it.vol && !it.vol.notFound && ns(it.keyword).length <= 15 && !used.has(key(it.keyword)))
-      .sort((a, b) => lb(b.vol) - lb(a.vol)).slice(0, n).map((it) => ns(it.keyword));
+      .sort((a, b) => (lb(b.vol) ?? -1) - (lb(a.vol) ?? -1)).slice(0, n).map((it) => ns(it.keyword));
   }
 
   // 짧은 씨앗: 대화형 계획의 씨앗이 '카카오페이체크카드발급조건'처럼 길면 키워드 도구가 연관 키워드를 거의 주지 않아요.
@@ -146,7 +144,7 @@
             items.push(it);
           }
           for (const k of j.missing || []) { const row = byKey.get(key(k)); if (row) missed.push(row); }
-          items.sort((a, b) => (a.fit === 'core' ? 0 : 1) - (b.fit === 'core' ? 0 : 1) || lb(b.vol) - lb(a.vol));
+          items.sort((a, b) => (a.fit === 'core' ? 0 : 1) - (b.fit === 'core' ? 0 : 1) || (lb(b.vol) ?? -1) - (lb(a.vol) ?? -1));
           add(items);
           if (!round) {
             done += part.length;
@@ -230,7 +228,7 @@
     // 정리: 새로 들어온 키워드는 핵심 → 주변 → AI 새 표현, 같은 묶음 안에서는 검색량 큰 순
     const nk = new Set(added);
     const rank = (it) => (it.via === 'gap' ? 2 : it.fit === 'core' ? 0 : 1);
-    S.items = [...S.items.filter((it) => !nk.has(it.keyword)), ...S.items.filter((it) => nk.has(it.keyword)).sort((a, b) => rank(a) - rank(b) || lb(b.vol) - lb(a.vol))];
+    S.items = [...S.items.filter((it) => !nk.has(it.keyword)), ...S.items.filter((it) => nk.has(it.keyword)).sort((a, b) => rank(a) - rank(b) || (lb(b.vol) ?? -1) - (lb(a.vol) ?? -1))];
     S.dataSeen = [...classified].slice(-SEEN_MAX);
     st.keys = added.length;
     st.ms = Date.now() - t0;

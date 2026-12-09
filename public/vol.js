@@ -1,29 +1,48 @@
-// 월간 검색량 표시 규칙 (모든 화면 · 내려받기 공통)
-// 네이버는 10회 미만을 '<10'으로만 알려줘요. 그래서
-// - PC · 모바일 둘 다 숫자면 합계 숫자 (예: 1,230)
-// - 한쪽만 '<10'이면 그쪽을 0~9로 보고 범위 (예: 100~109)
-// - 둘 다 '<10'이면 '<20'
-// 정렬 · 최소/최대 검색량 비교는 아래쪽 값(<10 = 0)을 써요
+// 최근 30일 검색량: 확정값·소량 구간·미확인. 저장된 예전 작업에도 같은 표시 규칙을 적용해요.
 (function () {
-  const known = (r) => !!r && (r.pc != null || !!r.pcLow) && (r.mo != null || !!r.moLow);
-  const lo = (r) => (!r ? 0 : known(r) ? (r.pcLow ? 0 : Number(r.pc) || 0) + (r.moLow ? 0 : Number(r.mo) || 0) : Number(r.total) || 0);
-  const n = (v) => Math.round(v).toLocaleString('ko-KR');
-  // 글자 (값이 없으면 '')
+  const blocked = r => !r || r.notFound || r.error || r.pending || r.skipped || r.unconfigured;
+  const count = v => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
+  function part(r, key) {
+    if (blocked(r)) return null;
+    // 구버전은 모든 문자열에 소량 표시를 붙였어요. 5는 당시 '<10' 처리값이라 범위로 유지해요.
+    if (r[key + 'Low']) return r[key] == null || r.checkedAt || r[key] === 5 ? [0, 9] : null;
+    return count(r[key]) ? [r[key], r[key]] : null;
+  }
+  function bounds(r) {
+    const pc = part(r, 'pc'), mo = part(r, 'mo');
+    return pc && mo ? [pc[0] + mo[0], pc[1] + mo[1]] : null;
+  }
+  const known = r => bounds(r) != null;
+  const lo = r => bounds(r)?.[0] ?? null;
+  const exact = r => { const z = bounds(r); return z && z[0] === z[1] ? z[0] : null; };
+  const deviceLo = (r, key) => part(r, key)?.[0] ?? null;
+  const n = v => v.toLocaleString('ko-KR');
+  const range = ([a, b]) => a === b ? n(a) : n(a) + '~' + n(b);
   function label(r) {
-    if (!r) return '';
-    if (!known(r)) return r.total == null || r.total === '' ? '' : n(Number(r.total) || 0);
-    const v = lo(r);
-    if (r.pcLow && r.moLow) return '<20';
-    if (r.pcLow || r.moLow) return `${n(v)}~${n(v + 9)}`;
-    return n(v);
+    const z = bounds(r);
+    if (!z) return '';
+    return r.pcLow && r.moLow ? '<20' : z[0] === 0 && z[1] === 9 ? '<10' : range(z);
   }
-  // 화면용 (HTML). 값이 없으면 na
-  const html = (r, na = '-') => { const s = label(r); return s === '' ? na : s.replace('<', '&lt;'); };
-  // 내려받기용: 범위면 글자, 아니면 숫자 (엑셀에서 숫자로 정렬되게)
-  function out(r) {
-    if (!r) return '';
-    if (!known(r)) return r.total == null || r.total === '' ? '' : Number(r.total) || 0;
-    return r.pcLow || r.moLow ? label(r) : lo(r);
+  const status = r => r?.notFound ? '일치값 없음' : r?.error ? '조회 실패' : r?.unconfigured ? 'API 키 미설정' : r?.pending ? '조회 중' : r?.skipped ? '중지로 미조회' : known(r) ? (exact(r) == null ? '소량 범위' : '확인됨') : part(r,'pc') || part(r,'mo') ? '일부 미확인' : '미확인';
+  const html = (r, na = '-') => label(r).replace('<', '&lt;') || na;
+  const out = r => exact(r) ?? label(r);
+  function deviceOut(r, key) {
+    const z = part(r, key);
+    return !z ? '' : r[key + 'Low'] ? '<10' : z[0];
   }
-  window.Vol = { known, lo, label, html, out };
+  const deviceHtml = (r, key, na = '-') => { const value = deviceOut(r, key); return typeof value === 'number' ? n(value) : value ? '&lt;10' : na; };
+  function matches(r, min, max) {
+    if (min == null && max == null) return true;
+    const z = bounds(r);
+    return z != null && (min == null || z[0] >= min) && (max == null || z[1] <= max);
+  }
+  function summarize(rows) {
+    let lower = 0, upper = 0, knownCount = 0;
+    for (const r of rows) {
+      const z = bounds(r);
+      if (z) { lower += z[0]; upper += z[1]; knownCount++; }
+    }
+    return { label: knownCount ? range([lower, upper]) : '-', knownCount, unknownCount: rows.length - knownCount };
+  }
+  window.Vol = { known, lo, exact, bounds, part, label, status, html, out, deviceLo, deviceOut, deviceHtml, matches, summarize };
 })();

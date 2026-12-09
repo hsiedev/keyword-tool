@@ -130,7 +130,10 @@ const legacy=await last(await post('/api/ai/generate-stream',{topic:'현재 직�
   const [zero,partial,missing,low]=keys.map(k=>vol.volumes[k]);
   assert.deepEqual([zero.pc,zero.mo,zero.total],[0,0,0]);assert.ok(zero.checkedAt);
   assert.deepEqual([partial.pc,partial.mo,partial.total,partial.pcLow],[null,0,null,false]);
-  assert.deepEqual([missing.notFound,Object.hasOwn(missing,'total')],[true,false]);
+  assert.deepEqual([missing.notFound,missing.pc,missing.mo,missing.total],[true,null,null,null]);
+  const directVolumes=await (await post('/api/volumes',{keywords:keys})).json();
+  const observed = values => keys.map(k => { const { checkedAt, ...fields } = values[k]; assert.ok(checkedAt); return fields; });
+  assert.deepEqual(observed(directVolumes.volumes),observed(vol.volumes));
   assert.deepEqual([low.pc,low.mo,low.total,low.pcLow,low.moLow],[null,null,null,true,true]);
   assert.equal(Brief.volumeState(partial,50),'일부 미확인');assert.equal(Brief.volumeState(low,5),'소량·판정 보류');assert.equal(Brief.volumeState(low,50),'기준 미달');
   assert.ok(Brief.needsVolumeReview(null,50));

@@ -237,10 +237,32 @@ globalThis.fetch = async (u, o = {}) => {
     const list = [];
     for (const x of h) {
       if (x === '운전자보험') list.push(row('운전자보험', 9210, 28900), row('운전자보험비교', 500, 2220), row('원데이자동차보험', 1820, 23700), row('운전자보험가입시기', '< 10', 30));
+      else if (x === '확인된영') list.push(row(x, '0', 0));
+      else if (x === '모바일미확인') list.push(row(x, 40, null));
+      else if (x === '소량검증') list.push(row(x, 120, '< 10'));
+      else if (x === '검색량미반환') continue;
+      else if (x === '검색량조회실패') return Response.json({ message:'격리 오류' }, { status:503 });
       else list.push(row(x, '< 10', '< 10'));
     }
     return new Response(JSON.stringify({ keywordList: list }));
   }
+  if (s.endsWith('/v1/datalab/search')) {
+    const b = JSON.parse(o.body);
+    const month = b.timeUnit === 'month';
+    const results = b.keywordGroups.map(g => {
+      const d = new Date((month ? b.startDate.slice(0, 7) + '-01' : b.startDate) + 'T00:00:00Z');
+      const data = [];
+      let i = 0;
+      while (d.toISOString().slice(0, 10) <= b.endDate) {
+        if (i !== 2 && (month || g.groupName !== '일별누락' || i % 7 !== 3)) data.push({ period:d.toISOString().slice(0, 10), ratio:i === 1 ? 0 : 10 + i % 20 });
+        if (month) d.setUTCMonth(d.getUTCMonth() + 1); else d.setUTCDate(d.getUTCDate() + 1);
+        i++;
+      }
+      return { title:g.groupName, keywords:g.keywords, data };
+    }).reverse(); // 요청 순서가 달라도 키워드별로 붙여야 해요.
+    return Response.json({ results });
+  }
+  if (s.includes('/v1/search/')) return Response.json({ total:20, items:[] });
   if (s.includes('search.naver.com/search.naver')) return new Response('<html>"apiURL":"https://s.search.naver.com/p/qra/1/search.naver?query=x\\u0026a=1"</html>');
   if (s.includes('s.search.naver.com/p/qra')) return new Response(JSON.stringify({ result: { contents: [{ query: '운전자보험 필요성', badge: { text: '많이 찾는' } }] } }));
   throw new Error('테스트 중 바깥 인터넷 요청 차단: ' + s);
@@ -254,6 +276,55 @@ const B = 'http://127.0.0.1:' + PORT;
 const get = (p) => realFetch(B + p);
 const post = (p, body, h = {}) => realFetch(B + p, { method: 'POST', headers: { 'Content-Type': 'application/json', ...h }, body: typeof body === 'string' ? body : JSON.stringify(body) });
 const raw = (p, headers) => new Promise((res) => { const rq = http.request({ host: '127.0.0.1', port: PORT, path: p, headers }, (rs) => { rs.resume(); res(rs.statusCode); }); rq.on('error', () => res(0)); rq.end(); });
+
+await test('검색량: 미설정은 비교에서 실제 0과 구분', async () => {
+  const j = await (await post('/api/compare', { keywords:['확인된영'] })).json();
+  eq(j.volumes[0], { keyword:'확인된영', pc:null, mo:null, total:null, unconfigured:true });
+  eq(j.series, []);
+});
+await test('검색량: 단일 조회·AI 붙이기에서 실제 0과 부분값·소량·미반환 구분', async () => {
+  const r = await post('/api/config', { adApiKey:'fake-ad', adSecret:'fake-secret', adCustomerId:'test-id', clientId:'fake-client', clientSecret:'fake-open', openProvider:'legacy' });
+  ok((await r.json()).hasOpen, '격리 트렌드 키 설정');
+  const keys = ['확인된영','모바일미확인','소량검증','검색량미반환'];
+  const j = (await (await post('/api/volumes', { keywords:keys })).json()).volumes;
+  eq(keys.map(k => [j[k].pc, j[k].mo, j[k].total, !!j[k].moLow, !!j[k].notFound]), [[0,0,0,false,false],[40,null,null,false,false],[120,null,null,true,false],[null,null,null,false,true]]);
+  const hit = await (await get('/api/analyze?keyword='+encodeURIComponent(keys[0]))).json();
+  const gap = await (await get('/api/analyze?keyword='+encodeURIComponent(keys[1]))).json();
+  const missing = await (await get('/api/analyze?keyword='+encodeURIComponent(keys[3]))).json();
+  eq([hit.volume.total, hit.insight.grade.grade, hit.insight.saturation, gap.volume.total, gap.insight.grade, missing.volume.notFound, missing.insight], [0,'D',null,null,null,true,null]);
+  ok(hit.trend.daily.some(d=>d.ratio===0) && hit.trend.daily.some(d=>d.ratio===null), '트렌드 실제 0과 누락 별도');
+  eq(hit.trend.projected, null, '0 또는 누락은 검색량 환산에 사용 안 함');
+});
+await test('검색량: 오류와 미반환은 서로 다른 상태', async () => {
+  const { volumes } = await (await post('/api/volumes', { keywords:['검색량조회실패'] })).json();
+  ok(volumes.검색량조회실패.error && !volumes.검색량조회실패.notFound);
+  const cmp = await (await post('/api/compare', { keywords:['검색량조회실패'] })).json();
+  eq([cmp.volumes[0].total, cmp.volumes[0].error], [null,true]);
+});
+await test('비교: 월 실제 0·누락을 분리하고 환산 가능한 키워드만 추정', async () => {
+  const j = await (await post('/api/compare', { keywords:['운전자보험','확인된영','검색량미반환'] })).json();
+  eq(j.volumes.map(v => v.total), [38110,0,null]);
+  eq(j.errors, {});
+  eq(j.series.map(s => [s.data[1].ratio,s.data[2].ratio]), [[0,null],[0,null],[0,null]]);
+  ok(j.scaled && j.series[0].scale > 0);
+  eq([j.series[0].data[1].est,j.series[0].data[2].est], [0,null]);
+  ok(j.series.slice(1).every(s => s.data.every(d => d.est === null)));
+});
+await test('검색량 UI: 합계·0 필터·자동 탈락·기존 저장 자료와 내보내기', () => {
+  const u={window:{},document:{}};
+  for(const f of ['vol.js','review.js','ai-data.js']) {
+    if(f==='ai-data.js') u.Vol=u.window.Vol;
+    vm.runInNewContext(fs.readFileSync(path.join(TMP,'public',f),'utf8'),u);
+  }
+  const { Vol, volGate, AiData }=u.window;
+  const zero={pc:0,mo:0}, partial={pc:40,mo:null,total:40}, absent={pc:0,mo:0,notFound:true}, low={pc:0,mo:null,moLow:true};
+  eq([Vol.out(zero),Vol.out(partial),Vol.out(absent),Vol.out(low),Vol.out({pc:0,pcLow:true,mo:10}),Vol.out({pc:5,pcLow:true,mo:10})], [0,'','','<10','','10~19']);
+  eq([zero,partial,absent,low].map(r=>Vol.matches(r,null,0)), [true,false,false,false]);
+  eq(Vol.summarize([zero,partial,absent,low]),{label:'0~9',knownCount:2,unknownCount:2});
+  eq([zero,partial,absent,low].map(r=>volGate(Vol.bounds(r),5,'낮음',{pass:true,reason:'관련 있음'},Vol.status(r)).pass), [false,true,true,true]);
+  eq([zero,partial,absent,low].map(r=>AiData.belowCut(r,5)),[true,false,false,false]);
+  ok(AiData.belowCut(low,10));
+});
 
 await test('서버: 화면(index.html) 열림', async () => eq((await get('/')).status, 200));
 await test('서버: 버전 확인 (/api/version)', async () => { const v = await (await get('/api/version')).json(); ok(v.boot && v.now && v.stale === false, JSON.stringify(v)); });
