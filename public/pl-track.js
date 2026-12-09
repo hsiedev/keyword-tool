@@ -43,7 +43,8 @@
     tabPick: new Set(), tabBusy: false, device: localStorage.getItem('pltDevice') || 'all',
     pick: new Set(), switches: new Map(), posN: localStorage.getItem('pltPosN') || 't', hold: 0 }; // pick = 체크한 키워드, posN = 평균 입찰가 볼 순위('t' = 목표 순위), hold = 화살표 누르는 동안 다시 그리기 멈춤
   const api = async (url, body, signal) => {
-    const r = await fetch(url, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : { cache: 'no-store', signal });
+    const multipart = typeof FormData !== 'undefined' && body instanceof FormData;
+    const r = await fetch(url, multipart ? {method:'POST',body} : body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : { cache: 'no-store', signal });
     if (r.status === 404 && !(r.headers.get('content-type') || '').includes('json')) throw new Error('서버를 다시 시작해야 순위 추적을 쓸 수 있어요 (상단 [서버 다시 시작])');
     let j; try { j = await r.json(); } catch { throw new Error('서버를 다시 시작해야 순위 추적을 쓸 수 있어요 (상단 [서버 다시 시작])'); }
     if (!r.ok || j.error) throw new Error(j.error || '서버 오류 ' + r.status);
@@ -118,7 +119,7 @@
     if (j.searchGuard) paintSearchGuard(j.searchGuard);
     const pause = j.pauseUntil || 0, onCount = j.on || 0, onKw = j.onKw || 0;
     if (S.pause !== pause || S.onCount !== onCount || S.onKw !== onKw) S.redraw = true;
-    Object.assign(S, { pause, onCount, onKw, reviewRemainder:j.reviewRemainder===true });
+    Object.assign(S, { pause, onCount, onKw, reviewRemainder:j.reviewRemainder===true,rawArchive:j.rawArchive===true });
     sideBadge();
   }
 
@@ -1078,13 +1079,21 @@
   // ---------------------------------------------------------------- 새 추적 · 설정
   function openForm(t) {
     const f = t ? {
-      id: t.id, baseKeys: t.items.map(i => i.key), baseCreative: t.creativeRevision, matchMode: t.matchMode || 'url',
+      id: t.id, baseKeys: t.items.map(i => i.key), baseCreative: t.creativeRevision, baseRawVersion:t.creativeRawVersion||'', matchMode: t.matchMode || 'url',
       creativeExisting: {matchMode:t.matchMode,creativeGroup:t.creativeGroup,creativeGroups:t.creativeGroups,creativeManual:t.creativeManual,items:t.items},
       name: t.name, urls: t.urls.join('\n'), deviceUrls: { pc: (t.deviceUrls?.pc || []).join('\n'), mo: (t.deviceUrls?.mo || []).join('\n') }, devices: [...t.devices], interval: t.interval, byKey: new Map(t.items.map(it => [it.key, it])),
       kws: t.items.map((i) => fmtLine({ kw: i.kw, pc: i.target?.pc ?? '', mo: i.target?.mo ?? '', bid: i.bid0 ?? null })).join('\n'),
       sched: { ...t.sched }, notify: t.notify, on: t.on, bid0: Object.fromEntries(t.items.filter((i) => i.bid0 != null).map((i) => [i.key, i.bid0])),
     } : { bid0: {}, id: '', matchMode:'creative', name: '', urls: '', deviceUrls: { pc: '', mo: '' }, devices: ['pc', 'mo'], interval: 5, kws: '', sched: { mode: 'always', from: '09:00', to: '24:00', minutes: 60 }, notify: true, on: false };
+    if(f.baseRawVersion)f.rawLoading=true;
     S.edit = f; draw();
+    if(!f.rawLoading)return;
+    const query=new URLSearchParams({id:f.id,version:f.baseRawVersion});
+    api('/api/pl/track/raw?'+query).then(j=>{
+      if(S.edit!==f)return;
+      if(j.version!==f.baseRawVersion||!Array.isArray(j.sources)||!j.sources.length)throw Error('저장한 RAW 목록을 확인하지 못했어요.');
+      Object.assign(f.creativeExisting,{rawSources:j.sources,rawFileUrl:id=>'/api/pl/track/raw-file?'+new URLSearchParams({id:f.id,source:id,version:f.baseRawVersion})});
+    }).catch(e=>{if(S.edit===f)f.rawError=e.message;}).finally(()=>{if(S.edit===f){f.rawLoading=false;draw();}});
   }
   // 키워드 칸 한 줄 = "키워드, PC목표, 모바일목표, 1200원" (목표 하나면 PC·모바일 같게, 없으면 -). '원'이 붙거나 70 이상인 수는 기존 입찰가
   const keyOf = (s) => String(s || '').replace(/\s+/g, '').toUpperCase();
@@ -1208,6 +1217,7 @@
   }
   function formHTML() {
     const f = S.edit, s = f.sched;
+    if(f.rawLoading||f.rawError)return `<div class="card" id="pltForm"><h3>추적 설정</h3><p role="status">${f.rawLoading?'저장한 RAW 불러오는 중…':e2(f.rawError)}</p><button type="button" class="btn" id="pfCancel">닫기</button></div>`;
     const hours = (v) => Array.from({ length: 25 }, (_, h) => `<option value="${pad(h)}:00" ${v === pad(h) + ':00' ? 'selected' : ''}>${h}시</option>`).join('');
     const durCustom = !DURS.some(([m]) => m === s.minutes);
     return `<div class="card" id="pltForm">
@@ -1275,6 +1285,7 @@
   function bindForm() {
     const r = S.root, form = $('#pltForm', r), session = S.edit, kwInput = $('#pfKws', r);
     const current = () => S.edit === session && form.isConnected;
+    if(session.rawLoading||session.rawError){$('#pfCancel',form).onclick=()=>{if(current()){S.edit=null;draw();refresh(true);}};return;}
     let pending = false;
     const creative = window.PlCreativeUI?.mount($('#pfCreative',r),{getItems:()=>parseKws(kwInput.value),getDevices:()=>formDevices(r),initialMode:session.matchMode,existing:session.creativeExisting,urlFields:$('#pfUrlFields',r),canEdit:()=>current()&&!pending,canStartPartial:()=>S.reviewRemainder,onPartialStart:()=>save(true,true)});
     const signature = () => { const f = readForm(); return JSON.stringify([f.name, f.urls, f.deviceUrls, f.kws, f.devices, f.interval, f.sched, f.notify,creative?.draftKey()]); };
@@ -1314,7 +1325,9 @@
       const items = parseKws(f.kws);
       let fields, plan;
       try { if (partial) ({fields,plan}=creative.saveFields(true)); else fields=creative?.saveFields() || {}; } catch (e) { toast(e.message, 'warn'); $('#pfCreative',r)?.scrollIntoView({block:'nearest'}); return; }
-      const body = { id: f.id || undefined, baseKeys: f.baseKeys, baseCreative: f.baseCreative, name: f.name, urls: f.urls, deviceUrls: { ...f.deviceUrls }, devices: [...f.devices], interval: f.interval, items, sched: { ...f.sched }, notify: f.notify, start, ...fields }; 
+      const {creativeUploads=[],...saveFields}=fields;
+      if((saveFields.creativeSources||saveFields.creativeUseArchive)&&!S.rawArchive)return toast('서버를 다시 시작한 뒤 RAW를 저장할 수 있어요.', 'warn');
+      const body = { id: f.id || undefined, baseKeys: f.baseKeys, baseCreative: f.baseCreative, baseRawVersion:f.baseRawVersion, name: f.name, urls: f.urls, deviceUrls: { ...f.deviceUrls }, devices: [...f.devices], interval: f.interval, items, sched: { ...f.sched }, notify: f.notify, start, ...saveFields };
       pending = true;
       const controls = $$('button,textarea,input,select', form), prior = controls.map(x => x.disabled);
       controls.forEach(x => x.disabled = true);
@@ -1326,7 +1339,12 @@
         } else if (f.id && fields.matchMode && fields.matchMode!==f.matchMode && !(await uiConfirm('순위 추적 기준을 바꿀까요? 이전 순위·입찰 기록은 보존하고, 다음 확인부터 새 기준으로 순위를 기록해요.',{ok:'기준 변경',danger:false,focusCancel:true}))) return;
         if (body.notify) await askPermission();
         if (!current()) return;
-        const j = await api(partial?'/api/pl/track/save-reviewed':'/api/pl/track/save', body);
+        let payload=body;
+        if(creativeUploads.length){
+          payload=new FormData();payload.append('settings',JSON.stringify(body));
+          for(const [key,file] of creativeUploads)payload.append(key,file);
+        }
+        const j = await api(partial?'/api/pl/track/save-reviewed':'/api/pl/track/save', payload);
         if (body.urls.trim()) localStorage.setItem('plUrls', body.urls.trim());
         if (!current()) return;
         S.edit = null; select(j.id); S.row = ''; S.ptsKey = '';

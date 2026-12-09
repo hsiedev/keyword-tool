@@ -14,6 +14,7 @@ import Creative from './public/pl-creative-rules.js';
 import path from 'node:path';
 import { buildXlsx } from './powerlink-core.mjs';
 import { searchHeld } from './powerlink-search-guard.mjs';
+import { createRawArchive, rawMultipart, readRawSave, rawScopes, rawVersion } from './powerlink-track-raw.mjs';
 import { bidReport, bidKeywordRows, uniqueBidKeywords, buildBidText, buildBidXlsx, buildTextTables, existingBid, parseDay, dayStart, nextDay, ymd } from './track-report.mjs';
 
 const MAXN = { pc: 10, mo: 5 };
@@ -365,6 +366,7 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
   fs.mkdirSync(DIR, { recursive: true });
   const okId = (id) => /^tr\d{8,}[a-z0-9]*$/.test(String(id || ''));
   const dirOf = (id) => path.join(DIR, id);
+  const raw = createRawArchive(dirOf, writeSafe);
   const T = new Map(); // id → 추적
   const recent = new Map(); // id → Map('key|dev' → [[t, r]]) 최근 3시간 (표의 작은 그래프용)
 
@@ -809,7 +811,7 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
     }
     return { id: t.id, name: t.name, urls: t.urls, deviceUrls: t.deviceUrls || { pc: [], mo: [] }, devices: t.devices, interval: t.interval, sched: t.sched, notify: t.notify !== false,
       items: t.items, matchMode: creative ? 'creative' : 'url', creativeGroup: t.creativeGroup || '', ...(t.creativeGroups ? { creativeGroups: t.creativeGroups } : {}),
-      ...(creative && t.creativeManual ? { creativeManual: t.creativeManual } : {}), creativeRevision: creativeRevision(t), on: !!t.on, waiting: !!t.waiting, inRound: !!t.inRound, cur: t.cur || '', note: t.note || '', nextAt: t.nextAt || 0, endAt: t.endAt || null,
+      ...(creative && t.creativeManual ? { creativeManual: t.creativeManual } : {}), creativeRevision: creativeRevision(t), creativeRawVersion: rawVersion(t), on: !!t.on, waiting: !!t.waiting, inRound: !!t.inRound, cur: t.cur || '', note: t.note || '', nextAt: t.nextAt || 0, endAt: t.endAt || null,
       startedAt: t.startedAt || null, stoppedAt: t.stoppedAt || null, endReason: t.endReason || '', roundMs: t.roundMs || null, rounds: t.rounds || 0, checks: t.checks || 0,
       posAt: pos?.at || null, posErr: t.pos?.err || '', posBusy: fetching.has(t.id),
       bids: bidsForView(t), createdAt: t.createdAt, updatedAt: t.updatedAt, saveErr: t.saveErr || '', rows };
@@ -907,7 +909,7 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
         const lim = limiter?.() || {};
         const on = [...T.values()].filter((t) => t.on);
         const now = Date.now();
-        const base = { now, reviewRemainder: true, pauseUntil: lim.pauseUntil > now ? lim.pauseUntil : 0, ...(lim.mode ? { searchGuard: lim } : {}), on: on.length,
+        const base = { now, reviewRemainder: true, rawArchive: true, pauseUntil: lim.pauseUntil > now ? lim.pauseUntil : 0, ...(lim.mode ? { searchGuard: lim } : {}), on: on.length,
           onKw: on.reduce((n, t) => n + workSize(t), 0), events: since ? eventsSince(since) : [] };
         if (u.searchParams.get('lite') === '1') return send(res, 200, { ...base, names: on.map((t) => t.name), ...(u.searchParams.get('urls') === '1' ? { urlSets: [...T.values()].flatMap((t) => [
           { name: t.name, urls: t.urls, at: t.updatedAt || t.createdAt },
@@ -917,6 +919,13 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
         const list = [...T.values()].sort((a, b) => b.createdAt - a.createdAt);
         if (u.searchParams.get('view') === 'poll') return send(res, 200, { ...base, ...pollView(list, u.searchParams, now) });
         return send(res, 200, { ...base, trackers: list.map((t) => view(t)) });
+      }
+      if (p === '/api/pl/track/raw' || p === '/api/pl/track/raw-file') {
+        if (req.method !== 'GET') return send(res, 405, {error:'RAW는 조회로 열어 주세요.'});
+        const t = get(u.searchParams.get('id')), expected = u.searchParams.get('version');
+        if (expected !== null && expected !== rawVersion(t)) throw Object.assign(new Error('저장된 RAW가 바뀌었어요. 설정을 다시 열어 주세요.'),{status:409});
+        if (p.endsWith('/raw-file')) return raw.download(t,u.searchParams.get('source'),res);
+        return send(res,200,raw.list(t));
       }
       if (p === '/api/pl/track/points') {
         const t = get(u.searchParams.get('id')), key = String(u.searchParams.get('key') || ''), dev = u.searchParams.get('dev') === 'mo' ? 'mo' : 'pc';
@@ -963,18 +972,27 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
         return downloadReport(res, opt.text ? buildBidText(sheets) : buildBidXlsx(sheets, { updated: now }), '입찰조정현황_' + suffix, opt.text);
       }
       if (req.method !== 'POST') return send(res, 405, { error: 'POST로 보내주세요' });
-      const b = await readBody(req);
+      const saveRoute = p === '/api/pl/track/save' || p === '/api/pl/track/save-reviewed';
+      const {body:b,files} = saveRoute && rawMultipart(req) ? await readRawSave(req) : {body:await readBody(req),files:new Map()};
       if (p === '/api/pl/track/load') {
         const chosen = batchTargets(b.ids), active = [...T.values()].filter(t => t.on), extra = chosen.filter(t => !t.on);
         const guard = limiter?.() || {};
         return send(res, 200, { active: workload(active), added: workload(extra), combined: workload([...active, ...extra]),
           gapMs: guard.gapMs || 1350, protected: paused() });
       }
-      if (p === '/api/pl/track/save' || p === '/api/pl/track/save-reviewed') {
+      if (saveRoute) {
         if (p.endsWith('/save-reviewed') !== Object.hasOwn(b,'creativeReviewSignature')) throw new Error('화면을 새로고침한 뒤 검수 결과를 다시 확인해 주세요.');
         const old = b.id ? get(b.id) : null;
         if (old && Object.hasOwn(b,'baseCreative') && b.baseCreative !== creativeRevision(old)) throw Object.assign(new Error('설정을 연 뒤 소재 매칭 기준이 바뀌었어요. 설정을 다시 열어 주세요.'),{status:409});
+        const mutateRaw = Object.hasOwn(b,'creativeSources'), useSavedRaw = b.creativeUseArchive === true;
+        if ((Object.hasOwn(b,'baseRawVersion') || old && (mutateRaw || useSavedRaw)) && b.baseRawVersion !== rawVersion(old)) throw Object.assign(new Error('설정을 연 뒤 저장된 RAW가 바뀌었어요. 설정을 다시 열어 주세요.'),{status:409});
+        if ((mutateRaw || useSavedRaw) && (b.matchMode !== 'creative' || b.creativeRaw != null || b.creativeRawScopes != null) || files.size && !mutateRaw) throw new Error('현재 RAW와 추적 기준을 다시 확인해 주세요.');
+        if (rawVersion(old) && (b.creativeRaw != null || b.creativeRawScopes != null)) throw Object.assign(new Error('이 추적에는 보관한 RAW가 있어요. 화면을 새로고침한 뒤 검증해 주세요.'),{status:409});
         if (b.start && !old?.on) requireSearch();
+        const rawDraft = mutateRaw ? raw.prepare(old,b.creativeSources,files) : null;
+        const requestedDevices = Array.isArray(b.devices) ? b.devices : DEVICES;
+        if (rawDraft && !useSavedRaw && rawDraft.sources.some(s=>s.scope==='shared'||requestedDevices.includes(s.scope))) throw new Error('현재 RAW로 소재 ID와 기존 입찰가를 먼저 검증해 주세요.');
+        if (useSavedRaw) b.creativeRawScopes = rawScopes(rawDraft?.sources ?? raw.read(old),requestedDevices);
         const v = cleanTracker(b, old);
         if (old) {
           if (Array.isArray(b.baseKeys)) {
@@ -997,6 +1015,7 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
           }
           const changedRow = k => !currentRows.has(k) || affected.has(k);
           const enabled = new Set(v.items.flatMap(it => enabledRows(v, it).map(dev => rowKey(it.key, dev))));
+          if (rawDraft) v.creativeRawVersion = raw.stage(old.id,rawDraft);
           Object.assign(old, v, { last, rankScopes: scopes,
             deviceFocus: Object.fromEntries(Object.entries(before.deviceFocus || {}).filter(([k]) => enabled.has(k) && !changedRow(k))) });
           if (!Object.hasOwn(v, 'creativeGroups')) delete old.creativeGroups;
@@ -1008,8 +1027,10 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
             for (const k of Object.keys(old)) if (!Object.hasOwn(before, k)) delete old[k];
             Object.assign(old, before, { saveErr: error });
             save(old);
+            if (rawDraft) raw.prune(old.id,rawVersion(before),rawDraft.before);
             throw Object.assign(new Error('추적 설정을 저장하지 못했어요: ' + error), { status: 500 });
           }
+          if (rawDraft) raw.prune(old.id,rawVersion(old),rawDraft.sources);
           const inFlight = checking.get(old);
           if (inFlight && (!enabled.has(inFlight.row) || changedRow(inFlight.row))) checking.delete(old);
           const trace = recent.get(old.id);
@@ -1020,9 +1041,14 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
         if (T.size >= 20) throw new Error('추적은 20개까지 만들 수 있어요. 안 쓰는 추적을 지워 주세요');
         const now = Date.now();
         const t = { id: 'tr' + now + Math.random().toString(36).slice(2, 6), ...v, on: false, createdAt: now, updatedAt: now, last: {}, bids: [], deviceFocus: {}, events: [] };
+        if (rawDraft) t.creativeRawVersion = raw.stage(t.id,rawDraft);
         T.set(t.id, t); recent.set(t.id, new Map());
         if (b.start) start(t); else save(t, true);
-        if (t.saveErr) { T.delete(t.id); throw new Error('추적을 저장하지 못했어요: ' + t.saveErr); }
+        if (t.saveErr) {
+          T.delete(t.id); recent.delete(t.id);
+          if (rawDraft) raw.prune(t.id,'',[]);
+          throw Object.assign(new Error('추적을 저장하지 못했어요: ' + t.saveErr), {status:500});
+        }
         fetchPos(t).catch(() => {});
         return send(res, 200, { id: t.id });
       }

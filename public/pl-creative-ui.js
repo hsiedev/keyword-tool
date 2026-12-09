@@ -1,4 +1,4 @@
-// 순위 추적 설정의 키워드 → RAW → 소재 ID 검증 UI. 파일은 브라우저에서 읽어요.
+// 순위 추적 설정의 키워드 → RAW → 소재 ID 검증 UI. 검증 자료와 원본을 저장할 때 함께 보낸다.
 (function () {
   'use strict';
   const esc = s => String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -22,7 +22,13 @@
   function mount(container,{getItems,getDevices=()=>deviceKeys,initialMode='creative',existing=null,urlFields=null,canEdit=()=>true,canStartPartial=()=>false,onPartialStart}={}) {
     const R=window.PlCreativeRules, $=s=>container.querySelector(s), alive=()=>container.isConnected;
     const editable=()=>alive()&&canEdit();
-    let sources=[], verified=null, busy='', rev=0, page=0, nextPaste=1;
+    const sources=[...(existing?.rawSources||[])];
+    const sourceKey=()=>JSON.stringify(sources.map(s=>s.id||s.draftId));
+    const originalSources=sourceKey();
+    const sourcesChanged=()=>sourceKey()!==originalSources;
+    let verified=null, busy='', rev=0, page=0, nextDraft=0;
+    let nextPaste=1+Math.max(0,...sources.map(s=>Number(/^붙여넣은 RAW (\d+)$/.exec(s.label)?.[1])||0));
+    let originalCriteria;
     const priorByKey=new Map((existing?.items||[]).map(i=>[R.key(i.kw),i]));
     const oldByKey=existing?.matchMode==='creative'?priorByKey:new Map();
     const savedScopes=existing?.creativeGroups;
@@ -52,7 +58,7 @@
       <div class="plc-source-grid">${deviceKeys.map(d=>setup(d,deviceLabels[d])).join('')}</div>
       <details class="plc-shared" data-shared-details><summary>두 기기에서 같은 소재 ID나 RAW를 쓰는 경우 (공통 입력)</summary>
         <p class="plc-muted">기기 전용 ID를 넣으면 그 기기에는 전용 ID만 써요. 공통 RAW는 기기 전용에 없는 자료를 보완하는 데 써요.</p>${setup('shared','공통')}</details>
-      <p class="plc-muted" id="pfCreativeRawHelp">엑셀은 머리글을 포함하세요. 소재 ID를 직접 넣으면 키워드 ID가 있는 목록만으로도 등록할 수 있어요. 직접 넣지 않으면 등록 키워드·소재 마스터 또는 키워드·소재 매칭표가 필요해요. RAW의 확인된 입찰가가 키워드 칸의 공통 금액보다 우선해요.</p>
+      <p class="plc-muted" id="pfCreativeRawHelp">엑셀은 머리글을 포함하세요. 소재 ID를 직접 넣으면 키워드 ID가 있는 목록만으로도 등록할 수 있어요. 직접 넣지 않으면 등록 키워드·소재 마스터 또는 키워드·소재 매칭표가 필요해요. RAW의 확인된 입찰가가 키워드 칸의 공통 금액보다 우선해요. 저장하면 원본은 이 PC에 남고, 추적 설정을 다시 열 때 불러와요.</p>
       <p class="plc-muted" id="pfCreativeGroupHelp">키워드가 여러 광고그룹에 있으면 해당 기기의 그룹을 선택하고 다시 검증하세요.</p>
       <div class="plc-group-row"><button type="button" class="btn pri" data-validate>소재 ID·기존 입찰가 확인</button></div>
       <p class="plc-status" data-status role="status"></p>
@@ -66,7 +72,7 @@
     const addButtons=mapScope(k=>$(`[data-add="${k}"]`)), sourceLists=mapScope(k=>$(`[data-sources="${k}"]`));
     const sharedDetails=$('[data-shared-details]');
     for(const k of scopeKeys)manualFields[k].forEach((field,i)=>{field.value=savedManual[k]?.[i]||'';});
-    sharedDetails.open=Boolean(savedManual.shared?.length);
+    sharedDetails.open=Boolean(savedManual.shared?.length||sources.some(s=>s.scope==='shared'));
     chooser.value=initialMode==='creative'?'creative':'url';
     const mode=()=>chooser.value, items=()=>getItems()||[];
     const devices=()=>{const enabled=getDevices()||[];return deviceKeys.filter(d=>enabled.includes(d));};
@@ -77,7 +83,7 @@
     const activeScope=(k,devs)=>k==='shared'||devs.includes(k);
     const pendingPaste=devs=>scopeKeys.find(k=>activeScope(k,devs)&&pasteFields[k].value.trim());
     const verificationKey=()=>JSON.stringify([itemSig(),devices(),groupValues(),manualTexts()]);
-    const readDraft=()=>JSON.stringify([mode(),sources.map(s=>[s.scope,s.label]),groupValues(),scopeKeys.map(k=>Boolean(pasteFields[k].value.trim())),manualTexts()]);
+    const readDraft=()=>JSON.stringify([mode(),sourceKey(),groupValues(),scopeKeys.map(k=>Boolean(pasteFields[k].value.trim())),manualTexts()]);
     const say=(msg,tone='')=>{status.textContent=msg;status.dataset.tone=tone;};
     let lastItems=itemSig(), lastDevices=JSON.stringify(devices());
 
@@ -131,10 +137,11 @@
       return lacking.length?`${lacking.map(d=>deviceLabels[d]).join('·')}에 검증된 소재 ID가 없는 키워드가 있어요. 각 기기의 RAW를 넣고 다시 검증해 주세요.`:'';
     }
     function initial() {
+      if(sources.some(s=>s.id))return `저장한 RAW ${num(sources.filter(s=>s.id).length)}개를 불러왔어요. 키워드, 소재 ID, 광고그룹을 바꾸면 이 RAW로 다시 검증할 수 있어요.`;
       if(oldByKey.size){
         try{
           const skipped=items().reduce((n,i)=>n+devices().filter(d=>excluded(i.kw,d)).length,0);
-          return reuseError(items(),devices(),readManual())||(skipped?`기존 설정을 유지하고 검수 제외 ${num(skipped)}행은 계속 추적하지 않아요. 다시 추적하려면 해당 기기의 RAW를 확인해 주세요.`:`선택한 기기에서 키워드 ${num(items().length)}개의 기존 검증 결과를 그대로 쓸 수 있어요. 소재를 바꾸려면 새 RAW로 검증하세요.`);
+          return reuseError(items(),devices(),readManual())||(skipped?`기존 설정을 유지하고 검수 제외 ${num(skipped)}행은 계속 추적하지 않아요. 다시 추적하려면 해당 기기의 RAW를 확인해 주세요.`:`이 추적에 보관된 RAW 원본이 없어요. 기존 검증 결과는 그대로 쓸 수 있어요. 소재나 키워드를 바꾸려면 RAW를 한 번 추가해 주세요.`);
         }
         catch(e){return e.message;}
       }
@@ -164,13 +171,17 @@
     }
     function busyState(on){busy=on;syncControls();}
     function renderSources(){
-      for(const k of scopeKeys)sourceLists[k].innerHTML=sources.map((s,i)=>s.scope===k?`<div class="plc-chip"><span class="plc-chip-label">${esc(s.label)}<small>${esc(summary(s.raw))}</small></span><button type="button" class="btn sm" data-remove="${i}" aria-label="${esc(scopeLabels[s.scope]+' '+s.label)} 빼기">빼기</button></div>`:'').join('')||'<span class="plc-muted">추가된 RAW 없음</span>';
+      for(const k of scopeKeys)sourceLists[k].innerHTML=sources.map((s,i)=>{
+        if(s.scope!==k)return '';
+        const label=esc(scopeLabels[k]+' '+s.label), href=s.id&&existing?.rawFileUrl?.(s.id);
+        return `<div class="plc-chip"><span class="plc-chip-label">${esc(s.label)}<small>${s.id?'저장됨 · ':''}${esc(summary(s.raw))}</small></span>${href?`<a class="btn sm" href="${esc(href)}" download aria-label="${label} 원본 받기">원본 받기</a>`:''}<button type="button" class="btn sm" data-remove="${i}" aria-label="${label} 빼기">빼기</button></div>`;
+      }).join('')||'<span class="plc-muted">추가된 RAW 없음</span>';
       syncControls();
     }
     const mergeScopes = all => Object.fromEntries(scopeKeys.map(k=>[k,R.mergeRaw(all.filter(s=>s.scope===k).map(s=>s.raw))]));
     function addRaw(batch){
       mergeScopes([...sources,...batch]);
-      sources.push(...batch);
+      sources.push(...batch.map(s=>({...s,draftId:++nextDraft})));
       const refs=batch.reduce((n,s)=>n+count(s.raw,'refs'),0), scope=scopeLabels[batch[0].scope];
       const msg=refs?`${scope} 키워드 ID 자료 ${num(refs)}행을 읽었어요. 추적 키워드는 추가하지 않았어요.`:`${scope} RAW를 추가했어요. 현재 키워드로 확인하세요.`;
       mark(msg);renderSources();return msg;
@@ -189,14 +200,14 @@
             if(!file.size||file.size>maximum)throw Error('파일은 30MB 이하로 나눠서 넣어 주세요.');
             if(/\.(xlsx|xlsm)$/i.test(file.name)){
               const workbook=await window.XlsxLite.readFile(file,{raw:true,rejectFormulas:true});
-              const parsed=workbook.map(s=>({scope:selected,label:workbook.length===1?file.name:`${file.name} · ${s.name}`,raw:R.parseRaw(s.rows,{allowMaster:false})})).filter(s=>anyRows(s.raw));
+              const parsed=workbook.map(s=>({scope:selected,label:workbook.length===1?file.name:`${file.name} · ${s.name}`,file,raw:R.parseRaw(s.rows,{allowMaster:false})})).filter(s=>anyRows(s.raw));
               if(!parsed.length)throw Error('머리글이 있는 키워드 또는 소재 표를 찾지 못했어요.');
               batch.push(...parsed);
             } else {
               if(!/\.(csv|tsv|txt)$/i.test(file.name))throw Error('XLSX, XLSM, CSV, TSV 또는 TXT로 넣어 주세요.');
               const parsed=R.parseText(decode(await file.arrayBuffer())), raw=R.parseRaw(parsed.rows,{allowMaster:parsed.delimiter==='\t'});
               if(!anyRows(raw))throw Error('파워링크 키워드 또는 소재 표를 찾지 못했어요.');
-              batch.push({scope:selected,label:file.name,raw});
+              batch.push({scope:selected,label:file.name,file,raw});
             }
           }catch(e){errors.push(file.name+': '+e.message);}
         }
@@ -211,9 +222,11 @@
       if(!input.value.trim()){say('네이버 RAW 표를 먼저 붙여넣어 주세요.','warn');return;}
       try{
         if(input.value.length>maximum)throw Error('표가 너무 커요. 필요한 광고그룹만 나눠서 붙여넣어 주세요.');
+        const label=`붙여넣은 RAW ${nextPaste}`,file=new File([input.value],label+'.txt',{type:'text/plain'});
+        if(file.size>maximum)throw Error('표가 너무 커요. 필요한 광고그룹만 나눠서 붙여넣어 주세요.');
         const p=R.parseText(input.value), raw=R.parseRaw(p.rows,{allowMaster:p.delimiter==='\t'});
         if(!anyRows(raw))throw Error('키워드 ID 자료나 광고그룹 ID가 들어 있는 키워드·소재 표가 필요해요.');
-        addRaw([{scope:selected,label:`붙여넣은 RAW ${nextPaste}`,raw}]);nextPaste++;input.value='';
+        addRaw([{scope:selected,label,file,raw}]);nextPaste++;input.value='';
       }catch(e){say(e.message,'warn');}
     };
     input.oninput=()=>{if(verified)mark('붙여넣은 표가 있어요. 추가한 뒤 다시 검증해 주세요.');};
@@ -279,7 +292,7 @@
         const storedRows=reuseProblem?[]:reused.flatMap(d=>ks.filter(i=>!excluded(i.kw,d)).map(({kw})=>({...storedMapping(kw,d),key:R.key(kw)})));
         R.verifyMappings([...data.rows.filter(r=>r.status==='ready'),...storedRows]);
         const partial=reuseProblem||!canStartPartial()?null:makePartial(data,ks,devs);
-        verified={rawScopes,groups:selected,data,sig,rev,partial};
+        verified={groups:selected,data,sig,rev,partial};
         const passed=data.ready===data.rows.length, bids=data.rows.filter(r=>r.status==='ready'&&r.rawBid!=null).length, bidProblems=data.rows.filter(r=>r.status==='ready'&&r.rawBidIssue).length;
         $('[data-filter]').value=passed&&!bidProblems?'all':'issues';page=0;resultPane.hidden=false;paint();
         const perDevice=checked.map(d=>`${deviceLabels[d]} ${num(data.byDevice[d].ready)} / ${num(data.byDevice[d].rows.length)}행`).join(' · ');
@@ -326,14 +339,17 @@
       if(unadded)throw Error(`${scopeLabels[unadded]} 붙여넣은 표를 먼저 추가하고 검증해 주세요.`);
       if(!devs.length)throw Error('위에서 추적할 기기를 하나 이상 선택해 주세요.');
       const manual=readManual(true);
-      if(!sources.some(s=>activeScope(s.scope,devs))){
+      const active=sources.some(s=>activeScope(s.scope,devs));
+      const current=verified&&verified.rev===rev&&verified.sig===verificationKey();
+      if(!active || (!partial&&!current&&!sourcesChanged()&&verificationKey()===originalCriteria)){
         if(partial)throw Error('현재 RAW로 다시 검증해 주세요.');
-        const error=reuseError(items(),devs,manual);if(error)throw Error(error);return {matchMode:'creative',creativeManual:manual};
+        const error=reuseError(items(),devs,manual);if(error)throw Error(error);
+        return {matchMode:'creative',creativeManual:manual,...archiveFields()};
       }
-      if(!verified||verified.rev!==rev||verified.sig!==verificationKey())throw Error('현재 키워드, 기기, 광고그룹, RAW와 소재 ID로 먼저 검증해 주세요.');
+      if(!current)throw Error('현재 키워드, 기기, 광고그룹, RAW와 소재 ID로 먼저 검증해 주세요.');
       const reuseProblem=reuseError(items(),devs.filter(d=>!Object.hasOwn(verified.data.byDevice,d)),manual,true);
       if(reuseProblem)throw Error(reuseProblem);
-      const fields={matchMode:'creative',creativeRawScopes:verified.rawScopes,creativeGroups:verified.groups,creativeSignature:verified.data.signature,creativeManual:verified.data.manual};
+      const fields={matchMode:'creative',creativeUseArchive:true,creativeGroups:verified.groups,creativeSignature:verified.data.signature,creativeManual:verified.data.manual,...archiveFields()};
       if(partial){
         const plan=makePartial(verified.data,items(),devs);
         if(!plan.issues.length||!plan.active.length)throw Error('검수 대상을 제외하고 시작할 수 있는 행이 없어요.');
@@ -342,7 +358,18 @@
       if(verified.data.ready!==verified.data.rows.length)throw Error('확인되지 않은 키워드가 있어요. 검수 결과에서 수정하거나 확인 필요 행만 제외하고 시작해 주세요.');
       return fields;
     }
+    function archiveFields(){
+      if(!sourcesChanged())return {};
+      const files=new Map();
+      const creativeSources=sources.map(s=>{
+        if(s.id)return {id:s.id};
+        if(!files.has(s.file))files.set(s.file,'f'+files.size);
+        return {file:files.get(s.file),scope:s.scope,label:s.label,raw:s.raw};
+      });
+      return {creativeSources,creativeUploads:[...files].map(([file,key])=>[key,file])};
+    }
     for(const d of deviceKeys)setOptions(d,[],oldGroups[d]);
+    originalCriteria=verificationKey();
     modeChange();renderSources();say(initial());
     return {saveFields,mode,draftKey:readDraft,keywordsChanged,devicesChanged};
   }
