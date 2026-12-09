@@ -429,7 +429,7 @@ const RG = mkWin.PLMockRegistration;
 const mkJs = fs.readFileSync(path.join(TMP, 'public', 'admock.js'), 'utf8');
 const mkInit = mkJs.lastIndexOf('  mount();');
 if (mkInit < 0) throw new Error('광고 목업 테스트 진입점 없음');
-vm.runInNewContext(mkJs.slice(0, mkInit) + '  Object.assign(window.__MOCK, { myAd, plLimit, defaults, setBSTemplate, bsValues, checkExt, formHTML, extAppearance });\n})();', {
+vm.runInNewContext(mkJs.slice(0, mkInit) + '  Object.assign(window.__MOCK, { myAd, plLimit, defaults, setBSTemplate, bsValues, checkExt, formHTML, extAppearance, previewClass });\n})();', {
   window: mkWin, document: { createElement: () => ({}), head: { appendChild() {} } }, MutationObserver: class {},
   esc: s => String(s).replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c])),
 });
@@ -595,6 +595,20 @@ await test('목업 브랜드검색: 말머리 선택에 따라 기기별 아이�
   }
   const mini=MK.miniPreview('bs_news',{prefix:'핫딜',pc:'PC 문구',mo:'모바일 문구'});
   eq((mini.match(/data-news="hot"/g)||[]).length,2);
+});
+await test('목업 브랜드검색: 모바일 베이직만 415px 폭을 쓰고 한 줄 제목의 원문과 14자 규격을 유지', () => {
+  const main = '테스트사 다이렉트 치아보험';
+  const g = { tpl: 'mo_light', v: { mainType: '베이직', main } };
+  eq(main.length, 14);
+  eq(MK.previewClass('mo', g), 'nvm mo bs-basic-frame');
+  ok(MK.MOCK_CSS.includes('.nvm.mo.bs-basic-frame{width:415px}'));
+  eq(MK.previewClass('mo', { tpl: 'mo_light', v: { mainType: '리스팅' } }), 'nvm mo');
+  eq(MK.previewClass('mo', { tpl: 'mo_story' }), 'nvm mo');
+  eq(MK.previewClass('mo'), 'nvm mo');
+  eq(MK.previewClass('pc', g), 'nvm');
+  ok(MK.bsBlock(g.tpl, g.v).includes('<div class="mo-t">' + main + '</div>'));
+  const badTitle = v => MK.checkBS({ ...g, v }).some(i => i.level === 'err' && i.msg.includes('메인타이틀'));
+  ok(!badTitle(g.v) && badTitle({ ...g.v, main: main + '가' }));
 });
 await test('목업 브랜드검색: 홈링크 형태 5종이 다르게 보이고 숨긴 입력과 기존 자동 표시를 보존', () => {
   const v = {brandName:'이전브랜드',slogan:'사용자 슬로건',logo:im(150,100,'logo')};

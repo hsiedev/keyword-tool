@@ -320,6 +320,8 @@ function safeUrl(u) { u = String(u || '').trim(); if (!/^(data:image\/|https?:\/
 .nvm button{color:inherit;background:none;font:inherit;letter-spacing:inherit;cursor:pointer;margin:0;border:0;padding:0}
 .nvm button:focus-visible{outline:2px solid #0c43b7;outline-offset:-2px}
 .nvm.mo{width:375px;padding:10px 0 14px;background:#f2f3f5}
+/* 모바일 라이트형 베이직: 415px 통합검색 예시의 한 줄 제목 폭 */
+.nvm.mo.bs-basic-frame{width:415px}
 .nvm.mini{width:auto;max-width:100%;padding:10px;border-radius:10px}
 .nvm.mini.mo{width:375px;padding:6px 0}
 .nvm .sbar{display:flex;align-items:center;gap:12px;height:56px;border-radius:28px;background:#fff;border:2px solid #03c75a;padding:0 20px;margin:0 0 14px;font-size:20px;font-weight:700;overflow:hidden;white-space:nowrap}
@@ -1071,7 +1073,7 @@ ${window.WorkTitle.field('mkTitle')}
   }
   function liveBS(g) {
     const tpl = TPL[g.tpl], el = $('#mkLive');
-    el.innerHTML = `${thumbToggle(g)}<div class="${previewClass(tpl.dev)}"${tpl.dev === 'pc' ? ' style="zoom:.76"' : ''}>${bsBlock(g.tpl, g.v, bsView(g))}</div>`;
+    el.innerHTML = `${thumbToggle(g)}<div class="${previewClass(tpl.dev, g)}"${tpl.dev === 'pc' ? ' style="zoom:.76"' : ''}>${bsBlock(g.tpl, g.v, bsView(g))}</div>`;
     bindBSNav(el, g, () => liveBS(g));
     $('#mkLiveIss').innerHTML = issList(checkBS(g));
     refreshHeadBadge();
@@ -1138,7 +1140,8 @@ ${window.WorkTitle.field('mkTitle')}
     if (M.tab === 'pv') drawTab();
   }
   const deviceBtns = (dev) => `<div class="seg mk-device" aria-label="미리보기 기기"><button type="button" data-dev="pc" class="${dev === 'pc' ? 'on' : ''}" aria-pressed="${dev === 'pc'}">PC</button><button type="button" data-dev="mo" class="${dev === 'mo' ? 'on' : ''}" aria-pressed="${dev === 'mo'}">모바일</button></div>`;
-  const previewClass = (dev) => 'nvm' + (dev === 'mo' ? ' mo' : '');
+  const previewClass = (dev, bsGroup) => dev !== 'mo' ? 'nvm'
+    : 'nvm mo' + (bsGroup?.tpl === 'mo_light' && bsGroup.v?.mainType !== '리스팅' ? ' bs-basic-frame' : '');
   function editorPL(g, ad) {
     const dev = M.device;
     return `<div class="${previewClass(dev)}"${dev === 'pc' ? ' style="zoom:.76"' : ''}>${plSection([myAd(g, ad, { dev })], g.keyword, dev)}</div>`;
@@ -1179,7 +1182,7 @@ ${window.WorkTitle.field('mkTitle')}
       </div>
       <div class="muted mk-pv-note">${!kw ? '미리보기 키워드를 넣으면 PC 검색 결과의 경쟁 문구를 불러올 수 있어요. ' : showComp && M.compBusy ? '경쟁 광고를 읽는 중… ' : showComp && comp.length ? `‘${e2(kw)}’ 경쟁 문구 ${comp.length}개 (PC 검색 결과 · 이미지 제외). ` : ''}${mobile && showComp ? '모바일 경쟁 순위가 아니라 PC 문구를 모바일 틀에 배치한 예시예요. ' : ''}통합검색 노출 예시예요. ${isPL ? '실제 확장 소재는 기기·순위·광고 성과에 따라 달라요.' : TPL[g.tpl].video ? '동영상 재생 없이 배너와 스틸이미지를 보여줘요.' : '이미지·탭 전환이 있는 경우 현재 선택한 화면을 저장해요.'}</div>
       ${clean ? `<p class="muted" role="status">검수 필요 ${skipped}개 제외 · 원본 소재 그대로. ${ad ? '네이버 심사 결과는 아니에요.' : '남은 내 소재가 없어 저장할 수 없어요.'}</p>` : ''}
-      <div class="mk-stage"><div class="${previewClass(dev)}" id="mkFrame">${inner}</div></div>`;
+      <div class="mk-stage"><div class="${previewClass(dev, isPL ? null : g)}" id="mkFrame">${inner}</div></div>`;
     const name = `목업_${d.name}_${g.name}_${mobile ? '모바일' : 'PC'}`;
     $('#mkClean') && ($('#mkClean').onchange = e => { M.cleanPreview = e.target.checked; drawTab(); });
     $('#mkPng').onclick = async (e) => {
