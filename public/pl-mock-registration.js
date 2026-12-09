@@ -276,7 +276,7 @@ html.dark .pl-reg-dialog{background:var(--card,#171e2e);color:var(--fg,#e0e7fb)}
       <div class="reg-section"><h4>기간</h4><p class="muted">해당 확장 소재의 광고노출 기간을 설정합니다.</p><div class="reg-row">${radio('reg-period','all','오늘부터 종료일 없이 계속 노출',s.period)}${radio('reg-period','custom','시작 및 종료 날짜 설정',s.period)}</div>
       ${s.period==='custom' ? `<div class="reg-row"><label>시작일 <input type="date" class="inp" data-reg-date="start" value="${x(s.start)}"></label><label>종료일 <input type="date" class="inp" data-reg-date="end" value="${x(s.end)}"></label></div>` : ''}</div></details>`;
   }
-  function openExtension({ draft, validate, commit, format, imgPick, bindImg }) {
+  function openExtension({ draft, validate, commit, format, imgPick, bindImg, appearance }) {
     const e = copy(draft), sp = R.EXT[e.kind];
     e.links = Array.isArray(e.links) ? e.links : [];
     e.schedule = { ...R.emptySchedule(), ...e.schedule }; e.schedule.days ||= {};
@@ -291,8 +291,8 @@ html.dark .pl-reg-dialog{background:var(--card,#171e2e);color:var(--fg,#e0e7fb)}
       if (sp.max && !sp.links) f+=inp('text',e.kind === 'promo' ? '추가설명' : sp.name,e.text,Math.max(60,sp.max*2),sp.max);
       if (e.kind==='addtitle') f+=`<label class="reg-field">${capLabel('노출 가능 위치 지정',false)}<select class="hsel" data-reg-field="position">${Object.entries(R.POS).map(([k,t])=>sel(k,t,e.position||'all')).join('')}</select></label>`;
       if (e.kind==='promo') {
-        const cur = !e.prefix||e.prefix==='없음' ? '선택 안 함' : e.prefix;
-        const choices = [...new Set(['선택 안 함','이벤트','추가할인','신상품',cur])];
+        const cur = !e.prefix || e.prefix === '없음' ? '선택 안 함' : e.prefix;
+        const choices = [...new Set([...S.PL_PROMO_TYPES, cur])];
         f=`<label class="reg-field">${capLabel('홍보종류',false)}<select class="hsel" data-reg-field="prefix">${choices.map(v=>sel(v,v,cur)).join('')}</select></label>`+f;
       }
       if (sp.links) f=`${e.links.map((l,i)=>`<section class="reg-link-card"><div class="reg-row"><h4>${x(sp.name)}${i+1}</h4><button type="button" class="btn sm" data-reg-reset="${i}">초기화</button>${i >= sp.links[0] ? `<button type="button" class="btn sm" data-reg-remove="${i}">항목 빼기</button>` : ''}</div>${e.kind==='imgsub'?imgPick(l.img,'l'+i,imageSpec):''}${inp('link'+i,'링크이름',l.name,24,sp.max)}${urlInput('link'+i,'연결 URL',l.url)}</section>`).join('')}${e.links.length<sp.links[1]?btn('add-link','항목 설정 추가'):''}`;
@@ -302,8 +302,8 @@ html.dark .pl-reg-dialog{background:var(--card,#171e2e);color:var(--fg,#e0e7fb)}
       if (e.kind==='web') f+=`<h3>웹사이트정보 활용 동의</h3><p class="muted">구조화 데이터 연동 여부는 네이버애즈에서 확인해야 해요. 아래 값은 메모일 뿐 네이버에 실제로 동의하지 않아요.</p><div class="reg-row">${radio('reg-consent','yes','동의함 (로컬 메모)',e.consent)}${radio('reg-consent','no','동의 안 함 (로컬 메모)',e.consent)}</div>`;
       if (e.kind==='blog') f+=`<h3>포스트 조회</h3><div class="reg-row">${radio('reg-query','url','URL로 조회',e.queryMode||'url')}${radio('reg-query','kw','키워드로 조회',e.queryMode||'url')}</div>${inp('query',e.queryMode==='kw'?'키워드 메모':'포스트 URL 메모',e.query,100)}<p class="muted">실제 포스트 검색과 선택은 네이버애즈에서 해야 해요.</p>`;
       if (sp.connected && !['web','blog'].includes(e.kind)) f+=`<div class="reg-note"><h3>${x(sp.name)}</h3><p class="muted">${x(sp.note)}. 목업은 계정에 연결되지 않아 등록된 값을 불러올 수 없어요.</p></div><label class="reg-field"><span>연동 대상 메모 (선택)</span><input class="inp" data-reg-field="channelMemo" maxlength="120" value="${x(e.channelMemo)}"></label>`;
-      body.innerHTML = `<div class="pl-reg-extbody">${f}<div class="reg-note muted">${x(sp.note)}. 일정과 값은 로컬 목업에만 저장하고 실제 광고에는 적용하지 않아요.</div>${scheduleForm(e.schedule,open)}<div data-reg-issues class="reg-issues"></div></div>`;
-      const update=()=>{body.querySelector('[data-reg-issues]').innerHTML=issuePanel(check(),format);saveState();};
+      body.innerHTML = `<div class="pl-reg-extbody">${f}<div data-reg-appearance></div><div class="reg-note muted">${x(sp.note)}. 일정과 값은 로컬 목업에만 저장하고 실제 광고에는 적용하지 않아요.</div>${scheduleForm(e.schedule,open)}<div data-reg-issues class="reg-issues"></div></div>`;
+      const update=()=>{body.querySelector('[data-reg-appearance]').innerHTML=appearance?.(e) || '';body.querySelector('[data-reg-issues]').innerHTML=issuePanel(check(),format);saveState();};
       for (const el of body.querySelectorAll('[data-reg-field]')) {
         const change=()=>{const k=el.dataset.regField;if(k.startsWith('link'))e.links[+k.slice(4)].name=el.value;else e[k]=el.value;const c=el.closest('label')?.querySelector('[data-reg-count]');if(c){const n=S.len(el.value), max=+c.dataset.regCount;c.textContent=`${n}/${max}`;c.classList.toggle('bad',n>max);}update();};
         if(el.tagName==='SELECT')el.onchange=change;else el.oninput=change;

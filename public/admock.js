@@ -25,13 +25,18 @@ function safeUrl(u) { u = String(u || '').trim(); if (!/^(data:image\/|https?:\/
   const LIST = (key, label, min, max, item, o = {}) => ({ key, t: 'list', label, min, max, item, ...o });
   const is = (k, val) => (v) => v[k] === val;
   const visible = (f, root, item) => !f.when || f.when(root, item);
+  const HOME_AUTO = '자동 (기존 입력 기준)';
+  const HOME_TYPES = { '브랜드명 + 홈페이지': ['name', 'home'], '브랜드명 + 슬로건': ['name', 'slogan'], '로고 + 홈페이지': ['logo', 'home'], '로고 + 슬로건': ['logo', 'slogan'], '로고 + 브랜드명': ['logo', 'name'] };
+  const homeParts = (v) => Object.hasOwn(HOME_TYPES, v.homeType) ? HOME_TYPES[v.homeType] : null;
+  const homeUses = (part) => (v) => !homeParts(v) || homeParts(v).includes(part);
   const HOME = (dev) => [
     SEC('홈링크'),
-    I('logo', '로고 (투명 PNG, 선택)', 80, 88, { opt: true, maxW: 960, maxH: 160, types: ['image/png'], note: '가로 80~960 × 세로 88~160px · 로고 또는 브랜드명은 선택' }),
-    T('brandName', '브랜드명 (선택)', 7, { min: 0, note: '로고 없이 브랜드명을 넣거나 홈페이지/슬로건만 표시할 수 있어요' }),
-    T('slogan', '홈페이지/슬로건', dev === 'pc' ? 28 : 11, { min: 0, slogan: true, note: '비우면 "홈페이지" · 이벤트·할인·최상급 불가' }),
+    SEL('homeType', '홈링크 유형', [HOME_AUTO, ...Object.keys(HOME_TYPES)], { note: '유형을 바꿔도 이전에 넣은 로고·브랜드명·슬로건은 남아요.' }),
+    I('logo', '로고 (투명 PNG)', 80, 88, { opt: true, maxW: 960, maxH: 160, types: ['image/png'], when: homeUses('logo'), note: '가로 80~960 × 세로 88~160px' }),
+    T('brandName', '브랜드명', 7, { min: 0, when: homeUses('name') }),
+    T('slogan', '홈페이지/슬로건', dev === 'pc' ? 28 : 11, { min: 0, slogan: true, when: homeUses('slogan'), note: '자동 유형에서 비우면 "홈페이지" · 이벤트·할인·최상급 불가' }),
     SEC('브랜드소식 (선택)'),
-    SEL('newsPrefix', '말머리', ['사용 안 함', ...S.NEWS_PREFIX]),
+    SEL('newsPrefix', '말머리', ['사용 안 함', ...S.NEWS_PREFIX], { note: '말머리에 따라 미리보기 아이콘과 색이 바뀌어요.' }),
     T('newsText', '브랜드소식', dev === 'pc' ? 36 : 18, { when: (v) => v.newsPrefix && v.newsPrefix !== '사용 안 함' }),
   ];
   const LEGAL = [SEC('법적고지문 (선택)'), { key: 'legal', t: 'area', label: '법적고지문' }];
@@ -101,7 +106,7 @@ function safeUrl(u) { u = String(u || '').trim(); if (!/^(data:image\/|https?:\/
     if (saved?.colorMode === undefined && /^#[0-9a-f]{6}$/i.test(saved?.brandColor || '') && v.colorMode !== undefined) v.colorMode = '사용';
     return v;
   }
-  const BS_SHARED = new Set(['logo', 'brandName', 'slogan', 'newsPrefix', 'newsText', 'legal']);
+  const BS_SHARED = new Set(['homeType', 'logo', 'brandName', 'slogan', 'newsPrefix', 'newsText', 'legal']);
   function setBSTemplate(g, tpl) {
     if (!TPL[tpl] || g.tpl === tpl) return;
     const common = {}, own = {};
@@ -293,6 +298,10 @@ function safeUrl(u) { u = String(u || '').trim(); if (!/^(data:image\/|https?:\/
       }
     };
     walk(tpl.fields, v, '', null);
+    const parts = homeParts(v);
+    if (parts?.includes('logo') && !v.logo?.src) out.push({ level: 'warn', msg: '홈링크: 선택한 유형에 로고가 필요해요' });
+    if (parts?.includes('name') && !String(v.brandName || '').trim()) out.push({ level: 'warn', msg: '홈링크: 선택한 유형에 브랜드명이 필요해요' });
+    if (parts?.includes('slogan') && !String(v.slogan || '').trim()) out.push({ level: 'warn', msg: '홈링크: 선택한 유형에 슬로건이 필요해요' });
     return out;
   }
   function groupIssues(g) {
@@ -350,21 +359,24 @@ function safeUrl(u) { u = String(u || '').trim(); if (!/^(data:image\/|https?:\/
 .nvm .dsc{font-size:16px;line-height:24px;color:#424242;-webkit-line-clamp:3}
 .nvm.mo .pl-desc-row{margin-top:6px;gap:12px}
 .nvm.mo .with-img .dsc{-webkit-line-clamp:4}
-.nvm .promo{margin-top:8px;border:1px solid #e3e9f3;border-radius:12px;min-height:44px;padding:0 12px;display:flex;align-items:center;gap:6px;font-size:15px;color:#424242;white-space:nowrap;overflow:hidden}
-.nvm.mo .promo{background:#f5f6f8;border-color:transparent}
-.nvm .promo.labeled{border-color:#f2d4d5}
-.nvm.mo .promo.labeled{border-color:transparent}
-.nvm .promo .pf{color:#d85454;flex:none}
-.nvm .promo-ic{width:16px;height:16px;background:#5d85d4;clip-path:polygon(8% 33%,49% 33%,81% 18%,81% 83%,49% 66%,45% 91%,30% 91%,25% 65%,8% 65%);flex:none}
-.nvm .promo.labeled .promo-ic{background:#d85454}
-.nvm .promo-t,.nvm .bs-news-t{overflow:hidden;text-overflow:ellipsis}
-.nvm .chev{margin-left:auto;color:#8b9098;flex:none;font-size:21px;font-weight:400}
+.nvm .promo{margin-top:8px;border:1px solid #dedfe3;border-radius:12px;min-height:44px;padding:0 12px;display:flex;align-items:center;gap:6px;font-size:15px;background:#fff;color:#424242;white-space:nowrap;overflow:hidden}
+.nvm .promo.blue{border-color:#a7c3f2;--mark:#5088e5}
+.nvm .promo.red{border-color:#f1a9a9;--mark:#fc4c4e;--icon-deep:#e35454;--icon-soft:#eb8787;--icon-light:#f7cccc;--icon-cut:#f1a9a9}
+.nvm .promo[data-promo="sale"]{--icon-cut:#f7f7f7}
+.nvm .promo.talk{border-color:transparent;background:#f5f6f8;--mark:#5088e5}
+.nvm .promo .pf,.nvm .promo-ic{color:var(--mark,#737373);flex:none}
+.nvm .promo-ic{width:19px;height:20px;display:block}
+.nvm .promo-t,.nvm .bs-news-t{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.nvm .chev{margin-left:auto;color:#8c8c8c;flex:none;display:block}
 .nvm .subs{margin-top:8px;display:flex;flex-wrap:wrap;gap:6px}
 .nvm.mo .subs{flex-wrap:nowrap;gap:4px}
-.nvm .subs span,.nvm .bs-sl span{border:1px solid #e3e5e8;border-radius:100px;padding:0 12px;font-size:14px;line-height:30px;color:#0c43b7;white-space:nowrap;flex:none}
-.nvm.mo .subs span{color:#1664b8}
-.nvm .subs [data-action]:before{content:"";display:inline-block;width:8px;height:8px;border:2px solid currentColor;border-radius:2px;margin-right:5px;vertical-align:1px}
-.nvm .subs span[data-action="reserve"],.nvm .subs span[data-action="talk"]{color:#168847}
+.nvm .subs>span,.nvm .bs-sl span{border:1px solid #e3e5e8;border-radius:100px;padding:0 12px;font-size:14px;line-height:30px;color:#0c43b7;white-space:nowrap;flex:none}
+.nvm.mo .subs>span{color:#1664b8}
+.nvm .subs>span[data-action]{display:inline-flex;align-items:center;gap:5px}
+.nvm .subs>span[data-action="reserve"]{color:#17a44c}
+.nvm .action-ic{width:14px;height:14px;flex:none;display:block}
+.nvm .ext-sample{background:#fff}
+.nvm .ext-sample .promo,.nvm .ext-sample .subs{margin-top:0}
 .nvm .th{border-radius:12px;background:#e9edf3 center/cover no-repeat;display:flex;align-items:center;justify-content:center;color:#8490a0;font-size:11px;overflow:hidden}
 .nvm .isubs{display:flex;gap:8px;flex:0 1 328px;min-width:0;max-width:100%}
 .nvm.mo .isubs{margin-top:10px;gap:12px}
@@ -388,12 +400,17 @@ function safeUrl(u) { u = String(u || '').trim(); if (!/^(data:image\/|https?:\/
 .nvm.mo .bs-home{height:60px;padding:0 16px}
 .nvm .bs-home img{height:auto;max-height:24px;max-width:150px;object-fit:contain}
 .nvm .bs-home .bn,.nvm .bs-home .sl{font-size:18px;line-height:24px;color:#0c43b7;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.nvm .bs-home .bn{font-weight:700;flex:none}
+.nvm .bs-home .bn{font-weight:700}
+.nvm .bs-home .bn+.sl{margin-left:-4px}
 .nvm.mo .bs-home .sl,.nvm.mo .bs-home .bn{color:#0068c3}
-.nvm .bs-home .adm{margin-left:auto}
-.nvm .bs-news{display:flex;align-items:center;gap:8px;margin:0 19px;min-height:46px;border-top:1px solid #f1f2f4;font-size:15px;color:#424242;white-space:nowrap;overflow:hidden}
-.nvm.mo .bs-news{margin:0 16px}
-.nvm .bs-news .pf{color:#537ecc;flex:none}
+.nvm .bs-home .adm{margin-left:auto;flex:none}
+.nvm .bs-news{display:flex;align-items:center;gap:6px;margin:0 19px 10px;min-height:44px;border-block:1px solid #f1f2f4;font-size:15px;color:#424242;white-space:nowrap;overflow:hidden}
+.nvm.mo .bs-news{margin:0 16px 10px;font-size:14px}
+.nvm .bs-news.blue{--mark:#1565c5;--disc:#568ee4}
+.nvm .bs-news.red{--mark:#ee4c50;--disc:#ef5557}
+.nvm .bs-news .pf{color:var(--mark,#737373);flex:none}
+.nvm .bs-news-ic{display:block;width:22px;height:22px;flex:none;color:var(--disc);--icon-cut:var(--disc)}
+.nvm.mo .bs-news-ic{width:20px;height:20px}
 .nvm .bs-main{display:flex;gap:24px;padding:0 19px 16px}
 .nvm .bs-mi{width:236px;height:236px;border-radius:16px;flex:none;position:relative}
 .nvm .bs-mi .it{position:absolute;left:0;right:0;bottom:0;padding:26px 10px 12px;font-size:15px;font-weight:600;text-align:center}
@@ -511,14 +528,61 @@ function safeUrl(u) { u = String(u || '').trim(); if (!/^(data:image\/|https?:\/
   const modulo = (i, n) => n ? (i % n + n) % n : 0;
   const cycle = (a, i) => a[modulo(i, a.length)];
 
+  // 공개 노출과 가이드에서 확인한 실루엣을 SVG로 그려 오프라인 내보내기에도 사용해요.
+  const chev = '<svg class="chev" width="7" height="12" viewBox="0 0 7 12" fill="none" aria-hidden="true"><path d="M1 1l5 5-5 5" stroke="currentColor"/></svg>';
+  const glyph = {
+    notice: '<path fill="currentColor" d="M2.3 6.6 13.3 4.4v11l-6-1.2v1.7a1.2 1.2 0 0 1-2.4 0v-2.2l-1.8-.4a1.5 1.5 0 0 1-1.2-1.5V8a1.5 1.5 0 0 1 .4-1.4zm12.7-1a.9.9 0 0 1 1.8 0v9a.9.9 0 1 1-1.8 0z"/>',
+    sale: '<path fill="currentColor" d="m9.5.8 2.6 2.6 3.6-.2-.1 3.6 2.6 2.7-2.6 2.6.1 3.6-3.6-.1-2.6 2.6-2.6-2.6-3.6.1.1-3.6L.8 9.5l2.6-2.7-.1-3.6 3.6.2z"/><path d="m7.1 11.5 4.8-4" stroke="var(--icon-cut,#fff)" stroke-width="1.45" stroke-linecap="round"/><circle cx="7" cy="7" r="1.05" fill="var(--icon-cut,#fff)"/><circle cx="12" cy="12" r="1.05" fill="var(--icon-cut,#fff)"/>',
+    gift: '<g fill="var(--icon-soft,currentColor)"><circle cx="7.1" cy="4.4" r="2.1"/><circle cx="11.9" cy="4.4" r="2.1"/></g><rect x="3.2" y="7.8" width="12.6" height="8.7" rx="1" fill="var(--icon-deep,currentColor)"/><rect x="1.9" y="5" width="15.2" height="4" rx="1" fill="var(--icon-deep,currentColor)" stroke="var(--icon-cut,#fff)" stroke-width=".6"/><path d="M9.5 5v11.5" stroke="var(--icon-cut,#fff)" stroke-width="1.6"/>',
+    bag: '<path d="m3.7 5.4 3.5-3.2 3.3 3.6-3.9 3.7z" fill="var(--icon-light,currentColor)"/><circle cx="12.6" cy="6.2" r="3.2" fill="var(--icon-soft,currentColor)"/><rect x="1.8" y="7" width="15.4" height="10" rx="1.5" fill="var(--icon-deep,currentColor)"/><path d="M7 9.1a2.5 2.5 0 0 0 5 0" stroke="var(--disc,#fff)" fill="none" stroke-width="1.3" stroke-linecap="round"/>',
+    new: '<circle cx="9.5" cy="9.5" r="9" fill="currentColor"/><path d="M7 13V6l5 7V6" stroke="#fff" stroke-width="1.35" fill="none" stroke-linejoin="round"/>',
+    hot: '<circle cx="9.5" cy="10.1" r="5.9" fill="none" stroke="currentColor" stroke-width="1.85"/><path d="M9.5 6.8v3.7h-2M4 14.8l-1.3 1.6m12.3-1.6 1.3 1.6M2.2 4.7l2.6-2m12 2-2.6-2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" fill="none"/>',
+    talk: '<rect x="3.2" y="3.8" width="12.6" height="13.5" rx="2" fill="currentColor"/><rect x="6.6" y="2.1" width="5.8" height="3.5" rx="1.1" fill="currentColor"/><path d="M6 7.8h7m-7 3h7m-7 3h4" stroke="#fff" stroke-width="1.2" stroke-linecap="round"/>',
+  };
+  const PL_MARKS = { '': ['default','blue','notice'], '할인': ['sale','red','sale'], '사은품': ['gift','red','gift'], '추가선물증정': ['gift-more','red','gift'], '이벤트': ['event','red','bag'], '신상품': ['new','blue','new'] };
+  const BS_MARKS = { '새소식': ['notice','blue','notice'], '기획전': ['exhibit','blue','bag'], '이벤트': ['event','blue','gift'], '할인': ['sale','red','sale'], '핫딜': ['hot','red','hot'] };
+  const promoLabel = (prefix) => !prefix || ['없음', '선택 안 함'].includes(prefix) ? '' : prefix === '추가할인' ? '할인' : String(prefix);
+  const promoIcon = (art) => art ? `<svg class="promo-ic" viewBox="0 0 19 19" aria-hidden="true">${glyph[art]}</svg>` : '';
+  function plPromoRow(promo) {
+    const label = promoLabel(promo.prefix);
+    const [kind, tone, art] = Object.hasOwn(PL_MARKS, label) ? PL_MARKS[label] : ['unverified', '', ''];
+    return `<div class="promo ${tone}" data-promo="${kind}">${promoIcon(art)}${label ? `<b class="pf">${e2(label)}</b>` : ''}<span class="promo-t">${ph(promo.text, '홍보문구')}</span>${chev}</div>`;
+  }
+  function plTalkRow() {
+    return `<div class="promo talk">${promoIcon('talk')}<b class="pf">톡톡 상담</b><span class="promo-t ph">상담 문구 (연동 필요)</span>${chev}</div>`;
+  }
+  const ACTION_MARKS = {
+    phone: '<path fill="currentColor" d="m2.3 1 3.5 3.5-1.4 1.8a12 12 0 0 0 5.3 5.3l1.8-1.4 3.5 3.5-1.6 1.7c-.7.7-1.7.6-2.6.3a15.2 15.2 0 0 1-10.5-10.5c-.3-1-.4-1.9.3-2.6z"/>',
+    calc: '<rect width="15" height="15" x=".5" y=".5" rx="1.5" fill="currentColor"/><path d="M3 5h3m4 0h3m-1.5-1.5v3m-8 4 3 3m0-3-3 3m6-1h3m-3-2h3" stroke="#fff" stroke-width=".85" stroke-linecap="round"/>',
+    reserve: '<path fill="none" stroke="currentColor" stroke-width="1.3" d="M1.4 3.3h13.2v11H1.4zM1.4 4.8h13.2M4.5 1v3.6m7-3.6v3.6"/><path d="M5.8 12.4v-5l4.3 5v-5" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/>',
+  };
+  function plChip(x) {
+    const icon = Object.hasOwn(ACTION_MARKS, x.kind) ? `<svg class="action-ic" viewBox="0 0 16 16" aria-hidden="true">${ACTION_MARKS[x.kind]}</svg>` : '';
+    return `<span${icon ? ` data-action="${e2(x.kind)}"` : ''}>${icon}${ph(x.label, '서브링크')}</span>`;
+  }
+  function extAppearance(e) {
+    let content, note;
+    if (e.kind === 'promo') {
+      content = plPromoRow(e);
+      note = Object.hasOwn(PL_MARKS, promoLabel(e.prefix)) ? 'PC·모바일 통합검색 스타일 · 실제 노출 여부는 달라요.' : '이전 말머리의 실제 아이콘·색을 확인하지 못해 문구만 보여줘요.';
+    } else if (e.kind === 'talk') {
+      content = plTalkRow(); note = 'PC·모바일 모양 예시 · 상담요청서와 연결되지는 않아요.';
+    } else if (Object.hasOwn(ACTION_MARKS, e.kind)) {
+      content = `<div class="subs">${plChip({ kind: e.kind, label: EXT[e.kind].action })}</div>`;
+      note = e.kind === 'reserve' ? '모바일 전용 · 파워링크 이미지와 함께 나올 수 있어요.' : '모바일 전용 · 파워링크 이미지와 함께 나오지 않아요.';
+    } else return '';
+    return `<section class="reg-pv-card"><h4>노출 모양</h4><div class="nvm mini"><div class="ext-sample">${content}</div></div><div class="muted">${note}</div></section>`;
+  }
+
   // PC는 사진을 우측 영역에, 모바일은 설명 옆이나 카드 아래에 배치해요.
   function plItem(a, kw, dev) {
     const mobile = dev === 'mo';
     const isubs = a.isubs?.length ? `<div class="isubs mk-scroll">${a.isubs.map(x => `<div class="isub">${thumb(x.img ? { src: x.img } : null, '', '이미지')}<div class="n">${ph(x.name, '이름')}</div></div>`).join('')}</div>` : '';
     const image = !isubs && a.image != null ? thumb(a.image ? { src: a.image } : null, 'plimg', '이미지') : '';
-    const promo = a.promo ? `<div class="promo ${a.promo.prefix ? 'labeled' : ''}"><span class="promo-ic" aria-hidden="true"></span>${a.promo.prefix ? `<b class="pf">${e2(a.promo.prefix)}</b>` : ''}<span class="promo-t">${ph(a.promo.text, '홍보문구')}</span><span class="chev" aria-hidden="true">›</span></div>` : '';
-    const links = [...(a.actions || []), ...(a.sublinks || []).map(label => ({ label }))];
-    const subs = links.length ? `<div class="subs mk-scroll">${links.map(x => `<span${x.kind ? ` data-action="${e2(x.kind)}"` : ''}>${ph(x.label, '서브링크')}</span>`).join('')}</div>` : '';
+    const actions = a.actions || [];
+    const promo = a.promo ? plPromoRow(a.promo) : actions.some(x => x.kind === 'talk') ? plTalkRow() : '';
+    const links = [...actions.filter(x => x.kind !== 'talk'), ...(a.sublinks || []).map(label => ({ label }))];
+    const subs = links.length ? `<div class="subs mk-scroll">${links.map(plChip).join('')}</div>` : '';
     const fav = safeUrl(a.fav);
     const site = `<span class="site">${ph(a.site, '사이트 이름')}</span>`, url = `<span class="url">${ph(a.url, 'example.com')}</span>`;
     const inline = mobile && M.mobileInline;
@@ -547,8 +611,19 @@ function safeUrl(u) { u = String(u || '').trim(); if (!/^(data:image\/|https?:\/
   }
   function bsHome(v) {
     const logo = safeUrl(v.logo?.src);
-    return `<div class="bs-home">${logo ? `<img src="${logo}" alt="">` : v.brandName ? `<span class="bn">${e2(v.brandName)}</span>` : ''}<span class="sl">${e2(String(v.slogan || '').trim() || '홈페이지')}</span>${adMark}</div>
-      ${v.newsPrefix && v.newsPrefix !== '사용 안 함' ? `<div class="bs-news"><span class="promo-ic" aria-hidden="true"></span><b class="pf">${e2(v.newsPrefix)}</b><span class="bs-news-t">${ph(v.newsText, '브랜드소식')}</span><span class="chev" aria-hidden="true">›</span></div>` : ''}`;
+    const name = String(v.brandName || '').trim(), slogan = String(v.slogan || '').trim();
+    const parts = homeParts(v);
+    const brand = name ? `<span class="bn">${e2(name)}</span>` : '';
+    const image = logo ? `<img src="${logo}" alt="">` : '';
+    const secondary = (s) => s ? `<span class="sl">${e2(s)}</span>` : '';
+    const home = parts
+      ? (parts[0] === 'logo' ? image : brand) + (parts[1] === 'name' ? brand : secondary(parts[1] === 'slogan' ? slogan : '홈페이지'))
+      : (image || brand) + secondary(slogan || '홈페이지');
+    const label = v.newsPrefix;
+    const [kind, tone, art] = Object.hasOwn(BS_MARKS, label) ? BS_MARKS[label] : ['unverified', '', ''];
+    const badge = art ? `<svg class="bs-news-ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="12" fill="currentColor"/><g transform="translate(4.4 4.4) scale(.8)" color="#fff">${glyph[art]}</g></svg>` : '';
+    return `<div class="bs-home">${home}${adMark}</div>
+      ${label && label !== '사용 안 함' ? `<div class="bs-news ${tone}" data-news="${kind}">${badge}<b class="pf">${e2(label)}</b><span class="bs-news-t">${ph(v.newsText, '브랜드소식')}</span>${chev}</div>` : ''}`;
   }
   const legal = (v) => String(v.legal || '').trim() ? `<div class="bs-legal">ⓘ ${e2(v.legal)}</div>` : '';
   const altImg = (x, alt) => (alt ? x.imgAlt : null) || x.img;
@@ -669,14 +744,16 @@ function safeUrl(u) { u = String(u || '').trim(); if (!/^(data:image\/|https?:\/
       titles=[apply(ad.titles?.[0],R.title),...extensions.filter(Boolean).map(x=>x.text)];
       desc=[apply(ad.descs?.[0],R.desc),get('adddesc')?.text].filter(Boolean).join(' ');
     }
-    const promo = get('promo'), sl = get('sublink');
+    const promos = on('promo'), sl = get('sublink');
+    // 동시 노출은 확인되지 않아 홍보문구 목록과 톡톡을 각각 다른 조합에서 보여줘요.
+    const promo = cycle(get('talk') ? [...promos, null] : promos, combo);
     // 함께 노출될 수 없는 두 이미지 유형은 번갈아 확인할 수 있게 해요.
     const media = cycle([...on('imgsub'), ...on('plimg')], combo);
     const image = media?.kind === 'plimg' ? media.img?.src || '' : null;
     const isubs = media?.kind === 'imgsub' ? media.links.map(l => ({ name: l.name, img: l.img?.src })) : null;
     const actions = (dev === 'mo' ? (image != null ? ['reserve', 'talk'] : ['phone', 'reserve', 'calc', 'talk']) : ['talk']).flatMap(k => get(k) ? [{ kind: k, label: EXT[k].action }] : []);
     return { site: profile.site, url: profile[dev], fav: ad.favicon?.src, titles, desc, mine: true,
-      promo: promo ? { prefix: promo.prefix && !['없음','선택 안 함'].includes(promo.prefix) ? promo.prefix : '', text: promo.text } : null,
+      promo: promo ? { prefix: promo.prefix, text: promo.text } : null,
       sublinks: sl?.links.map(l => l.name) || [], isubs, image, actions };
   }
   const compAd = (a) => ({ site: a.site, url: a.url, titles: a.titles, desc: a.desc, promo: a.promo, sublinks: a.sublinks, isubs: null, image: null });
@@ -966,7 +1043,7 @@ ${window.WorkTitle.field('mkTitle')}
       ${g.ext.map(e=>`<tr data-x="${e2(e.id)}"><td><input type="checkbox" aria-label="목업에 표시" data-xon ${e.on?'checked':''}></td><td class="mk-sum">${e2(summaries(e)||'–')}${e.localDraft?'<div class="muted">초안</div>':''}</td><td>${e2(EXT[e.kind]?.name||e.kind)}</td><td>${e.schedule?.mode==='custom'?'요일/시간 지정':'모든 요일 및 시간'}${e.schedule?.period==='custom'?'<div class="muted">기간 지정</div>':''}</td><td>${localBadge(checkExt(e,g))}</td><td class="mk-ra"><button class="btn sm" data-xedit ${EXT[e.kind]?'':'disabled'}>수정</button><button class="btn sm" data-xdel>삭제</button></td></tr>`).join('')||'<tr><td colspan="6" class="muted">확장 소재가 없어요.</td></tr>'}
       </tbody></table></div></div><div class="mk-live"><div class="mk-live-h">미리보기 <span class="muted">예시 · 일정과 무관</span> ${deviceBtns(M.device)} <button type="button" class="btn sm" id="mkExtCombo">다른 조합</button></div><div id="mkLive"></div></div></div>`;
     const live=()=>{const ad=g.ads.find(a=>a.on)||g.ads[0];$('#mkLive').innerHTML=ad ? editorPL(g,ad) : '<div class="muted">소재를 먼저 만들어 주세요</div>';};
-    const form=e=>R.openExtension({draft:e,validate:o=>checkExt(o,g),commit:o=>commitPL(g,'ext',o),format:localIssues,imgPick,bindImg});
+    const form=e=>R.openExtension({draft:e,validate:o=>checkExt(o,g),commit:o=>commitPL(g,'ext',o),format:localIssues,imgPick,bindImg,appearance:extAppearance});
     bindPLDevices(box);
     $('#mkExtCombo').onclick=()=>{M.combo++;live();};
     $$('[data-add]',box).forEach(b=>b.onclick=()=>{b.closest('details').open=false;form(newExt(b.dataset.add));});
@@ -1009,7 +1086,7 @@ ${window.WorkTitle.field('mkTitle')}
       const note = f.note ? `<div class="muted mk-note">${e2(f.note)}</div>` : '';
       if (f.t === 'text') { const max = lc?.maxBy?.[lc.count] ?? f.max; return `<label class="mk-f"><span>${e2(f.label)}</span><input class="inp" data-p="${p}" data-max="${max}" data-min="${f.min ?? 1}" value="${e2(obj[f.key] || '')}" maxlength="${max + 20}">${cnt(obj[f.key] || '', max, f.min)}</label>${note}`; }
       if (f.t === 'area') return `<label class="mk-f col"><span>${e2(f.label)}</span><textarea class="inp" rows="3" data-p="${p}">${e2(obj[f.key] || '')}</textarea></label>${note}`;
-      if (f.t === 'sel') return `<label class="mk-f"><span>${e2(f.label)}</span><select class="hsel" data-p="${p}" data-re="1">${f.options.map((o) => `<option ${o === obj[f.key] ? 'selected' : ''}>${e2(o)}</option>`).join('')}</select></label>`;
+      if (f.t === 'sel') return `<label class="mk-f"><span>${e2(f.label)}</span><select class="hsel" data-p="${p}" data-re="1">${f.options.map((o) => `<option ${o === obj[f.key] ? 'selected' : ''}>${e2(o)}</option>`).join('')}</select></label>${note}`;
       if (f.t === 'color') return `<label class="mk-f"><span>${e2(f.label)}</span><input type="color" data-p="${p}" value="${e2(obj[f.key] || '#0c43b7')}"><span class="muted">${e2(obj[f.key] || '')}</span></label>${note}`;
       if (f.t === 'img') return `<div class="mk-f"><span>${e2(f.label)}</span>${imgPick(obj[f.key], p, `${f.exact ? '' : '최소 '}${f.w}×${f.h}px`)}</div>${note}`;
       if (f.t === 'list') {

@@ -5,7 +5,8 @@
 //   표현 규정 /adguide/24(최상급) /adguide/144(표기·특수문자)
 (function (G) {
   const NEWS_PREFIX = ['새소식', '기획전', '이벤트', '할인', '핫딜'];
-  const PROMO_PREFIX = ['없음', '이벤트', '할인']; // 파워링크 홍보문구 말머리 (실제 검색 화면에서 본 것)
+  const PL_PROMO_TYPES = ['선택 안 함', '할인', '사은품', '추가선물증정', '이벤트', '신상품']; // 2026-12-09 실계정 등록 선택지
+  const PROMO_PREFIX = ['없음', '이벤트', '할인']; // 기존 AI 카피 생성 범위는 그대로
 
   // 필드: key, label, min, max, title(최상급 불가 타이틀), spaceAtMax(최대 글자면 띄어쓰기 1회 필수), brand(업체·사이트 이름 필요), slogan, options(고르기)
   const FORMATS = {
@@ -98,5 +99,5 @@
   }
   const worst = (issues) => (issues.some((i) => i.level === 'err') ? 'err' : issues.some((i) => i.level === 'warn') ? 'warn' : 'ok');
 
-  G.CopySpec = { FORMATS, CHANNELS, ANGLES, NEWS_PREFIX, PROMO_PREFIX, SUPER_DEFAULT, len, norm, words, textFields, joinText, checkText, check, worst };
+  G.CopySpec = { FORMATS, CHANNELS, ANGLES, NEWS_PREFIX, PL_PROMO_TYPES, PROMO_PREFIX, SUPER_DEFAULT, len, norm, words, textFields, joinText, checkText, check, worst };
 })(typeof window !== 'undefined' ? window : globalThis);

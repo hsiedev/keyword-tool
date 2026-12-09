@@ -429,7 +429,7 @@ const RG = mkWin.PLMockRegistration;
 const mkJs = fs.readFileSync(path.join(TMP, 'public', 'admock.js'), 'utf8');
 const mkInit = mkJs.lastIndexOf('  mount();');
 if (mkInit < 0) throw new Error('광고 목업 테스트 진입점 없음');
-vm.runInNewContext(mkJs.slice(0, mkInit) + '  Object.assign(window.__MOCK, { myAd, plLimit, defaults, setBSTemplate, bsValues, checkExt, formHTML });\n})();', {
+vm.runInNewContext(mkJs.slice(0, mkInit) + '  Object.assign(window.__MOCK, { myAd, plLimit, defaults, setBSTemplate, bsValues, checkExt, formHTML, extAppearance });\n})();', {
   window: mkWin, document: { createElement: () => ({}), head: { appendChild() {} } }, MutationObserver: class {},
   esc: s => String(s).replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c])),
 });
@@ -459,6 +459,31 @@ await test('목업 파워링크: 기기별 확장 노출, 이미지 유형 교�
   const resp = MK.myAd(g, { ...mkAd, type:'resp', titles:['제목1','제목2','제목3'], descs:['설명1','설명2'] });
   ok(!resp.titles.includes('추가 제목') && !resp.desc.includes('추가 설명'));
   eq([MK.plLimit('pc'), MK.plLimit('mo')], [10,5]);
+});
+await test('목업 파워링크: 홍보종류 6개 모양·이전 선택지·확장 소재 즉시 미리보기', () => {
+  const rows = [['선택 안 함','default','blue'],['할인','sale','red'],['사은품','gift','red'],['추가선물증정','gift-more','red'],['이벤트','event','red'],['신상품','new','blue']];
+  eq(CS.PL_PROMO_TYPES, rows.map(r=>r[0]));
+  for (const [prefix, kind, tone] of rows) {
+    const promo = { prefix, text:'기존 내용 <검사>' };
+    for (const dev of ['pc','mo']) {
+      const html = MK.plItem({promo}, '', dev);
+      ok(html.includes(`class="promo ${tone}" data-promo="${kind}"`) && html.includes('<svg class="promo-ic"'));
+      ok(html.includes('기존 내용 &lt;검사&gt;') && html.includes('<b class="pf">') === (kind!=='default'));
+    }
+    ok(MK.extAppearance({kind:'promo',...promo}).includes(`data-promo="${kind}"`));
+  }
+  const old = {prefix:'추가할인',text:'예전 카피'};
+  ok(MK.plItem({promo:old},'', 'pc').includes('<b class="pf">할인</b>')); eq(old.prefix,'추가할인');
+  const unknown = MK.plItem({promo:{prefix:'<이전 태그>',text:'문구'}},'', 'pc');
+  ok(unknown.includes('data-promo="unverified"') && unknown.includes('&lt;이전 태그&gt;') && !unknown.includes('promo-ic'));
+  for (const k of ['phone','calc','reserve']) ok(MK.extAppearance({kind:k}).includes(`data-action="${k}"><svg`) && MK.extAppearance({kind:k}).includes('모바일 전용'));
+  ok(MK.extAppearance({kind:'talk'}).includes('promo talk') && !MK.extAppearance({kind:'web'}));
+  const g = { ext:[{kind:'promo',on:true,prefix:'이벤트',text:'광고 카피'},{kind:'talk',on:true}] };
+  ok(MK.plItem(MK.myAd(g,mkAd,{combo:0}),'','pc').includes('data-promo="event"'));
+  const alt = MK.plItem(MK.myAd(g,mkAd,{combo:1}),'','pc');
+  ok(alt.includes('promo talk') && !alt.includes('data-promo=') && !alt.includes('data-action="talk"'));
+  g.ext.push({kind:'promo',on:true,prefix:'신상품',text:'두 번째 문구'});
+  eq([0,1,2,3].map(combo=>MK.myAd(g,mkAd,{combo}).promo?.prefix||''), ['이벤트','신상품','','이벤트']);
 });
 await test('파워링크 등록: 그룹 표시 URL·PC/모바일 연결 URL 분리와 과거 데이터 보존', () => {
   const legacy={...mkAd,id:'old',tags:['기존태그'],favicon:im(80,80),extra:{v:1}};
@@ -554,6 +579,37 @@ await test('목업 브랜드검색: 와이드 이미지 필수 크기와 2개 �
   ok(MK.checkBS({tpl:'pc_premium',v:p}).some(x=>x.msg.includes('탭 이름') && x.msg.includes('최대 12자')));
   const h = MK.formHTML(MK.TPL.pc_premium.fields,p,'',p);
   ok(h.includes('pcTabs.0.sub2.0.img') && !h.includes('pcTabs.0.sub5.0.img'));
+});
+await test('목업 브랜드검색: 말머리 선택에 따라 기기별 아이콘 5종 및 색·끔 표시', () => {
+  const rows = [['새소식','notice','blue'],['기획전','exhibit','blue'],['이벤트','event','blue'],['할인','sale','red'],['핫딜','hot','red']];
+  eq(CS.NEWS_PREFIX, rows.map(r=>r[0]));
+  for (const tpl of Object.keys(MK.TPL)) {
+    const icons = new Set();
+    for (const [newsPrefix,key,tone] of rows) {
+      const html = MK.bsBlock(tpl,{newsPrefix,newsText:'원래 브랜드소식'});
+      ok(html.includes(`class="bs-news ${tone}" data-news="${key}"`) && html.includes('원래 브랜드소식'));
+      const badge = html.match(/<svg class="bs-news-ic".*?<\/svg>/)?.[0]; ok(badge); icons.add(badge);
+    }
+    eq(icons.size,5);
+    ok(!MK.bsBlock(tpl,{newsPrefix:'사용 안 함',newsText:'보관된 내용'}).includes('data-news='));
+  }
+  const mini=MK.miniPreview('bs_news',{prefix:'핫딜',pc:'PC 문구',mo:'모바일 문구'});
+  eq((mini.match(/data-news="hot"/g)||[]).length,2);
+});
+await test('목업 브랜드검색: 홈링크 형태 5종이 다르게 보이고 숨긴 입력과 기존 자동 표시를 보존', () => {
+  const v = {brandName:'이전브랜드',slogan:'사용자 슬로건',logo:im(150,100,'logo')};
+  const cases = [['브랜드명 + 홈페이지',false,'이전브랜드','홈페이지'],['브랜드명 + 슬로건',false,'이전브랜드','사용자 슬로건'],['로고 + 홈페이지',true,'','홈페이지'],['로고 + 슬로건',true,'','사용자 슬로건'],['로고 + 브랜드명',true,'이전브랜드','']];
+  const head = (args) => MK.bsBlock('pc_light',args).match(/<div class="bs-home">(.*?)<\/div>/)?.[1];
+  for (const [homeType,img,name,sl] of cases) {
+    const html = head({...v,homeType}); ok(html && html.includes('base64,logo') === img);
+    eq(html.match(/class="bn">([^<]+)</)?.[1]||'',name);
+    eq(html.match(/class="sl">([^<]+)</)?.[1]||'',sl);
+  }
+  ok(head(v).includes('base64,logo') && !head(v).includes('이전브랜드') && head({...v,logo:null}).includes('이전브랜드'));
+  const g={tpl:'pc_light',v:{...v,homeType:'로고 + 브랜드명'}};
+  MK.setBSTemplate(g,'mo_light'); eq(g.v.homeType,'로고 + 브랜드명'); eq(g.v.slogan,v.slogan);
+  const form=MK.formHTML(MK.TPL.mo_light.fields,g.v,'',g.v);
+  ok(form.includes('data-p="brandName"') && !form.includes('data-p="slogan"'));
 });
 await test('목업 저장소: 비활성 템플릿의 이미지와 문구도 JSON 저장·복원', async () => {
   const g = { id:'g1', tpl:'mo_light', v:{ mainImg:im(208,208,'old'), main:'기존 제목', brandName:'상호' } };
