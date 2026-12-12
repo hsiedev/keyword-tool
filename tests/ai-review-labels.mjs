@@ -33,6 +33,8 @@ const context = vm.createContext({
   },
 });
 context.window = context;
+// index.html처럼 공용 키·목록 정리·저장 병합 모듈을 먼저 로드 (2026-12-11 재설계 Phase 0)
+for (const f of ['kw-key.js', 'naver-export.js', 'session-merge.js']) vm.runInContext(read(f), context);
 vm.runInContext(read('vol.js'), context);
 vm.runInContext(read('review.js'), context);
 vm.runInContext(read('ai-search-trend.js'), context);

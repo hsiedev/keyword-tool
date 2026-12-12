@@ -1,11 +1,15 @@
 // 입찰 변경 목록과 네이버 RAW의 1:1 연결. 성과 분석이나 입찰가 계산은 하지 않아요.
 (function () {
   'use strict';
+  // 키워드 키·요약 줄 규칙은 화면·서버가 같이 쓰는 kw-key.js · naver-export.js를 따라요 (2026-12-11 재설계 Phase 0)
+  const node = typeof module !== 'undefined' && module.exports;
+  const KwKey = node ? require('./kw-key.js') : window.KwKey;
+  const NaverExport = node ? require('./naver-export.js') : window.NaverExport;
   const MIN_BID = 70, MAX_BID = 100000, BID_STEP = 10, MAX_CSV_ROWS = 10000;
   const BID_HELP = '새 입찰가는 70~100,000원, 10원 단위로 입력해 주세요.';
   const header = v => String(v ?? '').replace(/^\ufeff/, '').replace(/[（(].*$/, '').replace(/[\s_-]/g, '').toLowerCase();
   const text = v => String(v ?? '').trim();
-  const key = v => text(v).normalize('NFC').replace(/\s+/g, '').toLowerCase();
+  const key = v => KwKey.k1(v); // K1: NFC · 띄어쓰기·보이지 않는 문자 제거 · 소문자
   const has = v => text(v) !== '';
   const gidOk = v => typeof v === 'string' && v.length <= 128 && /^grp-[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$/.test(v);
   const idOk = v => typeof v === 'string' && v.length <= 128 && /^nkw-[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$/.test(v);
@@ -30,7 +34,6 @@
   }
   const DETAIL = [...ID,...GID,...NEW_BID,...CURRENT,...OWN,...GROUP_BID,...TYPE,...GROUP,...CAMPAIGN,'상태','키워드상태','등록시각','수정시각','등록일','수정일'];
   const REPORT_METRICS = ['노출수','클릭수','총비용'];
-  const SUMMARY = /^(?:전체결과|삭제된키워드결과|키워드[\d,]+개결과|합계|전체합계|총합계|총계|소계)$/;
   const rawNames = {gid:GID, id:ID, kw:KW};
   const matches = (r, names) => Array.from(r ?? []).flatMap((v, i) => names.includes(header(v)) ? [i] : []);
   const any = r => r?.some(has);
@@ -45,7 +48,7 @@
   function isFileRawHeader(row) {
     return isRawHeader(row) || (hasColumn(row,KW) && hasColumn(row,ID) && hasColumn(row,[...CURRENT,...OWN,...GROUP_BID]));
   }
-  const isSummary = (r, kw, detail) => SUMMARY.test(text(r[kw]).replace(/\s+/g,'')) && !detail.some(i => has(r[i]));
+  const isSummary = (r, kw, detail) => NaverExport.isSummary(r[kw]) && !detail.some(i => has(r[i]));
   const parseBid = v => {
     const s = text(v);
     if (!/^\d+$/.test(s)) return null;

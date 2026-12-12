@@ -96,6 +96,92 @@ function readableError(error) {
   return new BidRawError(502, '네이버 검색광고 데이터를 불러오지 못했어요. 잠시 뒤 다시 시도하거나 RAW 파일을 불러와 주세요.');
 }
 
+// ---------------------------------------------------------------- 계정 스냅샷용 응답 정리 (2026-12-11 재설계 Phase 1)
+// 공식 API 모델(naver/searchad-apidoc Keyword·Adgroup)의 userLock·status·inspectStatus·links·targets를 있을 때만 읽어요.
+// 값이 없거나 형식이 다르면 '모름'(null/빈 문자열)으로 두고 추측하지 않아요.
+const lockToOn = value => value === true ? false : value === false ? true : null;
+const optText = value => typeof value === 'string' ? value.trim().slice(0, 60) : '';
+function finalUrl(value) {
+  if (typeof value !== 'string' || !/^https?:\/\//i.test(value) || /[\s\x00-\x1f\x7f\\\ufffd]/.test(value) || value.length > 2000) return '';
+  try { const u = new URL(value); return u.hostname && !u.username && !u.password ? value : ''; } catch { return ''; }
+}
+function targetDevices(targets) {
+  if (!Array.isArray(targets)) return null;
+  const t = targets.find(x => record(x) && x.targetTp === 'PC_MOBILE_TARGET');
+  const v = record(t?.target) ? t.target : null;
+  return v && typeof v.pc === 'boolean' && typeof v.mobile === 'boolean' ? { pc: v.pc, mobile: v.mobile } : null;
+}
+export function snapshotGroupRow(row, id, campaign) {
+  return { ...groupRow(row, id, campaign), on: lockToOn(row.userLock), status: optText(row.status), devices: targetDevices(row.targets) };
+}
+export function snapshotKeywordRow(row, id, group) {
+  const links = record(row.links) ? row.links : {};
+  const pcUrl = finalUrl(record(links.pc) ? links.pc.final : ''), mobileUrl = finalUrl(record(links.mobile) ? links.mobile.final : '');
+  return { ...keywordRow(row, id, group), on: lockToOn(row.userLock), status: optText(row.status), inspect: optText(row.inspectStatus), ...(pcUrl ? { pcUrl } : {}), ...(mobileUrl ? { mobileUrl } : {}) };
+}
+
+// 광고 계정 조회(GET만) 공용 함수: 입찰가 원본 조회와 계정 스냅샷이 같은 페이지 넘김·계정 확인값·응답 검증 규칙을 써요.
+// - 1,000개씩 baseSearchId 커서로 넘기고, 응답이 이상하면 그 조회 전체를 버려요 (일부 결과를 쓰지 않음)
+// - 매 페이지 뒤에 계정이 바뀌었는지 확인해요 (바뀌면 409)
+export function createAccountReader({ adRequest, accountId, account: bound, signal, retryRateLimit = false } = {}) {
+  const options = { accountId };
+  const account = bound ?? currentAccount(options);
+  if (!account) throw missingAccount();
+  function assertCurrent() {
+    signal?.throwIfAborted();
+    if (currentAccount(options) !== account) throw staleAccount();
+  }
+  async function list(uri, scope, label, idField, idPrefix, project, confirmEmpty = false) {
+    const seen = new Set();
+    const rows = [];
+    let cursor;
+    const readPage = async query => {
+      try {
+        return await adRequest('GET', uri, { query, signal, retryRateLimit });
+      } finally {
+        assertCurrent();
+      }
+    };
+    for (let page = 0; page < MAX_PAGES; page++) {
+      // 커서는 파워링크로 거르기 전, 응답의 마지막 ID를 사용해요.
+      const query = { ...scope, recordSize: PAGE_SIZE };
+      if (cursor !== undefined) Object.assign(query,{baseSearchId:cursor,selector:'NEXT'});
+      let response = await readPage(query), usedDefault = false;
+      if (page === 0 && confirmEmpty && Array.isArray(response) && response.length === 0) {
+        // 캠페인 목록만 비었을 때, 선택 인자가 없는 공식 기본 조회로 한 번 확인해요.
+        usedDefault = true;
+        response = await readPage(undefined);
+      }
+      if (!Array.isArray(response) || response.length > PAGE_SIZE) {
+        throw invalidResponse(`네이버 응답에서 올바른 ${label} 목록을 확인할 수 없어요.`);
+      }
+      for (const row of response) {
+        cursor = rowId(row, idField, idPrefix, label, seen);
+        const item = project(row, cursor);
+        if (item !== null) rows.push(item);
+      }
+      if (response.length < PAGE_SIZE && (!usedDefault || !response.length)) return rows;
+    }
+    throw invalidResponse(`네이버 ${label} 목록이 안전한 조회 범위를 넘었어요.`);
+  }
+  return {
+    account,
+    assertCurrent,
+    async campaigns() {
+      let otherCampaignCount = 0;
+      const campaigns = await list('/ncc/campaigns', {}, '캠페인', 'nccCampaignId', 'cmp-', (row, id) => {
+        const item = campaignRow(row,id);
+        if (!item) otherCampaignCount++;
+        return item;
+      }, true);
+      return { campaigns, otherCampaignCount };
+    },
+    groups: (campaign, project = groupRow) => list('/ncc/adgroups', { nccCampaignId: campaign }, '광고그룹', 'nccAdgroupId', 'grp-', (row, id) => project(row, id, campaign)),
+    keywords: (group, project = keywordRow) => list('/ncc/keywords', { nccAdgroupId: group }, '키워드', 'nccKeywordId', 'nkw-', (row, id) => project(row, id, group)),
+  };
+}
+export { BidRawError, readableError };
+
 // accountId may be a synchronous getter so account switches are visible even
 // while a request is in flight. Binding values are opaque and process-local.
 export function createBidRaw(options) {
@@ -130,66 +216,21 @@ export function createBidRaw(options) {
         if (!supplied) throw new BidRawError(400, '광고 계정 확인값이 없거나 중복됐어요. 캠페인 목록을 다시 불러와 주세요.');
         if (supplied !== binding) throw staleAccount();
       }
-
-      function assertCurrent() {
-        controller.signal.throwIfAborted();
-        if (currentAccount(options) !== account) throw staleAccount();
-      }
-
-      async function list(uri, scope, label, idField, idPrefix, project, confirmEmpty = false) {
-        const seen = new Set();
-        const rows = [];
-        let cursor;
-        const readPage = async query => {
-          try {
-            return await adRequest('GET', uri, { query, signal: controller.signal, retryRateLimit: false });
-          } finally {
-            assertCurrent();
-          }
-        };
-        for (let page = 0; page < MAX_PAGES; page++) {
-          // 커서는 파워링크로 거르기 전, 응답의 마지막 ID를 사용해요.
-          const query = { ...scope, recordSize: PAGE_SIZE };
-          if (cursor !== undefined) Object.assign(query,{baseSearchId:cursor,selector:'NEXT'});
-          let response = await readPage(query), usedDefault = false;
-          if (page === 0 && confirmEmpty && Array.isArray(response) && response.length === 0) {
-            // 캠페인 목록만 비었을 때, 선택 인자가 없는 공식 기본 조회로 한 번 확인해요.
-            usedDefault = true;
-            response = await readPage(undefined);
-          }
-          if (!Array.isArray(response) || response.length > PAGE_SIZE) {
-            throw invalidResponse(`네이버 응답에서 올바른 ${label} 목록을 확인할 수 없어요.`);
-          }
-          for (const row of response) {
-            cursor = rowId(row, idField, idPrefix, label, seen);
-            const item = project(row, cursor);
-            if (item !== null) rows.push(item);
-          }
-          if (response.length < PAGE_SIZE && (!usedDefault || !response.length)) return rows;
-        }
-        throw invalidResponse(`네이버 ${label} 목록이 안전한 조회 범위를 넘었어요.`);
-      }
+      const reader = createAccountReader({ adRequest, accountId: options.accountId, account, signal: controller.signal, retryRateLimit: false });
 
       if (route === CAMPAIGNS) {
-        let otherCampaignCount = 0;
-        const campaigns = await list('/ncc/campaigns', {}, '캠페인', 'nccCampaignId', 'cmp-', (row, id) => {
-          const item = campaignRow(row,id);
-          if (!item) otherCampaignCount++;
-          return item;
-        }, true);
+        const { campaigns, otherCampaignCount } = await reader.campaigns();
         payload = { account: binding, campaigns, otherCampaignCount };
       } else if (route === GROUPS) {
         const campaign = oneParam(u.searchParams, 'campaign');
         if (!validId(campaign, 'cmp-')) throw new BidRawError(400, '올바른 캠페인을 하나 선택해 주세요.');
-        const groups = await list('/ncc/adgroups', { nccCampaignId: campaign }, '광고그룹', 'nccAdgroupId', 'grp-', (row, id) => groupRow(row, id, campaign));
-        payload = { groups };
+        payload = { groups: await reader.groups(campaign) };
       } else {
         const group = oneParam(u.searchParams, 'group');
         if (!validId(group, 'grp-')) throw new BidRawError(400, '올바른 광고그룹을 하나 선택해 주세요.');
-        const rows = await list('/ncc/keywords', { nccAdgroupId: group }, '키워드', 'nccKeywordId', 'nkw-', (row, id) => keywordRow(row, id, group));
-        payload = { rows };
+        payload = { rows: await reader.keywords(group) };
       }
-      assertCurrent();
+      reader.assertCurrent();
     } catch (error) {
       if (controller.signal.aborted || res.destroyed || res.writableEnded) return;
       const safe = readableError(error);

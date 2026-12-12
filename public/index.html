@@ -1227,6 +1227,9 @@ const startKw = new URLSearchParams(location.search).get('keyword');
 if (startKw) run(startKw, false);
 fetch('/api/config').then((r) => r.json()).then((c) => { if (!c.hasAd && !c.hasOpen && !startKw) $('#banners').innerHTML = `<div class="banner">API 키를 아직 넣지 않았어요. 키가 없으면 섹션 분석만 표시돼요.<button onclick="openSettings()">API 설정하기</button></div>`; });
 </script>
+<script src="kw-key.js"></script>
+<script src="naver-export.js"></script>
+<script src="session-merge.js"></script>
 <script src="xlsx-lite.js"></script>
 <script src="dialogs.js"></script>
 <script src="file-drop.js"></script>

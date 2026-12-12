@@ -15,6 +15,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { spawn } from 'node:child_process';
 import { createSearchGuard, searchHeld } from './powerlink-search-guard.mjs';
+import { mapPositionBids } from './bid-review.mjs';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export const UA_PC = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36';
@@ -33,12 +34,14 @@ export function regDomain(h) {
   if (tld.length === 2 && /^(co|or|go|ac|ne|re|pe|ms|hs|es|kg|sc|com|net|org|gov|edu)$/.test(sld)) return p.slice(-3).join('.');
   return p.slice(-2).join('.');
 }
-// 3: 주소+경로 일치(한쪽이 다른 쪽을 포함) · 2: 같은 주소(경로 다름) · 1: 같은 도메인(하위 주소 다름) · 0: 다름
+// 3: 주소+경로 일치(한쪽 경로가 다른 쪽의 같은 경로이거나 그 아래) · 2: 같은 주소(경로 다름) · 1: 같은 도메인(하위 주소 다름) · 0: 다름
+// 경로는 '/' 경계에서만 앞부분 일치로 봐요: /product = /product/ = /product/a, /product ≠ /product2026 (감사 R01)
+const underPath = (base, p) => p === base || p.startsWith(base + '/');
 export function matchScore(display, target) {
   const d = normUrl(display), t = normUrl(target);
   if (!d || !t) return 0;
   const dh = hostOf(d), th = hostOf(t), dp = d.slice(dh.length), tp = t.slice(th.length);
-  if (bareHost(dh) === bareHost(th)) return !dp || !tp || tp.startsWith(dp) || dp.startsWith(tp) ? 3 : 2;
+  if (bareHost(dh) === bareHost(th)) return !dp || !tp || underPath(dp, tp) || underPath(tp, dp) ? 3 : 2;
   return regDomain(dh) === regDomain(th) ? 1 : 0;
 }
 export const MATCH_LABEL = { 3: '주소 일치', 2: '같은 주소 · 경로 다름', 1: '같은 도메인만' };
@@ -492,17 +495,22 @@ export function createPowerlink({ dataDir, adRequest, hasAd, getRules }) {
         const items = chunk.flatMap((key) => Array.from({ length: N }, (_, p) => ({ key, position: p + 1 })));
         try {
           const r = await adRequest('POST', '/estimate/average-position-bid/keyword', { body: { device: DEV[dev].api, items } });
-          (r.estimate || []).forEach((e, idx) => {
-            const k = e.keyword && chunk.includes(e.keyword) ? e.keyword : items[idx]?.key;
+          // 응답 키워드로만 연결해요 (배열 순서로 짐작하지 않음, 감사 B01). 응답에 없던 키워드는 비워 두고 다음에 다시 조회
+          for (const [k, list] of mapPositionBids(chunk, r.estimate, { maxPosition: N })) {
+            if (!list.length) continue;
             const b = (j.bids[k] = j.bids[k] || {});
-            (b[dev] = b[dev] || [])[(e.position ?? items[idx]?.position) - 1] = e.bid; delete b[dev + 'Err'];
-          });
+            b[dev] = b[dev] || [];
+            for (const x of list) b[dev][x.position - 1] = x.bid;
+            delete b[dev + 'Err'];
+          }
         } catch (e) {
           // 묶음이 통째로 실패하면 하나씩 (네이버가 모르는 키워드가 섞인 경우)
           for (const key of chunk) {
             try {
               const r = await adRequest('POST', '/estimate/average-position-bid/keyword', { body: { device: DEV[dev].api, items: Array.from({ length: N }, (_, p) => ({ key, position: p + 1 })) } });
-              const b = (j.bids[key] = j.bids[key] || {}); b[dev] = (r.estimate || []).map((x) => x.bid); delete b[dev + 'Err'];
+              const b = (j.bids[key] = j.bids[key] || {}), arr = [];
+              for (const x of mapPositionBids([key], r.estimate, { maxPosition: N }).get(key) || []) arr[x.position - 1] = x.bid; // 순위 칸에 맞춰 넣음
+              b[dev] = arr; delete b[dev + 'Err'];
             } catch (e2) { const b = (j.bids[key] = j.bids[key] || {}); b[dev + 'Err'] = String(e2.message).slice(0, 120); }
           }
         }

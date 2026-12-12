@@ -190,3 +190,10 @@ AI 제공자는 서버의 `PROVIDERS`에 정의돼 있어요.
 - 속도: 모든 네이버 요청은 gate()로 간격(rules.powerlink.gapMs, 기본 1200ms + 랜덤 0~300ms). '검색 서비스 이용이 제한' 감지 시 60·120·240…초 쉼.
 - 입찰가: `/estimate/average-position-bid/keyword` (PC 1~10 · 모바일 1~5, 묶음 실패 시 하나씩), `/estimate/performance/keyword` (bids 1개, 동시 3). ad-guard 허용 목록 안.
 - 엑셀: `buildXlsx` (그림 포함, 서버에서 zip 직접 작성). 작업 데이터는 `data/powerlink/` → GitHub 업로드 제외(data/*).
+## 11. 공용 키워드 키 · 운영 원장 · 최종 중복 (2026-12-11 추가)
+- **키워드 키는 `public/kw-key.js` 한 곳**: 같은 키워드 판단은 `KwKey.k1`(NFC · 띄어쓰기·보이지 않는 문자 제거 · 소문자). 예전부터 대문자로 저장된 키(소재 규칙 · 순위 추적 · 서버 `normKw`)는 `k1u`. 새 코드에서 `replace(/\s+/g, '')` 식 키를 따로 만들지 마세요. 어순 · 기호 · 동의어(K2) 차이는 자동으로 빼지 말고 '확인 필요'로만 표시해요.
+- **네이버 목록 머리글 · 요약 줄**: `public/naver-export.js`의 `cleanKeywords` · `isSummary`를 쓰세요. 저장 · 비교에서만 빼고 원본 파일은 그대로 둬요.
+- **순위별 평균 입찰가 응답**: `bid-review.mjs`의 `mapPositionBids`로만 키워드에 붙이세요. 배열 순서로 키워드를 짐작하거나 빈 순위를 0으로 채우지 않아요.
+- **운영 원장**(`ledger.mjs` · `public/ledger.js`): 검색광고 API는 조회(GET)만 써요. `ad-guard.mjs` 허용 목록을 넓히지 마세요. 데이터는 `data/ledger/`(GitHub 업로드 제외). 일부 조회 실패나 조회 중 계정 변경이면 스냅샷을 저장하지 않는 계약을 지키세요.
+- **최종 중복 판정표는 `public/final-dedup.js`의 `judge` 한 곳**: 바꾸면 `tests/phase1-ledger.mjs`의 T1-4 기대값도 같이 확인하세요. 두 화면은 메뉴를 처음 열 때 layout.js `LAZY_VIEWS`로 읽어요(`index.html`에 넣지 않음).
+- 테스트: `tests/phase0-keys.mjs`, `tests/phase1-ledger.mjs` (test.bat이 `tests\*.mjs`를 모두 실행).

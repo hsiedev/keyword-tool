@@ -1,11 +1,12 @@
 import { createHmac, randomBytes } from 'node:crypto';
+import KwKey from './public/kw-key.js';
 
 export const BID_REVIEW_ROUTE = '/api/bid-review/position3';
 export const MAX_REVIEW_KEYS = 50;
 const DEVICES = [['PC','pc'],['MOBILE','mobile']];
 const RANK = 3;
 const requestKey = v => typeof v === 'string' && !/[\x00-\x1f\x7f\ufffd]/.test(v) ? v.normalize('NFC').replace(/\s+/g,'') : '';
-const keywordKey = v => requestKey(v).toLowerCase();
+const keywordKey = v => KwKey.k1(requestKey(v)); // K1 (kw-key.js): 띄어쓰기·대소문자·보이지 않는 문자 무시
 const error = (status, message) => Object.assign(new Error(message), {status});
 const validBid = amount => Number.isSafeInteger(amount) && amount > 0;
 
@@ -23,6 +24,41 @@ export function parsePosition3(response, device, allowed) {
     else bids.delete(k);
   }
   return bids;
+}
+
+// 순위별 평균 입찰가 응답을 요청한 키워드에 붙여요 (2026-12-11 재설계 Phase 0, 감사 B01). 대량 분석·키워드 분석·파워링크가 같이 써요.
+// - 응답의 키워드가 요청과 K1(띄어쓰기·대소문자 무시)로 같을 때만 써요. 배열 순서로 짐작하지 않아요.
+//   (키워드를 하나만 요청했을 때만 키워드가 빠진 응답도 그 키워드로 봐요)
+// - 순위는 1~maxPosition 정수, 입찰가는 양의 정수만. 같은 키워드·순위가 다른 값으로 두 번 오면 둘 다 버려요.
+// - 응답에 없는 순위는 비워 둬요 (0으로 채우지 않음). 돌려주는 Map은 요청한 모든 키워드를 키로 가져요.
+export function mapPositionBids(keys, estimates, { maxPosition = 5 } = {}) {
+  const list = [...new Set((Array.isArray(keys) ? keys : []).map(String))];
+  const groups = new Map();
+  for (const k of list) {
+    const id = KwKey.k1(k);
+    if (!id) continue;
+    if (!groups.has(id)) groups.set(id, []);
+    groups.get(id).push(k);
+  }
+  const single = groups.size === 1 ? [...groups.keys()][0] : '';
+  const found = new Map(), bad = new Set();
+  for (const e of Array.isArray(estimates) ? estimates : []) {
+    const id = e?.keyword != null ? KwKey.k1(e.keyword) : single;
+    const position = e?.position;
+    if (!groups.has(id) || !Number.isInteger(position) || position < 1 || position > maxPosition || !validBid(e.bid)) continue;
+    const tag = id + '|' + position;
+    if (bad.has(tag)) continue;
+    if (found.has(tag) && found.get(tag) !== e.bid) { found.delete(tag); bad.add(tag); continue; }
+    found.set(tag, e.bid);
+  }
+  const out = new Map(list.map(k => [k, []]));
+  for (const [tag, bid] of found) {
+    const cut = tag.lastIndexOf('|');
+    const position = Number(tag.slice(cut + 1));
+    for (const k of groups.get(tag.slice(0, cut))) out.get(k).push({ position, bid });
+  }
+  for (const v of out.values()) v.sort((a, b) => a.position - b.position);
+  return out;
 }
 
 export function createBidAccountBinding() {

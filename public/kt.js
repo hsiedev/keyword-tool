@@ -7,7 +7,7 @@
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const num = (n) => (n == null ? '-' : Number(n).toLocaleString('ko-KR'));
   const toast = (m, t) => window.toast?.(m, t);
-  const norm = (s) => String(s || '').replace(/\s+/g, '').toLowerCase();
+  const norm = (s) => window.KwKey.k1(s); // K1 (kw-key.js): NFC · 띄어쓰기·보이지 않는 문자 제거 · 소문자
 
   // 네이버 공식 시즌 테마 코드 (searchad-apidoc seasonal_event_code)
   const THEMES = [

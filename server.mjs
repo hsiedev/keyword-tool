@@ -2,7 +2,9 @@ import { createTrendQuery } from './search-trend-query.mjs';
 import { createBidDiagnosis } from './bid-diagnosis.mjs';
 import { createBidTracking } from './bid-tracking.mjs';
 import { createBidRaw } from './bid-raw.mjs';
-import { BID_REVIEW_ROUTE, createBidReview, createBidAccountBinding } from './bid-review.mjs';
+import { BID_REVIEW_ROUTE, createBidReview, createBidAccountBinding, mapPositionBids } from './bid-review.mjs';
+import KwKey from './public/kw-key.js';
+import { createLedger, LEDGER_ROUTES } from './ledger.mjs';
 // 로컬 키워드 분석기 서버 (외부 패키지 없이 Node.js 18+ 에서 실행)
 // 실행: node server.mjs  ->  http://localhost:8787
 
@@ -219,8 +221,10 @@ async function adRequest(method, uri, { query, body, signal, retryRateLimit = tr
 const bidAccount = {adRequest, accountId: () => hasAd() ? config.adCustomerId : null, bindingFor:createBidAccountBinding()};
 const BID_RAW = createBidRaw(bidAccount);
 const BID_REVIEW = createBidReview({...bidAccount,readBody});
+// 운영 원장(계정 스냅샷): 조회(GET)만 해서 data\ledger에 쌓음. GitHub 백업 대상 아님
+const LEDGER = createLedger({ dir: path.join(__dirname, 'data', 'ledger'), adRequest, accountId: bidAccount.accountId });
 
-const normKw = (s) => String(s).replace(/\s+/g, '').toUpperCase();
+const normKw = (s) => KwKey.k1u(s); // K1U (kw-key.js): 띄어쓰기·보이지 않는 문자 무시, 대문자 표기
 // 검색량은 실제 정수, '<10' 구간, 미확인을 별도로 저장해요.
 const countObserved = value => {
   const text = typeof value === 'string' ? value.trim() : '';
@@ -286,7 +290,7 @@ async function ktQuery(b) {
   const calls = [{ label: '', q: { ...opt, ...(hints.length ? { hintKeywords: hints.join(',') } : {}) } }];
   if (b.split !== false && hints.length > 1) for (const h of hints) calls.push({ label: h, q: { ...opt, hintKeywords: h } });
   const map = new Map(), errors = [];
-  const key = (k) => String(k || '').replace(/\s+/g, '').toLowerCase();
+  const key = KwKey.k1;
   for (const c of calls) {
     try {
       for (const r of await ktRaw(c.q)) {
@@ -311,18 +315,20 @@ async function ktChannels() {
 }
 const foundVolume = row => ({pc:row.pc, mo:row.mo, total:row.total, comp:row.comp, pcLow:row.pcLow, moLow:row.moLow, ...(row.checkedAt ? {checkedAt:row.checkedAt} : {})});
 
+// 응답은 키워드·순위가 맞는 것만 써요(mapPositionBids). PC·모바일 모두 비면 다음에 다시 조회하도록 저장하지 않아요.
 async function bidEstimate(keyword) {
-  const key = keyword.replace(/\s+/g, '');
-  return cached('bid:' + key, 12 * HOUR, async () => {
-    const out = {};
-    for (const [dev, name] of [['PC', 'pc'], ['MOBILE', 'mobile']]) {
-      const j = await adRequest('POST', '/estimate/average-position-bid/keyword', {
-        body: { device: dev, items: [1, 2, 3, 4, 5].map((p) => ({ key, position: p })) },
-      });
-      out[name] = (j.estimate || []).map((e) => ({ position: e.position, bid: e.bid }));
-    }
-    return out;
-  });
+  const key = KwKey.compact(keyword);
+  const hit = cache['bid:' + key];
+  if (hit && hit.exp > Date.now()) return hit.v;
+  const out = {};
+  for (const [dev, name] of [['PC', 'pc'], ['MOBILE', 'mobile']]) {
+    const j = await adRequest('POST', '/estimate/average-position-bid/keyword', {
+      body: { device: dev, items: [1, 2, 3, 4, 5].map((p) => ({ key, position: p })) },
+    });
+    out[name] = mapPositionBids([key], j.estimate).get(key) || [];
+  }
+  if (out.pc.length || out.mobile.length) { cache['bid:' + key] = { v: out, exp: Date.now() + 12 * HOUR }; saveCache(); }
+  return out;
 }
 
 // 여러 키워드의 순위별 입찰가를 한 번에 (키워드 20개 × 1~5위 = 요청 1번, PC·모바일 각각)
@@ -338,13 +344,16 @@ async function bulkBids(keys) {
     for (const [dev, name] of [['PC', 'pc'], ['MOBILE', 'mobile']]) {
       const items = chunk.flatMap((key) => [1, 2, 3, 4, 5].map((p) => ({ key, position: p })));
       const j = await adRequest('POST', '/estimate/average-position-bid/keyword', { body: { device: dev, items } });
-      (j.estimate || []).forEach((e, idx) => {
-        const k = e.keyword && res[e.keyword] ? e.keyword : items[idx]?.key;
-        if (res[k]) res[k][name].push({ position: e.position ?? items[idx]?.position, bid: e.bid });
-      });
+      // 응답 키워드로만 연결해요. 배열 순서로 짐작하면 다른 키워드의 입찰가가 붙을 수 있어요 (감사 B01)
+      const got = mapPositionBids(chunk, j.estimate);
+      for (const k of chunk) res[k][name] = got.get(k) || [];
       await sleep(120);
     }
-    for (const k of chunk) { out[k] = res[k]; cache['bid:' + k] = { v: res[k], exp: Date.now() + 12 * HOUR }; }
+    for (const k of chunk) {
+      out[k] = res[k];
+      // 응답에 없던 키워드는 빈 값으로 저장하지 않고 다음에 다시 조회해요
+      if (res[k].pc.length || res[k].mobile.length) cache['bid:' + k] = { v: res[k], exp: Date.now() + 12 * HOUR };
+    }
     saveCache();
   }
   return out;
@@ -357,9 +366,9 @@ async function bulkStream(b, emit, signal) {
   const seen = new Set();
   const list = [];
   for (const k0 of b.keywords || []) {
-    const key = String(k0).replace(/\s+/g, '');
-    if (!key || seen.has(key.toUpperCase())) continue;
-    seen.add(key.toUpperCase());
+    const key = KwKey.compact(k0), id = KwKey.k1(key);
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
     list.push(key);
   }
   if (list.length > 1000) list.length = 1000;
@@ -850,7 +859,7 @@ async function suggest(keyword, deep, naverOnly = false) {
       }
     }
     // 띄어쓰기·대소문자만 다른 것은 하나로 (처음 나온 표기 유지), 원래 키워드는 제외
-    const key = (s) => s.replace(/\s+/g, '').toLowerCase();
+    const key = KwKey.k1;
     const seen = new Set([key(keyword)]), all = [];
     const add = (kw, src) => { const k = key(kw); if (!k) return; const hit = all.find((x) => x.k === k); if (hit) { if (!hit.src.includes(src)) hit.src.push(src); return; } if (seen.has(k)) return; all.push({ k, keyword: kw, src: [src] }); };
     related.forEach((x) => add(x.keyword, '네이버 관련'));
@@ -1777,7 +1786,7 @@ function guard(req, u) {
 }
 
 // ---------------------------------------------------------------- 버전: 서버 코드가 바뀌었는지 (다시 시작 필요 여부)
-const SERVER_FILES = ['server.mjs', 'search-trend.mjs', 'search-trend-query.mjs', 'source-catalog.mjs', 'local-backup.mjs', 'ad-guard.mjs', 'powerlink-search-guard.mjs', 'powerlink-track.mjs', 'powerlink-track-raw.mjs', 'public/pl-creative-rules.js', 'track-report.mjs', 'bid-tracking.mjs', 'bid-diagnosis.mjs', 'bid-raw.mjs', 'bid-review.mjs', 'public/bid-track-rules.js', 'ai-cli.mjs', 'github-sync.mjs', 'sections.mjs', 'settings-defaults.mjs', 'copy-core.mjs', 'public/copy-spec.js', 'google-core.mjs', 'powerlink-core.mjs', 'powerlink-compare.mjs', 'public/pl-columns.js', 'public/work-title.js', 'ai-persona.mjs', 'ai-data.mjs', 'public/ai-brief.js'];
+const SERVER_FILES = ['server.mjs', 'search-trend.mjs', 'search-trend-query.mjs', 'source-catalog.mjs', 'local-backup.mjs', 'ad-guard.mjs', 'powerlink-search-guard.mjs', 'powerlink-track.mjs', 'powerlink-track-raw.mjs', 'public/pl-creative-rules.js', 'public/kw-key.js', 'public/naver-export.js', 'track-report.mjs', 'bid-tracking.mjs', 'bid-diagnosis.mjs', 'bid-raw.mjs', 'bid-review.mjs', 'ledger.mjs', 'public/bid-track-rules.js', 'ai-cli.mjs', 'github-sync.mjs', 'sections.mjs', 'settings-defaults.mjs', 'copy-core.mjs', 'public/copy-spec.js', 'google-core.mjs', 'powerlink-core.mjs', 'powerlink-compare.mjs', 'public/pl-columns.js', 'public/work-title.js', 'ai-persona.mjs', 'ai-data.mjs', 'public/ai-brief.js'];
 const codeHash = () => {
   const h = crypto.createHash('sha1');
   for (const f of SERVER_FILES) { try { h.update(fs.readFileSync(path.join(__dirname, f))); } catch {} }
@@ -1799,12 +1808,13 @@ const server = http.createServer(async (req, res) => {
     if (u.pathname === BACKUP_ROUTE) return await LOCAL_BACKUP(req,res,u,readBody,send);
     if (u.pathname === '/api/version') {
       const now = codeHash();
-      return send(res, 200, { boot: BOOT_HASH, now, stale: now !== BOOT_HASH, startedAt: STARTED_AT, working:streamingWork>0 || PL.isRunning() || TRK.isWorking(), canRestart: process.env.KT_LOOP === '1', node: process.version });
+      return send(res, 200, { boot: BOOT_HASH, now, stale: now !== BOOT_HASH, startedAt: STARTED_AT, working:streamingWork>0 || PL.isRunning() || TRK.isWorking() || !!LEDGER.job?.running, canRestart: process.env.KT_LOOP === '1', node: process.version });
     }
     if (u.pathname === '/api/restart' && req.method === 'POST') {
       if (streamingWork && u.searchParams.get('force') !== '1') return send(res, 200, {ok:false,error:'진행 중인 작업이 있어 다시 시작하지 않았어요. 작업이 끝난 뒤 다시 시작해 주세요.'});
       if (PL.isRunning() && u.searchParams.get('force') !== '1') return send(res, 200, { ok: false, error: '파워링크 분석이 진행 중이라 다시 시작하지 않았어요. 끝나거나 [중지]한 뒤에 다시 시작하세요 (중지해도 [이어서 하기]로 이어갈 수 있어요)' });
       if (TRK.isWorking() && u.searchParams.get('force') !== '1') return send(res, 200, { ok: false, error: '순위 또는 평균 입찰가를 확인 중이에요. 완료한 뒤 다시 시작해 주세요.' });
+      if (LEDGER.job?.running && u.searchParams.get('force') !== '1') return send(res, 200, { ok: false, error: '운영 원장 스냅샷을 받는 중이에요. 끝나거나 [중지]한 뒤 다시 시작해 주세요.' });
       if (process.env.KT_LOOP !== '1') return send(res, 200, { ok: false, error: '이번에는 start.bat 창을 닫고 다시 실행해 주세요. 그다음부터는 이 버튼으로 다시 시작돼요.' });
       send(res, 200, { ok: true });
       console.log('  화면에서 다시 시작을 요청했어요. 서버를 다시 켜요...');
@@ -1815,6 +1825,7 @@ const server = http.createServer(async (req, res) => {
     if (['/api/bid-diagnosis','/api/bid-diagnosis/explain'].includes(u.pathname)) return await BID_DIAG(req,res,u,readBody,send);
     if (u.pathname === '/api/bid-tracking') return await TRACK(req, res, u, readBody, send);
     if (u.pathname.startsWith('/api/bid-raw/')) return await BID_RAW(req, res, u, send);
+    if (LEDGER_ROUTES.includes(u.pathname)) return await LEDGER.handle(req, res, u, send, readBody);
     if (u.pathname === BID_REVIEW_ROUTE) {
       streamingWork++;
       try { return await BID_REVIEW(req,res,send); } finally { streamingWork--; }

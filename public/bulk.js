@@ -824,7 +824,7 @@ ${window.WorkTitle.field('bTitle')}
     let stopped = false, pass = 0, fail = 0, missing = 0, lowVol = 0, model = '', done = 0;
     $('#bvStop').onclick = () => { stopped = true; ctrl.abort(); holder.reader?.cancel().catch(() => {}); };
     const conditions = { topic: c.topic, examples, extra: c.extra, judged: MixedReview.judged(all) };
-    const nk = (s) => String(s || '').replace(/\s+/g, '').toLowerCase();
+    const nk = (s) => window.KwKey.k1(s); // K1 (kw-key.js): NFC · 띄어쓰기·보이지 않는 문자 제거 · 소문자
     try {
       const SZ = 50, batches = Math.ceil(targets.length / SZ);
       for (let i = 0; i < targets.length; i += SZ) {

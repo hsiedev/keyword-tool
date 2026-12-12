@@ -1096,7 +1096,7 @@
     }).catch(e=>{if(S.edit===f)f.rawError=e.message;}).finally(()=>{if(S.edit===f){f.rawLoading=false;draw();}});
   }
   // 키워드 칸 한 줄 = "키워드, PC목표, 모바일목표, 1200원" (목표 하나면 PC·모바일 같게, 없으면 -). '원'이 붙거나 70 이상인 수는 기존 입찰가
-  const keyOf = (s) => String(s || '').replace(/\s+/g, '').toUpperCase();
+  const keyOf = (s) => window.KwKey.k1u(s); // K1U (kw-key.js): 예전부터 대문자로 저장된 추적 키와 맞춤
   const won0 = (v) => { if (v == null || v === '') return null; const s = String(v).trim(); if (!/^\d[\d,]*(\.\d+)?\s*원?$/.test(s)) return null; const n = Math.round(Number(s.replace(/[^\d.]/g, ''))); return n >= 0 && n <= 100000 ? n : null; };
   function lineOf(l) {
     const p = String(l || '').replace(/(\d{1,3}(?:,\d{3})+)\s*원/g, (m, d) => d.replace(/,/g, '') + '원').split(/[,\t]/).map((s) => s.trim());

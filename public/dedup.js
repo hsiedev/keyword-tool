@@ -7,7 +7,7 @@
     saved: [], // 서버에 저장된 기존 키워드 목록 (AI 생성기 ②와 같은 파일)
     savedOn: new Set(),
     savingPaste: false,
-    opt: { order: false, similar: false, selfDup: true, nospace: true },
+    opt: { similar: false, selfDup: true, nospace: true }, // 어순만 다른 키워드는 항상 '확인 필요' (2026-12-11 재설계 Phase 0)
     result: null,
     filter: '전체', cleanOnly: false,
   };
@@ -46,12 +46,16 @@
     drawSide(side); drawResult();
   }
   const splitList = (s) => String(s || '').split(/[\r\n,\t]+/).map((x) => x.trim()).filter(Boolean);
-  const sideKeywords = (side) => {
+  // 네이버에서 복사·내려받은 목록의 머리글·요약 줄('키워드 122개 결과')은 비교·내려받기에서 빼요 (파일·붙여넣기마다 따로)
+  const cleanList = (list) => window.NaverExport.cleanKeywords(list);
+  const sideParts = (side) => {
     const s = D.sides[side];
-    const out = [...s.files.flatMap((f) => f.keywords), ...splitList(s.paste)];
+    const parts = [...s.files.map((f) => f.keywords), splitList(s.paste)].map(cleanList);
+    const out = parts.flatMap((p) => p.keywords);
     if (side === 'old') for (const l of D.saved) if (D.savedOn.has(String(l.id))) out.push(...l.keywords);
-    return out;
+    return { keywords: out, dropped: parts.reduce((n, p) => n + p.dropped.length, 0) };
   };
+  const sideKeywords = (side) => sideParts(side).keywords;
 
   // ---------------------------------------------------------------- 화면
   function sideHTML(side, title, hint) {
@@ -79,7 +83,7 @@
           <h3>겹침 기준</h3>
           <div class="dopts">
             <label><input type="checkbox" checked disabled> 똑같은 키워드 (띄어쓰기·대소문자·기호 차이는 무시) <span class="muted">항상 제외</span></label>
-            <label><input type="checkbox" id="do_order"> 단어 순서만 다른 키워드 <span class="muted">예: 보험운전자 = 운전자보험</span></label>
+            <label><input type="checkbox" disabled> 단어 순서만 다른 키워드 <span class="muted">다른 검색어일 수 있어 빼지 않고 항상 "확인 필요"로 표시 (예: 보험운전자 · 운전자보험)</span></label>
             <label><input type="checkbox" id="do_similar"> 비슷한 키워드도 제외 <span class="muted">기존 키워드를 포함하거나, 포함되거나, 1글자만 다른 것 (끄면 "확인 필요"로만 표시)</span></label>
             <label><input type="checkbox" id="do_selfDup"> 신규 목록 안의 중복도 하나만 남기기</label>
             <label><input type="checkbox" id="do_nospace"> 텍스트 목록 저장·다운로드할 때 띄어쓰기 없애기 <span class="muted">예: 운전자보험 추천 → 운전자보험추천</span></label>
@@ -148,7 +152,7 @@
   async function savePastedKeywords() {
     if (D.savingPaste) return;
     const paste = D.sides.old.paste;
-    const keywords = [...new Set(splitList(paste).map(outKw).filter(Boolean))];
+    const keywords = [...new Set(cleanList(splitList(paste)).keywords.map(outKw).filter(Boolean))];
     if (!keywords.length) return;
     D.savingPaste = true;
     drawCount('old');
@@ -163,7 +167,7 @@
         $('#dp_old').value = '';
       }
       D.result = null; drawSide('old'); drawResult();
-      window.toast?.(`'${name}'에 키워드 ${keywords.length.toLocaleString('ko-KR')}개를 저장했어요.`, 'ok');
+      window.toast?.(`'${name}'에 키워드 ${(saved.source?.keywords?.length ?? keywords.length).toLocaleString('ko-KR')}개를 저장했어요.`, 'ok');
     } catch (e) { window.toast?.('기존 키워드 목록을 저장하지 못했어요: ' + e.message, 'err'); }
     finally { D.savingPaste = false; drawCount('old'); }
   }
@@ -183,14 +187,15 @@
     try {
       const j = await SourceCatalog.read();
       if (read !== savedRead) return;
-      D.saved = j.sources.map(s => ({...s,id:String(s.id)}));
+      // 머리글·요약 줄은 비교·내려받기에서 빼요. 저장된 파일은 그대로예요.
+      D.saved = j.sources.map(s => { const c = cleanList(s.keywords); return {...s,id:String(s.id),keywords:c.keywords,dropped:c.dropped}; });
       D.result = null; drawSide('old'); drawResult();
     } catch (e) { if (read===savedRead) window.toast?.('기존 키워드 목록을 읽지 못했어요: '+e.message,'err'); }
   }
 
   function drawCount(side) {
-    const n = sideKeywords(side).length;
-    $('#dc_' + side).textContent = n ? `${n.toLocaleString('ko-KR')}개` : '';
+    const p = sideParts(side), n = p.keywords.length;
+    $('#dc_' + side).textContent = n ? `${n.toLocaleString('ko-KR')}개${p.dropped ? ` (머리글·요약 ${p.dropped}줄 제외)` : ''}` : '';
     if (side === 'old') $('#dSavePaste').disabled = D.savingPaste || !splitList(D.sides.old.paste).length;
   }
   function drawSide(side) {
@@ -235,7 +240,7 @@
     if (side === 'old' && $('#dsaved')) {
       $('#dsaved').innerHTML = D.saved.length
         ? `<div class="muted" style="margin-top:10px;font-size:12px">저장된 기존 키워드 목록 (AI 생성기 ②와 같은 목록) 중 비교에 쓸 것:</div>
-           ${D.saved.map((s) => `<div class="src-row"><label style="display:flex;gap:6px;align-items:center;cursor:pointer"><input type="checkbox" data-saved="${esc(s.id)}" ${D.savedOn.has(s.id) ? 'checked' : ''}> ${esc(s.name)}</label><span class="muted src-acts">${s.keywords.length.toLocaleString('ko-KR')}개 <a href="#" class="ext" data-srn="${esc(s.id)}">이름 변경</a><a href="#" class="ext" data-sdl="${esc(s.id)}" data-fmt="txt" title="한 줄에 키워드 하나">TXT</a><a href="#" class="ext" data-sdl="${esc(s.id)}" data-fmt="xlsx">엑셀</a><a href="#" class="ext" data-srm="${esc(s.id)}">삭제</a></span></div>`).join('')}`
+           ${D.saved.map((s) => `<div class="src-row"><label style="display:flex;gap:6px;align-items:center;cursor:pointer"><input type="checkbox" data-saved="${esc(s.id)}" ${D.savedOn.has(s.id) ? 'checked' : ''}> ${esc(s.name)}</label><span class="muted src-acts">${s.keywords.length.toLocaleString('ko-KR')}개${s.dropped?.length ? ` <span title="${esc(s.dropped.map((d) => d.row + '번째 줄: ' + d.text + ' (' + d.reason + ')').join('\n'))}">(머리글·요약 ${s.dropped.length}줄 제외)</span>` : ''} <a href="#" class="ext" data-srn="${esc(s.id)}">이름 변경</a><a href="#" class="ext" data-sdl="${esc(s.id)}" data-fmt="txt" title="한 줄에 키워드 하나">TXT</a><a href="#" class="ext" data-sdl="${esc(s.id)}" data-fmt="xlsx">엑셀</a><a href="#" class="ext" data-srm="${esc(s.id)}">삭제</a></span></div>`).join('')}`
         : '';
       $$('[data-saved]', $('#dsaved')).forEach((cb) => (cb.onchange = () => { cb.checked ? D.savedOn.add(cb.dataset.saved) : D.savedOn.delete(cb.dataset.saved); D.result = null; drawCount('old'); drawResult(); }));
       const find = (id) => D.saved.find((x) => String(x.id) === id);
@@ -277,10 +282,9 @@
       if (D.opt.selfDup && seen.has(n)) { r.keep = false; r.reason = '신규 목록 안에서 중복'; r.match = seen.get(n); return r; }
       const c = eng.checkOne(k, idx);
       if (c.status === '중복' && c.kind.startsWith('동일')) { r.keep = false; r.reason = '기존과 똑같음'; r.match = c.match; }
-      else if (c.status === '중복') {
-        if (D.opt.order) { r.keep = false; r.reason = '기존과 어순만 다름'; r.match = c.match; }
-        else { r.warn = '어순만 다름'; r.match = c.match; }
-      } else if (c.status === '유사') {
+      else if (c.status === '중복') { r.keep = false; r.reason = '기존과 겹침: ' + c.kind; r.match = c.match; }
+      else if (c.kind === '어순만 다름') { r.warn = '어순만 다름'; r.match = c.match; } // 다른 검색어일 수 있어 빼지 않고 확인 필요
+      else if (c.status === '유사') {
         if (D.opt.similar) { r.keep = false; r.reason = '기존과 비슷함: ' + c.kind; r.match = c.match; }
         else { r.warn = c.kind; r.match = c.match; }
       }

@@ -3,7 +3,9 @@
   'use strict';
   const LIMIT = 100000;
   const text = x => typeof x === 'string' || typeof x === 'number' ? String(x).trim() : '';
-  const key = x => text(x).replace(/\s+/g,'').toUpperCase();
+  // 키워드 키는 kw-key.js의 K1U (NFC · 띄어쓰기·보이지 않는 문자 제거 · 대문자). 예전부터 저장된 대문자 키와 그대로 맞아요 (2026-12-11 재설계 Phase 0)
+  const KwKey = typeof module !== 'undefined' && module.exports ? require('./kw-key.js') : window.KwKey;
+  const key = x => KwKey.k1u(text(x));
   const head = x => text(x).replace(/^\ufeff/,'').replace(/[（(].*$/,'').replace(/[\s_\-/]/g,'').toLowerCase();
   const codes={grp:/^grp-a[0-9]{3}-[0-9]{2}-[a-z0-9]{1,20}$/,nkw:/^nkw-a[0-9]{3}-[0-9]{2}-[a-z0-9]{1,20}$/,nad:/^nad-a[0-9]{3}-[0-9]{2}-[a-z0-9]{1,20}$/};
   const knownId = (x,prefix) => typeof x === 'string' && codes[prefix].test(x);

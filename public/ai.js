@@ -19,24 +19,33 @@
   // ---------------------------------------------------------------- 저장 (브라우저 localStorage)
   const DEFAULT_FORM = { topic: '', examples: '', count: '50', extra: '', refMode: 'ref', pos: '', neg: '', minLen: 2, maxLen: 30, minVol: 30, autoVerify: false, method: 'ai', poolMax: '600', dataHop: true, dataGap: true };
   const newDraft = () => ({ id: 's' + Date.now() + Math.floor(Math.random() * 1000), name: '새 탭', custom: false, pinned: false, createdAt: Date.now(), updatedAt: Date.now(), form: { ...DEFAULT_FORM, briefMode:'guided', briefV1:Brief.blankAdaptive(), minVol: RULES().verify?.defaultMinVol ?? DEFAULT_FORM.minVol, method: localStorage.getItem('aiMethod') === 'data' ? 'data' : 'ai' }, items: [], rejected: [], draft: true });
-  function load() {
-    try { AI.sessions = JSON.parse(localStorage.getItem('aiSessions') || '[]'); } catch { AI.sessions = []; }
+  // 탭 하나를 화면에 맞게 정리해요 (처음 읽을 때 · 다른 창에서 저장한 탭이 들어올 때)
+  function prepSession(s, fromOtherWindow) {
     const legacyAutoVerify = localStorage.getItem('aiAutoVerify') === '1';
-    for (const s of AI.sessions) {
-      s.rejected = s.rejected || [];
-      // 키워드는 띄어쓰기 없이 쓰기로 함 → 예전에 띄어 쓴 키워드도 붙이고, 붙이면서 같아진 것은 하나만 남김
-      if ((s.items || []).some((it) => /\s/.test(it.keyword))) {
-        const seen = new Set();
-        s.items = s.items.filter((it) => { it.keyword = it.keyword.replace(/\s+/g, ''); const n = it.keyword.toLowerCase(); if (seen.has(n)) return false; seen.add(n); return true; });
-      }
-      s.rejected.forEach((r) => (r.keyword = String(r.keyword).replace(/\s+/g, '')));
-      s.form ??= {};
-      s.form.minVol ??= RULES().verify?.defaultMinVol ?? DEFAULT_FORM.minVol;
-      s.form.autoVerify ??= legacyAutoVerify; // 예전의 명시적 켜짐만 기존 작업에 보존
-      for (const turn of s.feedback || []) if (turn.result === '진행 중') turn.result = '작업이 끝나기 전에 화면을 닫았어요';
-      // 주제 + 요청 사항 → 브리프 한 칸으로 합침
-      if (s.form && String(s.form.extra || '').trim()) { s.form.topic = [s.form.topic, s.form.extra].map((x) => String(x || '').trim()).filter(Boolean).join('\n'); s.form.extra = ''; }
+    s.rejected = s.rejected || [];
+    // 키워드는 띄어쓰기 없이 쓰기로 함 → 예전에 띄어 쓴 키워드도 붙이고, 붙이면서 같아진 것은 하나만 남김
+    if ((s.items || []).some((it) => /\s/.test(it.keyword))) {
+      const seen = new Set();
+      s.items = s.items.filter((it) => { it.keyword = it.keyword.replace(/\s+/g, ''); const n = it.keyword.toLowerCase(); if (seen.has(n)) return false; seen.add(n); return true; });
     }
+    s.rejected.forEach((r) => (r.keyword = String(r.keyword).replace(/\s+/g, '')));
+    s.form ??= {};
+    s.form.minVol ??= RULES().verify?.defaultMinVol ?? DEFAULT_FORM.minVol;
+    s.form.autoVerify ??= legacyAutoVerify; // 예전의 명시적 켜짐만 기존 작업에 보존
+    // 이 창을 열 때만 끊긴 작업으로 표시해요 (다른 창에서 아직 진행 중인 작업은 그대로)
+    if (!fromOtherWindow) for (const turn of s.feedback || []) if (turn.result === '진행 중') turn.result = '작업이 끝나기 전에 화면을 닫았어요';
+    // 주제 + 요청 사항 → 브리프 한 칸으로 합침
+    if (s.form && String(s.form.extra || '').trim()) { s.form.topic = [s.form.topic, s.form.extra].map((x) => String(x || '').trim()).filter(Boolean).join('\n'); s.form.extra = ''; }
+    return s;
+  }
+  // 두 창에서 저장해도 서로의 탭을 지우지 않게 저장 직전에 합쳐요 (session-merge.js, 감사 A01)
+  const stripSel = (k, v) => (k === '_sel' ? undefined : v);
+  const SYNC = window.SessionMerge.createSessionSync({ replacer: stripSel, prepare: prepSession });
+  const readStore = () => { try { return localStorage.getItem('aiSessions'); } catch { return null; } };
+  function load() {
+    AI.sessions = SYNC.load(readStore());
+    loaded = true;
+    const legacyAutoVerify = localStorage.getItem('aiAutoVerify') === '1';
     AI.sources = []; // 기존 키워드는 loadSources()가 폴더 파일에서 읽음
     // 예전 버전(탭 없음) 데이터 옮기기
     try {
@@ -58,15 +67,42 @@
       }
     } catch {}
   }
-  let warnedAt = 0;
+  let warnedAt = 0, conflictAt = 0, loaded = false;
+  // 다른 창에서 저장한 탭을 이 창 목록에 반영해요 (저장 직전 · 다른 창이 저장했을 때)
+  // 지금 보는 탭은 작업 중이거나, 적고 있는 중(0.5초 저장 대기)이거나, 다른 창에서 지웠으면 이 창 내용을 남겨요
+  function syncFromStore() {
+    const keep = (t, stored) => t === AI.cur && (!!AI.busy || !!AI.typing || !stored);
+    const r = SYNC.merge(AI.sessions, readStore(), keep);
+    if (!r.changed && !r.conflicts.length) return;
+    AI.sessions = r.sessions;
+    if (r.conflicts.length && Date.now() - conflictAt > 30000) {
+      conflictAt = Date.now();
+      const names = r.conflicts.slice(0, 3).map((t) => `'${t.name}'`).join(', ') + (r.conflicts.length > 3 ? ` 외 ${r.conflicts.length - 3}개` : '');
+      toast(`다른 창에서도 ${names} 탭을 바꾸거나 지웠어요. 이 창의 내용으로 저장해요.`, 'warn', 10000);
+    }
+    if (!r.changed) return;
+    const swap = r.adopted.find((a) => a.from && a.from === AI.cur);
+    if (!swap) { drawSide(); return; }
+    // 지금 보는 탭을 다른 창이 바꿨으면 새 내용으로 다시 그리되, 필터·정렬은 그대로 둬요
+    const view = { filter: AI.filter, vfilter: AI.vfilter, sort: AI.sort, tailFilter: AI.tailFilter, targetFilter: AI.targetFilter, reviewFilter: AI.reviewFilter, volumeFilter: AI.volumeFilter, fitFilter: AI.fitFilter };
+    openTab(swap.to);
+    Object.assign(AI, view);
+    draw();
+    toast('다른 창에서 이 탭을 바꿔서 새 내용으로 다시 불러왔어요.', 'info', 6000);
+  }
+  window.addEventListener('storage', (e) => { if (loaded && e.key === 'aiSessions') syncFromStore(); });
   function persist() {
-    const strip = (k, v) => (k === '_sel' ? undefined : v);
+    syncFromStore();
+    const full = SYNC.serialize(AI.sessions);
     try {
-      localStorage.setItem('aiSessions', JSON.stringify(AI.sessions, strip));
+      localStorage.setItem('aiSessions', full.raw);
+      SYNC.wrote(AI.sessions, full.raw, full.parts);
     } catch {
       // 추세 첨부가 용량을 넘겨도 기존 세션·결과는 계속 저장해요.
       if (AI.sessions.some(t => t.items.some(it => it.searchTrend))) try {
-        localStorage.setItem('aiSessions', JSON.stringify(AI.sessions, (k,v) => k === 'searchTrend' ? undefined : strip(k,v)));
+        const small = SYNC.serialize(AI.sessions, (k,v) => k === 'searchTrend' ? undefined : stripSel(k,v));
+        localStorage.setItem('aiSessions', small.raw);
+        SYNC.wrote(AI.sessions, small.raw, small.parts, full.parts);
         if (Date.now() - warnedAt > 60000) { warnedAt = Date.now(); toast('저장 공간이 부족해 기존 결과만 저장했어요. 추세는 화면을 다시 열고 조회해 주세요.', 'warn', 10000); }
         return;
       } catch {}
@@ -78,6 +114,7 @@
   // 새 탭은 어느 칸이든 내용을 적으면 바로 기록에 올라가요
   const hasContent = (c) => c.custom || c.items.length || Brief.hasContent(c.form.briefV1) || ['topic', 'examples', 'extra'].some((k) => String(c.form[k] || '').trim());
   function save() {
+    AI.typing = false; // 적던 내용이 이제 탭에 들어감 (다른 창 내용으로 바꿔도 잊지 않음)
     const c = AI.cur;
     if (!c) return;
     c.form = readForm();
@@ -90,31 +127,13 @@
   // ---------------------------------------------------------------- 중복 검사 엔진 (전부 PC 안에서 처리)
   // 정규화 규칙은 설정 > 규칙·알고리즘 > 중복 검사에서 바꿀 수 있어요
   const DD = () => RULES().dedup || {};
-  let normCache = { key: null };
-  function normPrep() {
+  // 비교 키(K2)는 kw-key.js 한 곳에서 만들어요 (2026-12-11 Phase 0). 설정이 바뀌면 다시 만들어요.
+  let normCache = { key: null, fn: null };
+  const norm = (s) => {
     const d = DD();
     const key = JSON.stringify([d.ignoreChars, d.ignoreCase, d.synonyms]);
-    if (normCache.key === key) return normCache;
-    const chars = (d.ignoreChars ?? "-_.,·/()[]{}'\"!?~:;+|#*").replace(/[\\\]\[^-]/g, '\\$&');
-    const re = new RegExp('[\\s' + chars + ']+', 'g');
-    const syn = [];
-    for (const line of String(d.synonyms || '').split(/\r?\n/)) {
-      const parts = line.split('=').map((x) => x.replace(/\s+/g, '')).filter(Boolean);
-      if (parts.length < 2) continue;
-      const to = d.ignoreCase !== false ? parts[0].toLowerCase() : parts[0];
-      for (const f of parts.slice(1)) syn.push([d.ignoreCase !== false ? f.toLowerCase() : f, to]);
-    }
-    syn.sort((a, b) => b[0].length - a[0].length);
-    normCache = { key, re, syn, lower: d.ignoreCase !== false };
-    return normCache;
-  }
-  const norm = (s) => {
-    const c = normPrep();
-    let x = String(s ?? '');
-    if (c.lower) x = x.toLowerCase();
-    x = x.replace(c.re, '');
-    for (const [f, to] of c.syn) if (x.includes(f)) x = x.split(f).join(to);
-    return x;
+    if (normCache.key !== key) normCache = { key, fn: window.KwKey.makeK2(d) };
+    return normCache.fn(s);
   };
   const sortKey = (n) => [...n].sort().join('');
   const tokensKey = (s) => String(s).toLowerCase().split(/\s+/).filter(Boolean).sort().join(' ');
@@ -208,9 +227,10 @@
     const n = norm(k);
     if (!n) return { status: '중복', kind: '빈 값', match: '', sim: [] };
     if (idx.exact.has(n)) return { status: '중복', kind: '동일 (띄어쓰기·대소문자 무시)', match: idx.exact.get(n), sim: [] };
+    // 어순만 다른 키워드는 다른 검색어일 수 있어 자동으로 빼지 않고 '유사'(확인 필요)로 두어요 (2026-12-11 재설계 Phase 0)
     for (const i of DD().order === false ? [] : idx.sorted.get(sortKey(n)) || []) {
       const e = idx.arr[i];
-      if ((e.n + e.n).includes(n) || tokensKey(e.k) === tokensKey(k)) return { status: '중복', kind: '어순만 다름', match: e.k, sim: [] };
+      if ((e.n + e.n).includes(n) || tokensKey(e.k) === tokensKey(k)) return { status: '유사', kind: '어순만 다름', match: e.k, sim: [] };
     }
     const bgs = bigrams(n);
     const cnt = new Map();
@@ -285,7 +305,8 @@
       }
       const j = await SourceCatalog.read();
       if (n!==sourcesRead) return;
-      AI.sources = j.sources.map(s => ({...s,id:String(s.id)}));
+      // 네이버 목록의 머리글·요약 줄('키워드 122개 결과')은 비교·내려받기에서 빼요. 저장된 파일은 그대로예요.
+      AI.sources = j.sources.map(s => { const c = window.NaverExport.cleanKeywords(s.keywords); return {...s,id:String(s.id),keywords:c.keywords,dropped:c.dropped}; });
       srcFile = j.file || '';
       recheckAll(); drawSources(); draw();
     } catch (e) { if (n===sourcesRead) toast('기존 키워드 목록을 읽지 못했어요: '+e.message,'err'); }
@@ -486,7 +507,7 @@ ${window.WorkTitle.field('aiTitle')}
             </div>
             <details class="rej" id="aiRejBox"><summary id="aiRejSum"></summary><div id="aiRej"></div></details>
             <div class="muted" style="margin-top:8px;line-height:1.7">
-              <b>중복</b>: 띄어쓰기·대소문자·기호만 다르거나 어순만 다른 경우 &nbsp;|&nbsp; <b>유사</b>: 기존 키워드를 포함하거나, 포함되거나, 1글자만 다른 경우 &nbsp;|&nbsp;
+              <b>중복</b>: 띄어쓰기·대소문자·기호만 다른 경우 &nbsp;|&nbsp; <b>유사</b>(확인 필요): 어순만 다르거나, 기존 키워드를 포함하거나, 포함되거나, 1글자만 다른 경우 &nbsp;|&nbsp;
               <b>의미 중복</b>: AI가 검색 의도가 같다고 판단한 경우 &nbsp;|&nbsp; <b>조건 검증</b>: 점 하나가 재검증 1회 (초록 적합, 빨강 부적합). 글자 수 범위는 PC에서 따로 확인해요. 키워드를 누르면 분석기에서 바로 분석해요.
             </div>
           </div>
@@ -501,7 +522,7 @@ ${window.WorkTitle.field('aiTitle')}
     $('#aiLenMin').onchange = $('#aiLenMax').onchange = () => save();
     // 적는 즉시 저장 (입력을 멈추고 0.5초 뒤) + 칸을 벗어날 때 + 창을 닫거나 새로고침할 때
     let typeT = null;
-    const saveSoon = () => { clearTimeout(typeT); typeT = setTimeout(save, 500); };
+    const saveSoon = () => { clearTimeout(typeT); AI.typing = true; typeT = setTimeout(save, 500); };
     const saveNow = () => { clearTimeout(typeT); save(); };
     ['aiTopic', 'aiExamples', 'aiCount', 'aiRefMode', 'aiPos', 'aiNeg', 'aiMinVol', 'aiBanN', 'aiBanG'].forEach((id) => { $('#' + id).addEventListener('input', saveSoon); $('#' + id).onchange = saveNow; });
     addEventListener('pagehide', saveNow);
@@ -1401,7 +1422,9 @@ ${window.WorkTitle.field('aiTitle')}
     $('#pkCancel').onclick = () => { const d = p.done; AI.pending = null; drawPicker(); d && d(); };
   }
   async function addSource(name, keywords) {
-    return changeSource(() => SourceCatalog.add(name, keywords, 'ai'));
+    const saved = await changeSource(() => SourceCatalog.add(name, keywords, 'ai'));
+    if (saved?.dropped?.length) toast(`목록의 머리글·요약 줄 ${saved.dropped.length}개(예: ${saved.dropped[0].text})는 빼고 저장했어요.`, 'info', 8000);
+    return saved;
   }
   function srcChanged() { recheckAll(); save(); drawSources(); draw(); }
   function drawSources() {
@@ -1413,7 +1436,7 @@ ${window.WorkTitle.field('aiTitle')}
     $('#aiSources').innerHTML = AI.sources.length
       ? `<div class="src-master"><label style="display:flex;align-items:center;gap:8px;cursor:pointer;min-width:0"><input type="checkbox" id="srcUse" ${c?.srcNone ? '' : 'checked'}> <b>기존 키워드 목록</b> <span class="muted">${c?.srcNone ? '(꺼짐: 생성 결과끼리만 중복을 걸러요)' : ''}</span></label>${AI.sources.length > 1 && !c?.srcNone ? '<span class="src-all"><a href="#" class="ext" id="srcAll">모두 켜기</a><a href="#" class="ext" id="srcNoneAll">모두 끄기</a></span>' : ''}</div>
         <div class="src-list ${c?.srcNone ? 'off' : ''}">
-        ${AI.sources.map((s) => `<div class="src-row"><label><input type="checkbox" data-src="${esc(s.id)}" ${(c?.srcOff || []).includes(String(s.id)) ? '' : 'checked'} ${c?.srcNone ? 'disabled' : ''}> <span class="sn2">${esc(s.name)}</span></label><span class="muted src-acts">${s.keywords.length.toLocaleString('ko-KR')}개${s.addedAt ? ' · ' + fd(s.addedAt) : ''} <a href="#" class="ext" data-rn="${esc(s.id)}">이름 변경</a><a href="#" class="ext" data-dl="${esc(s.id)}" data-fmt="txt" title="한 줄에 키워드 하나">TXT</a><a href="#" class="ext" data-dl="${esc(s.id)}" data-fmt="xlsx">엑셀</a><a href="#" class="ext" data-rm="${esc(s.id)}">삭제</a></span></div>`).join('')}
+        ${AI.sources.map((s) => `<div class="src-row"><label><input type="checkbox" data-src="${esc(s.id)}" ${(c?.srcOff || []).includes(String(s.id)) ? '' : 'checked'} ${c?.srcNone ? 'disabled' : ''}> <span class="sn2">${esc(s.name)}</span></label><span class="muted src-acts">${s.keywords.length.toLocaleString('ko-KR')}개${s.dropped?.length ? ` <span title="${esc(s.dropped.map((d) => d.row + '번째 줄: ' + d.text + ' (' + d.reason + ')').join('\n'))}">(머리글·요약 ${s.dropped.length}줄 제외)</span>` : ''}${s.addedAt ? ' · ' + fd(s.addedAt) : ''} <a href="#" class="ext" data-rn="${esc(s.id)}">이름 변경</a><a href="#" class="ext" data-dl="${esc(s.id)}" data-fmt="txt" title="한 줄에 키워드 하나">TXT</a><a href="#" class="ext" data-dl="${esc(s.id)}" data-fmt="xlsx">엑셀</a><a href="#" class="ext" data-rm="${esc(s.id)}">삭제</a></span></div>`).join('')}
         </div>
         <div class="muted" style="font-size:11px;margin-top:6px">목록은 분석기 폴더에 저장돼 모든 탭이 같이 써요. 켜고 끄기는 탭마다 따로 기억해요.${srcFile ? `<br>${esc(srcFile)}` : ''}</div>`
       : '<div class="muted">아직 불러온 기존 키워드가 없어요. 없어도 생성 결과끼리는 중복을 걸러요.</div>';
