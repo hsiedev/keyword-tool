@@ -182,16 +182,8 @@ AI 제공자는 서버의 `PROVIDERS`에 정의돼 있어요.
 - **구글 트렌드**는 비공식이라 언제든 막힐 수 있어요. explore → widgetdata(multiline · relatedsearches · comparedgeo) 순서, 요청 사이 0.9초, 429면 쿠키 새로 받아 최대 3번. 실패한 부분만 errors에 넣고 CSV 가져온 값으로 채움. 관련 검색어가 원래 없는 키워드도 있어요(예: 상조회사).
 - **플래너 CSV**는 UTF-16(탭)인 경우가 많아 화면(google.js decode)에서 글자를 풀어 텍스트로 보내요. 머리글은 '키워드/Keyword' 칸이 있는 줄, 월별 칸은 '검색:/Searches:'로 시작.
 - 테스트: tests\run.mjs '3-2. 구글 모드' (가짜 응답으로 429 재시도 · CSV · 유튜브).
-## 10. 파워링크 분석기 (2026-11-18 추가)
-- 서버: `powerlink-core.mjs` (createPowerlink). 화면: `public/pl.js` (#plView, 사이드 #pSide), 라우트 `/api/pl/*` (jobs · job · start · resume · stop · perf · xlsx · img · rename · delete).
-- 순위: `ad.search.naver.com/search.naver?where=ad` (PC) · `m.ad.search.naver.com/search.naver?where=m_expd` (모바일) HTML의 `data-nlog-params` → `cr_rank_legacy`(순위) · `display_url` · `ad_id`(nad-a001-01 = 파워링크, -03 = 파워컨텐츠 제외). 쿠키 없이 = 로그아웃 상태.
-- 내 광고 찾기(findMine): 표시 URL과 사용자 URL 비교. 3 주소+경로 · 2 같은 주소 · 1 같은 도메인(하위 주소 다름, 화면에 '도메인만 일치' 경고).
-- 캡처: Edge/Chrome headless를 CDP(Node 내장 WebSocket)로 직접 제어, 추가 설치 없음. 프로필 `data/powerlink/.browser`. 통합검색 블록 `[id^=pcPowerLink]`/`[id^=mobilePowerLink]`. 원본 `NNNN_pc.jpg` + 내 광고 주변 `NNNN_pc_f.jpg`(표·엑셀용).
-- 속도: 모든 네이버 요청은 gate()로 간격(rules.powerlink.gapMs, 기본 1200ms + 랜덤 0~300ms). '검색 서비스 이용이 제한' 감지 시 60·120·240…초 쉼.
-- 입찰가: `/estimate/average-position-bid/keyword` (PC 1~10 · 모바일 1~5, 묶음 실패 시 하나씩), `/estimate/performance/keyword` (bids 1개, 동시 3). ad-guard 허용 목록 안.
-- 엑셀: `buildXlsx` (그림 포함, 서버에서 zip 직접 작성). 작업 데이터는 `data/powerlink/` → GitHub 업로드 제외(data/*).
 ## 11. 공용 키워드 키 · 운영 원장 · 최종 중복 (2026-12-11 추가)
-- **키워드 키는 `public/kw-key.js` 한 곳**: 같은 키워드 판단은 `KwKey.k1`(NFC · 띄어쓰기·보이지 않는 문자 제거 · 소문자). 예전부터 대문자로 저장된 키(소재 규칙 · 순위 추적 · 서버 `normKw`)는 `k1u`. 새 코드에서 `replace(/\s+/g, '')` 식 키를 따로 만들지 마세요. 어순 · 기호 · 동의어(K2) 차이는 자동으로 빼지 말고 '확인 필요'로만 표시해요.
+- **키워드 키는 `public/kw-key.js` 한 곳**: 같은 키워드 판단은 `KwKey.k1`(NFC · 띄어쓰기·보이지 않는 문자 제거 · 소문자). 예전부터 대문자로 저장된 키(서버 `normKw`)는 `k1u`. 새 코드에서 `replace(/\s+/g, '')` 식 키를 따로 만들지 마세요. 어순 · 기호 · 동의어(K2) 차이는 자동으로 빼지 말고 '확인 필요'로만 표시해요.
 - **네이버 목록 머리글 · 요약 줄**: `public/naver-export.js`의 `cleanKeywords` · `isSummary`를 쓰세요. 저장 · 비교에서만 빼고 원본 파일은 그대로 둬요.
 - **순위별 평균 입찰가 응답**: `bid-review.mjs`의 `mapPositionBids`로만 키워드에 붙이세요. 배열 순서로 키워드를 짐작하거나 빈 순위를 0으로 채우지 않아요.
 - **운영 원장**(`ledger.mjs` · `public/ledger.js`): 검색광고 API는 조회(GET)만 써요. `ad-guard.mjs` 허용 목록을 넓히지 마세요. 데이터는 `data/ledger/`(GitHub 업로드 제외). 일부 조회 실패나 조회 중 계정 변경이면 스냅샷을 저장하지 않는 계약을 지키세요.

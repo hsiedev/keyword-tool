@@ -50,7 +50,9 @@ function audit(value, secrets) {
 }
 
 const UI_ENUM = { density: ['compact','normal','roomy'], startView: ['analyze','ai','dup','bulk'], numberStyle: ['short','full'] };
-function settingsShape(value, shape = DEFAULT_SETTINGS, at = 'settings') {
+// v1 백업에 남아 있는 폐지 설정은 검사만 하고 복원 대상에서는 제외한다.
+const BACKUP_SETTINGS_SHAPE = { ...DEFAULT_SETTINGS, rules: { ...DEFAULT_SETTINGS.rules, powerlink: { runs: 4, gapMs: 1200 } } };
+function settingsShape(value, shape = BACKUP_SETTINGS_SHAPE, at = 'settings') {
   if (obj(shape)) {
     exact(value, Object.keys(shape), at);
     for (const k of Object.keys(value)) settingsShape(value[k], shape[k], `${at}.${k}`);
@@ -175,6 +177,7 @@ function makePlan(incoming, settings, sources, active, writable) {
   const nextSettings = settings.value ?? {};
   const summary = { settings: { add: [], conflicts: [] }, sources: { add: [], same: [], conflicts: [] }, serverBlocked: false };
   for (const [k,v] of paths(incoming.settings)) {
+    if (k.startsWith('rules.powerlink.')) continue;
     const base = get(DEFAULT_SETTINGS,k), cur = get(active,k);
     if (stable(v) === stable(base) || stable(v) === stable(cur)) continue;
     if (stable(cur) !== stable(base)) { summary.settings.conflicts.push(k); continue; }

@@ -81,21 +81,17 @@
   });
 
   // ---------------------------------------------------------------- 내역 모으기 (통합 검색 · 첫 화면 공용)
-  let remote = { bulk: [], pl: [], at: 0 };
+  let remote = { bulk: [], at: 0 };
   async function loadRemote(force) {
     if (!force && Date.now() - remote.at < 20000) return remote;
-    const [b, p] = await Promise.all([
-      fetch('/api/bulk-history').then((r) => r.json()).catch(() => ({})),
-      fetch('/api/pl/jobs').then((r) => r.json()).catch(() => ({})),
-    ]);
-    remote = { bulk: b.list || [], pl: p.jobs || [], at: Date.now() };
+    const b = await fetch('/api/bulk-history').then((r) => r.json()).catch(() => ({}));
+    remote = { bulk: b.list || [], at: Date.now() };
     return remote;
   }
-  const NAV = [['analyze', '키워드 분석'], ['kt', '키워드 도구'], ['ai', 'AI 키워드 생성기'], ['dup', '키워드 중복 검사'], ['bulk', '대량 분석'], ['pl', '파워링크 분석기'], ['bid', '키워드 입찰가 조정'], ['terms', '검색어 검토함'], ['copy', 'AI 카피 생성기'], ['mock', '광고 목업']];
+  const NAV = [['analyze', '키워드 분석'], ['kt', '키워드 도구'], ['ai', 'AI 키워드 생성기'], ['dup', '키워드 중복 검사'], ['bulk', '대량 분석'], ['bid', '키워드 입찰가 조정'], ['terms', '검색어 검토함'], ['copy', 'AI 카피 생성기'], ['mock', '광고 목업']];
   function items() {
     const out = [];
     for (const [v, n] of NAV) out.push({ g: '메뉴', t: n, sub: '열기', run: () => go(v) });
-    out.push({ g: '메뉴', t: '파워링크 순위 추적', sub: '켜 두면 계속 순위 확인', run: () => window.__PLT?.open() });
     out.push({ g: '메뉴', t: '설정', sub: 'API 키 · 규칙 · 화면', run: () => window.openSettings?.() });
     out.push({ g: '메뉴', t: '다크 모드 바꾸기', sub: '화면 테마', run: () => document.querySelector('.top-actions .icon-btn[title*="테마"], #themeBtn')?.click() });
     for (const x of STAR.list()) out.push({ g: '관심 키워드', t: x.kw, sub: '★ ' + fmtD(x.at), run: () => analyze(x.kw), kw: x.kw });
@@ -103,7 +99,6 @@
     const A = window.__AI?.AI;
     for (const s of (A?.sessions || []).slice(0, 60)) out.push({ g: 'AI 키워드 생성기', t: s.name || '탭', sub: `키워드 ${(s.items || []).length}개 · ${fmtD(s.updatedAt)}`, run: () => { go('ai'); window.__AI.openTab(s); } });
     for (const m of remote.bulk.slice(0, 60)) out.push({ g: '대량 분석', t: m.name, sub: `키워드 ${(m.count || 0).toLocaleString('ko-KR')}개 · ${fmtD(m.updatedAt)}`, run: () => { go('bulk'); window.__BULK?.openSession(m.id); } });
-    for (const m of remote.pl.slice(0, 60)) out.push({ g: '파워링크 분석', t: m.name, sub: `${m.parentId ? '재분석 · ' : ''}${m.done ?? ''}/${m.total ?? ''}개 · ${fmtD(m.createdAt)}`, run: () => { go('pl'); window.__PL_WORK?.open(m.id); } });
     for (const h of readLS('ktHistory', []).slice(0, 30)) out.push({ g: '키워드 도구', t: (h.q?.hints || []).join(', ') || '시즌 · 사이트 조회', sub: `${(h.n || 0).toLocaleString('ko-KR')}개 · ${fmtD(h.at)}`, run: () => window.__KT_OPEN?.(h.q?.hints || []) });
     return out;
   }
@@ -147,7 +142,7 @@
     if (!w) all = all.filter((it) => ['메뉴', '관심 키워드', '최근 분석'].includes(it.g)).map((it) => ({ ...it })).filter((it, i, a) => it.g !== '최근 분석' || a.slice(0, i).filter((x) => x.g === '최근 분석').length < 6);
     const acts = raw ? [{ g: '바로 하기', t: `'${raw}' 키워드 분석`, sub: 'Enter', run: () => analyze(raw.replace(/\s+/g, '')), s: 1000 }, { g: '바로 하기', t: `'${raw}' 키워드 도구에서 연관 키워드 보기`, sub: 'Ctrl+Enter', run: () => window.__KT_OPEN?.(raw.split(/[,\s]+/).filter(Boolean)), s: 999, kt: true }] : [];
     // 그룹 순서 유지 + 그룹마다 점수순, 그룹당 최대 6개
-    const order = ['바로 하기', '메뉴', '관심 키워드', '최근 분석', 'AI 키워드 생성기', '대량 분석', '파워링크 분석', '키워드 도구'];
+    const order = ['바로 하기', '메뉴', '관심 키워드', '최근 분석', 'AI 키워드 생성기', '대량 분석', '키워드 도구'];
     const groups = order.map((g) => [g, [...acts, ...all].filter((it) => it.g === g).sort((a, b) => b.s - a.s).slice(0, g === '메뉴' && !w ? 10 : 6)]).filter(([, l]) => l.length);
     shown = groups.flatMap(([, l]) => l);
     if (sel >= shown.length) sel = Math.max(0, shown.length - 1);
@@ -193,7 +188,6 @@
     const A = window.__AI?.AI;
     const cards = [];
     for (const s of (A?.sessions || []).slice(0, 2)) cards.push(card(s.name || 'AI 탭', `키워드 ${(s.items || []).length}개`, fmtD(s.updatedAt), 'AI 키워드 생성기', () => { go('ai'); window.__AI.openTab(s); }));
-    for (const m of remote.pl.filter((x) => !x.parentId).slice(0, 2)) cards.push(card(m.name, `${m.status === 'running' ? '분석 중 · ' : ''}${m.done}/${m.total}개`, fmtD(m.createdAt), '파워링크 분석', () => { go('pl'); window.__PL_WORK?.open(m.id); }));
     for (const m of remote.bulk.slice(0, 2)) cards.push(card(m.name, `키워드 ${(m.count || 0).toLocaleString('ko-KR')}개`, fmtD(m.updatedAt), '대량 분석', () => { go('bulk'); window.__BULK?.openSession(m.id); }));
     for (const h of readLS('ktHistory', []).slice(0, 2)) cards.push(card((h.q?.hints || []).join(', ') || '시즌 조회', `연관 키워드 ${(h.n || 0).toLocaleString('ko-KR')}개`, fmtD(h.at), '키워드 도구', () => window.__KT_OPEN?.(h.q?.hints || [])));
     home.innerHTML = `

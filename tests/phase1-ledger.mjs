@@ -370,7 +370,7 @@ test('화면 연결: 메뉴 2개(지연 로드)·서버 라우트·재시작 보
   assert.match(layout, /fdup: \(\) => window\.__FDUP \? undefined : loadScript\('final-dedup\.js'\)/);
   assert.match(layout, /ledger: \(\) => window\.__LEDGER \? undefined : loadScript\('final-dedup\.js'\)\.then\(\(\) => loadScript\('ledger\.js'\)\)/);
   assert.match(layout, /isOn\('ledgerView'\) \? 'ledger' : isOn\('fdupView'\) \? 'fdup'/);
-  for (const old of ['analyze', 'kt', 'ai', 'dup', 'bulk', 'pl', 'plt', 'bid', 'terms', 'copy', 'mock']) assert.match(layout, new RegExp(`\\['${old}', '`), `기존 메뉴 ${old} 유지`);
+  for (const old of ['analyze', 'kt', 'ai', 'dup', 'bulk', 'bid', 'terms', 'copy', 'mock']) assert.match(layout, new RegExp(`\\['${old}', '`), `기존 메뉴 ${old} 유지`);
   assert.ok(!/<script\s+src="(final-dedup|ledger)\.js"/.test(html), '처음 화면에서는 읽지 않음');
   assert.match(server, /if \(LEDGER_ROUTES\.includes\(u\.pathname\)\) return await LEDGER\.handle\(req, res, u, send, readBody\);/);
   assert.match(server, /LEDGER\.job\?\.running && u\.searchParams\.get\('force'\) !== '1'/);

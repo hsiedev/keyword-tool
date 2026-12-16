@@ -703,56 +703,12 @@ await test('브리프 생성: 씨앗마다 키워드 도구 조회 후 번갈아
   await sse('/api/ai/generate-stream', { topic: '카드 발급', pos: ['캐시백'], neg: ['해지', '고객센터'], count: 10 });
   ok(globalThis.__lastPrompt.includes('[포함할 것 · Positive]') && globalThis.__lastPrompt.includes('- 캐시백') && globalThis.__lastPrompt.includes('[제외할 것 · Negative]') && globalThis.__lastPrompt.includes('- 고객센터'), 'Positive/Negative 블록');
 });
-// ---------------------------------------------------------------- 파워링크 분석기: 광고 순서 읽기 · 내 광고 찾기 · 그림 넣은 엑셀
-{
-  const PLM = await import(pathToFileURL(path.join(TMP, 'powerlink-core.mjs')).href);
-  const p = (rank, url, id = 'nad-a001-01-0000' + rank) => `<li><a data-nlog-params='{"gdid":"${id}","ad_id":"${id}","cr_rank_legacy":"${rank}","display_url":"${url}"}'>x</a><a data-nlog-params="{&quot;ad_id&quot;:&quot;${id}&quot;,&quot;cr_rank_legacy&quot;:&quot;${rank}&quot;,&quot;display_url&quot;:&quot;${url}&quot;}">y</a></li>`;
-  const html = p(1, 'http://direct.samsungfire.com') + p(2, 'https://www.carrotins.com/long-term/driver') + p(3, 'http://www.hi.co.kr') + p(1, 'https://blog.naver.com/x', 'nad-a001-03-1') + p(4, 'http://direct.hi.co.kr');
-  await test('순위 추적: 키워드만 복사하고 실패를 알려 줌',async()=>{
-    const {runInNewContext}=await import('node:vm');
-    const src=fs.readFileSync(path.join(TMP,'public','pl-track.js'),'utf8');
-    const copy=src.slice(src.indexOf('  async function copyKeyword'),src.indexOf('  function bindRows'));
-    const got=[],messages=[];
-    const button={textContent:'검증&카드<특가>'};
-    const context={navigator:{clipboard:{writeText:async v=>got.push(v)}},toast:(...v)=>messages.push(v)};
-    const run=runInNewContext(copy+'\ncopyKeyword',context);
-    await run(button);eq(got,[button.textContent]);eq(messages[0][1],'ok');
-    context.navigator.clipboard.writeText=async()=>{throw Error('blocked');};
-    await run(button);eq(messages[1][1],'warn');
-  });
-  await test('파워링크: 광고 순서 읽기 (파워컨텐츠·중복 제외)', () => {
-    const ads = PLM.parseAds(html);
-    eq(ads.map((a) => a.rank + ':' + a.display), ['1:direct.samsungfire.com', '2:www.carrotins.com/long-term/driver', '3:www.hi.co.kr', '4:direct.hi.co.kr']);
-  });
-  await test('파워링크: 고유번호 없는 URL로 내 광고 찾기', () => {
-    const ads = PLM.parseAds(html);
-    const f = (u) => { const m = PLM.findMine(ads, [u]); return m ? m.rank + '/' + m.score : '-'; };
-    eq([f('https://www.carrotins.com/long-term/driver?NaPm=ct%3Dabc'), f('carrotins.com/car'), f('https://direct.hi.co.kr/a.do?x=1'), f('https://m.hi.co.kr'), f('https://samsungfire.com'), f('https://example.com')],
-      ['2/3', '2/2', '4/3', '3/3', '1/1', '-']);
-  });
-  await test('파워링크: 그림 넣은 엑셀 파일 구조', () => {
-    const jpg = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
-    const buf = PLM.buildXlsx([{ name: 'PC', rows: [['키워드', '순위'], ['운전자보험', 3]], images: [{ row: 1, col: 1, data: jpg, w: 100, h: 50 }], heights: { 1: 45 } }]);
-    const t = buf.toString('latin1');
-    ok(buf.readUInt32LE(0) === 0x04034b50, 'zip 시작');
-    for (const n of ['xl/drawings/drawing1.xml', 'xl/media/image1.jpeg', 'xl/worksheets/_rels/sheet1.xml.rels', '[Content_Types].xml']) ok(t.includes(n), n + ' 없음');
-  });
-}
-await test('파워링크 열 맞춤: 네이티브 팝업과 기존 브라우저 설정 키를 유지', async () => {
-  const source = await (await get('/pl.js')).text();
-  ok(source.includes('id="plColumns" aria-haspopup="dialog"'));
-  ok(/createElement\('dialog'\);\s*dialog\.id = 'plColumnsDialog'/.test(source));
-  ok(source.includes('dialog.showModal();'));
-  // 2026-11-27: 캡처 열을 빼면서 저장 이름이 v2로 바뀜
-  ok(source.includes("'plResultColumns.v2'") && !source.includes('plColumnsPanel'));
-});
-
 await test('새 작업 제목: 한국 시간 형식, 기존 제목 유지, 공통 입력', () => {
   const ctx = { window: {} };
   vm.runInNewContext(fs.readFileSync(path.join(TMP, 'public', 'work-title.js'), 'utf8'), ctx);
   const { field, apply, resolve, dateTitle, assign } = ctx.window.WorkTitle;
   // 입찰 조정은 파일을 그 자리에서 검증하며 이름 있는 프로젝트를 저장하지 않아요.
-  for (const [file, id] of [['pl','plName'],['bulk','bTitle'],['ai','aiTitle'],['copy','cpTitle'],['admock','mkTitle']]) {
+  for (const [file, id] of [['bulk','bTitle'],['ai','aiTitle'],['copy','cpTitle'],['admock','mkTitle']]) {
     ok(fs.readFileSync(path.join(TMP, 'public', file + '.js'), 'utf8').includes("WorkTitle.field('" + id + "')"));
     ok(field(id).includes('for="' + id + '"'));
   }
@@ -771,11 +727,15 @@ await test('새 작업 제목: 한국 시간 형식, 기존 제목 유지, 공�
   apply(draft,'다른 제목');eq(draft.name,'다른 제목');apply(draft,' ');eq(draft.name,'1202 11:49');
 });
 
-await test('순위 추적 제목: 비우면 날짜, 기존 이름과 직접 입력 보존', async()=>{
-  const {cleanTracker}=await import(pathToFileURL(path.join(TMP,'powerlink-track.mjs')).href);
-  const b={urls:['https://example.com/'],items:['테스트키워드']};
-  ok(/^\d{4} \d{2}:\d{2}$/.test(cleanTracker(b).name));
-  eq(cleanTracker(b,{name:'기존 추적'}).name,'기존 추적');eq(cleanTracker({...b,name:' 직접 지정 '}).name,'직접 지정');
+await test('삭제한 분석기: 화면 자산·API·설정 제거, 공용 광고 목업·URL 유지', async () => {
+  for (const route of ['/api/pl/jobs','/api/pl/track','/api/pl/track/raw','/api/pl/track/raw-file','/pl.js','/pl-track.js','/pl-creative.css','/track-average.js']) eq((await get(route)).status,404);
+  for (const route of ['/api/pl/start','/api/pl/track','/api/pl/track/save']) eq((await post(route,{})).status,404);
+  const html = await (await get('/')).text();
+  ok(!/pl-track\.js|pl-creative|pl\.js/.test(html), '삭제한 에셋을 불러오지 않음');
+  const prefs = await (await get('/api/settings')).json();
+  ok(!('powerlink' in (prefs.settings?.rules || prefs.rules)), '이전 규칙은 현재 설정에 없음');
+  for (const route of ['/pl-mock-registration.js','/api/ad-mock','/api/copy-projects','/api/url-book','/api/bulk-history']) eq((await get(route)).status,200);
+  ok(!fs.existsSync(path.join(TMP,'data','powerlink')), '삭제한 데이터 디렉터리를 다시 만들지 않음');
 });
 await test('입찰 RAW: 파워링크의 캠페인·그룹·키워드 읽기만 허용', async () => {
   const s = await get('/api/bid-raw/campaigns');

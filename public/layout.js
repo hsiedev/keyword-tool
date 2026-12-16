@@ -6,8 +6,6 @@
     ai: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/></svg>',
     dup: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg>',
     copy: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>',
-    pl: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="6" rx="1.5"/><path d="M7 7h6"/><path d="M3 14h10M3 18h7"/><circle cx="18" cy="17" r="3"/><path d="m20.2 19.2 1.8 1.8"/></svg>',
-    plt: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="m7 15 4-4 3 3 6-7"/><circle cx="20" cy="7" r="1.2" fill="currentColor"/></svg>',
     kt: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h9M4 12h6M4 18h5"/><circle cx="16.5" cy="15.5" r="3.5"/><path d="m19 18 2.5 2.5"/></svg>',
     terms: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 5h15M4 10h11M4 15h5m3 2 3 3 5-6"/></svg>',
     bid: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 19V5m-4 4 4-4 4 4m4-4v14m-4-4 4 4 4-4"/></svg>',
@@ -27,8 +25,6 @@
     ['dup', '키워드 중복 검사'],
     ['bulk', '대량 분석'],
     ['fdup', '최종 중복'],
-    ['pl', '파워링크 분석기'],
-    ['plt', '순위 추적'],
     ['bid', '키워드 입찰가 조정'],
     ['terms', '검색어 검토함'],
     ['ledger', '운영 원장'],
@@ -38,7 +34,7 @@
   const NAME = Object.fromEntries(VIEWS);
   // 사이드바 묶음 제목 (그 묶음의 첫 메뉴 위에) · 새 메뉴 표시
   const NAV_GROUP = { analyze: '키워드 찾기', bulk: '분석 · 운영', copy: '광고 만들기' };
-  const NAV_NEW = new Set(['kt', 'plt', 'terms', 'fdup', 'ledger']);
+  const NAV_NEW = new Set(['kt', 'terms', 'fdup', 'ledger']);
   // NAVER / Google 모드 (구글은 지금 '키워드 분석'만)
   const getMode = () => (localStorage.getItem('siteMode') === 'google' ? 'google' : 'naver');
   const isG = () => getMode() === 'google';
@@ -146,7 +142,7 @@
 
   // ---------------------------------------------------------------- 화면 전환
   const isOn = (id) => { const el = document.getElementById(id); return el && !el.classList.contains('hidden'); };
-  const current = () => (isG() ? 'analyze' : isOn('ktView') ? 'kt' : isOn('termsView') ? 'terms' : isOn('ledgerView') ? 'ledger' : isOn('fdupView') ? 'fdup' : isOn('bidView') ? 'bid' : isOn('copyView') ? 'copy' : isOn('mockView') ? 'mock' : isOn('plView') ? (localStorage.getItem('plTrack') === '1' ? 'plt' : 'pl') : isOn('aiView') ? 'ai' : isOn('dupView') ? 'dup' : isOn('bulkView') ? 'bulk' : 'analyze');
+  const current = () => (isG() ? 'analyze' : isOn('ktView') ? 'kt' : isOn('termsView') ? 'terms' : isOn('ledgerView') ? 'ledger' : isOn('fdupView') ? 'fdup' : isOn('bidView') ? 'bid' : isOn('copyView') ? 'copy' : isOn('mockView') ? 'mock' : isOn('aiView') ? 'ai' : isOn('dupView') ? 'dup' : isOn('bulkView') ? 'bulk' : 'analyze');
   // 메뉴(탭)마다 마지막 스크롤 위치: 새로고침해도 유지 (sessionStorage)
   let POS = {};
   try { POS = JSON.parse(sessionStorage.getItem('ktPos') || '{}') || {}; } catch {}
@@ -227,11 +223,8 @@
     }
     if (v !== 'copy') window.__hideCopy?.();
     if (v !== 'mock') window.__hideMock?.();
-    if (v !== 'pl' && v !== 'plt') window.__hidePl?.();
     if (v === 'copy') { observeView('copyView'); window.showCopy?.(true); }
     if (v === 'mock') { observeView('mockView'); window.showMock?.(true); }
-    if (v === 'pl') { window.__PL_EXIT_TRACK?.(); window.showPl?.(true); }
-    if (v === 'plt') { window.__PL_SET_TRACK?.(); window.showPl?.(true); } // 순위 추적: 파워링크 화면을 같이 씀
     if (v === 'bid') window.__BID?.show(true);
     if (v === 'terms') { observeView('termsView'); window.__TERMS?.show(); }
     if (v === 'ledger') { observeView('ledgerView'); window.__LEDGER?.show(); }
@@ -252,22 +245,21 @@
     return true;
   }
   const workLinks = new Map();
-  for (const [v,name] of [['bulk','대량 분석'],['ai','AI 키워드 생성기'],['pl','파워링크 분석기']]) {
+  for (const [v,name] of [['bulk','대량 분석'],['ai','AI 키워드 생성기']]) {
     const b = document.createElement('button'); b.type = 'button'; b.className = 'btn sm header-job'; b.hidden = true;
     const title = document.createElement('b'), info = document.createElement('span'); info.className = 'muted'; title.textContent = name;
     b.append(title, info); work.panel.append(b); workLinks.set(v, [b,info]);
-    b.onclick = () => { const job = v === 'pl' ? window.__PL_WORK?.read() : null; work.root.open = false; go(v); if (job?.id) window.__PL_WORK?.open(job.id); document.getElementById('topTitle')?.focus({ preventScroll: true }); };
+    b.onclick = () => { work.root.open = false; go(v); document.getElementById('topTitle')?.focus({ preventScroll: true }); };
   }
   const workText = id => document.getElementById(id)?.textContent?.trim() || '';
   function syncWork() {
-    const bulk = window.__BULK?.B, ai = window.__AI?.AI, pl = window.__PL_WORK?.read();
+    const bulk = window.__BULK?.B, ai = window.__AI?.AI;
     const resume = bulk?.info?.resume;
     const saved = bulk?.lastSavedCount ?? resume?.next ?? 0;
     const aiModel = document.querySelector('#aiProg:not(.hidden) .p-model')?.textContent?.trim();
     const states = {
       bulk: bulk?.busy ? [workText('bPhase') || '진행 중', '저장 ' + saved.toLocaleString('ko-KR') + '개'].join(' · ') : bulk?.vbusy ? '재검증 중' : resume ? '이어하기 가능 · 저장 ' + resume.next.toLocaleString('ko-KR') + '개' : '',
       ai: ai?.busy ? [ai.busy, aiModel].filter(Boolean).join(' · ') : '',
-      pl: pl ? ['분석 중', pl.note || pl.cur].filter(Boolean).join(' · ') : '',
     };
     for (const [v,[b,info]] of workLinks) {
       b.hidden = !states[v] || (!isG() && current() === v);
@@ -285,7 +277,7 @@
   // 각 화면의 내역 목록(AI 생성기·대량 분석)을 사이드바 안으로
   function adopt() {
     const slot = document.getElementById('asSlot');
-    ['aiSide', 'bSide', 'cSide', 'mSide', 'pSide', 'ktSide'].forEach((id) => { const el = document.getElementById(id); if (el && el.parentElement !== slot) slot.appendChild(el); });
+    ['aiSide', 'bSide', 'cSide', 'mSide', 'ktSide'].forEach((id) => { const el = document.getElementById(id); if (el && el.parentElement !== slot) slot.appendChild(el); });
   }
 
   // 키워드 분석: 최근 검색
@@ -305,17 +297,15 @@
   }
 
   function sync() {
-    if (isG() && ['aiView', 'dupView', 'bulkView', 'copyView', 'mockView', 'plView', 'bidView', 'ktView', 'termsView', 'ledgerView', 'fdupView'].some(isOn)) { localStorage.setItem('siteMode', 'naver'); applyMode(); return; }
+    if (isG() && ['aiView', 'dupView', 'bulkView', 'copyView', 'mockView', 'bidView', 'ktView', 'termsView', 'ledgerView', 'fdupView'].some(isOn)) { localStorage.setItem('siteMode', 'naver'); applyMode(); return; }
     adopt();
     const v = current();
     side.querySelectorAll('[data-view]').forEach((b) => b.classList.toggle('on', b.dataset.view === v));
     document.getElementById('topTitle').textContent = isG() ? 'Google 키워드 분석' : NAME[v];
     const show = (id, on) => document.getElementById(id)?.classList.toggle('hidden', !on);
-    show('aiSide', v === 'ai'); show('bSide', v === 'bulk'); show('cSide', v === 'copy'); show('mSide', v === 'mock'); show('pSide', v === 'pl'); show('ktSide', v === 'kt'); show('asRecent', v === 'analyze'); show('asNone', v === 'dup');
+    show('aiSide', v === 'ai'); show('bSide', v === 'bulk'); show('cSide', v === 'copy'); show('mSide', v === 'mock'); show('ktSide', v === 'kt'); show('asRecent', v === 'analyze'); show('asNone', v === 'dup');
     document.getElementById('asLabel').textContent = v === 'analyze' ? '최근 검색' : v === 'mock' ? '캠페인' : '내역';
-    document.getElementById('asLabel').classList.toggle('hidden', v === 'plt' || v === 'pl' || v === 'bid' || v === 'ledger' || v === 'fdup'); // 이 화면에는 사이드 내역이 없음
-    if (v === 'pl' && !document.getElementById('plTop')) window.__PL_TOP?.();
-    document.getElementById('plTop')?.classList.toggle('hidden', v !== 'pl' || isG());
+    document.getElementById('asLabel').classList.toggle('hidden', v === 'bid' || v === 'ledger' || v === 'fdup'); // 이 화면에는 사이드 내역이 없음
     // 설정 › 화면 › 숨길 버튼 → 사이드바에도 적용
     const hide = new Set((window.SETTINGS?.ui?.hideButtons) || []);
     side.querySelectorAll('[data-view]').forEach((b) => { const k = b.dataset.view; b.style.display = k !== 'analyze' && hide.has(k) && k !== v ? 'none' : ''; });
@@ -335,7 +325,7 @@
   document.body.appendChild(topBtn);
 
   const topSections = new Set();
-  const topIgnore = 'textarea,input,select,[contenteditable]:not([contenteditable="false"]),.app-side,.dropdown,.header-menu,.ctx,.ub-pop,dialog,[role="dialog"],[role="alertdialog"],[aria-modal="true"],.modal-bg,.rv-bg,.cfm-bg,.cmdk,.pl-img';
+  const topIgnore = 'textarea,input,select,[contenteditable]:not([contenteditable="false"]),.app-side,.dropdown,.header-menu,.ctx,.ub-pop,dialog,[role="dialog"],[role="alertdialog"],[aria-modal="true"],.modal-bg,.rv-bg,.cfm-bg,.cmdk';
   const topMotion = matchMedia('(prefers-reduced-motion: reduce)');
   function visibleTopSections() {
     const visible = [];
@@ -416,7 +406,6 @@
     modeMini.textContent = g ? 'G' : 'N';
     modeMini.title = g ? '지금 구글 모드 · 누르면 네이버로' : '지금 네이버 모드 · 누르면 구글로';
     if (g) {
-      window.__hideCopy?.(); window.__hideMock?.(); window.__hidePl?.(); window.__BID?.hide(); window.__KTV?.hide(); window.__TERMS?.hide(); window.__LEDGER?.hide(); window.__FDUP?.hide();
       if (isOn('aiView')) window.showAI?.(false);
       if (isOn('dupView')) window.showDup?.(false);
       if (isOn('bulkView')) window.showBulk?.(false);
@@ -432,7 +421,7 @@
     const el = document.getElementById(id);
     if (el) mo.observe(el, { attributes: true, attributeFilter: ['class'] });
   }
-  ['aiView', 'dupView', 'bulkView', 'plView', 'bidView', 'ktView', 'main', 'empty'].forEach(observeView);
+  ['aiView', 'dupView', 'bulkView', 'bidView', 'ktView', 'main', 'empty'].forEach(observeView);
   if (typeof window.applyUI === 'function') { const o = window.applyUI; window.applyUI = function () { const r = o.apply(this, arguments); sync(); return r; }; }
 
   // ---------------------------------------------------------------- 서버 상태 띠: 꺼짐 / 예전 버전 / 코드가 바뀜 → 다시 시작

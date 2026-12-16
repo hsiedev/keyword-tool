@@ -31,8 +31,6 @@ function tfetch(url, opt = {}, ms = 30000) {
     throw e;
   });
 }
-import { createPowerlink } from './powerlink-core.mjs';
-import { createTracker } from './powerlink-track.mjs';
 import { requireBrief, personaPlanRequest, planForGeneration, personaGenerateRequest, normalizePersonaItems, feedbackLines } from './ai-persona.mjs';
 import { mergePool, classifyRequest, normalizeClassified, GUIDED_INTENTS } from './ai-data.mjs';
 import { parsePowerlinks, copyGenerateRequest, cleanCopyItems, copyVerifyRequest, cleanVerifyItems, createStore, copyMeta, mockMeta } from './copy-core.mjs';
@@ -60,14 +58,14 @@ function logErr(where, e) {
   console.error('  ' + where + ': ' + (e?.message || e));
   logLine(where + ': ' + (e?.stack || e));
 }
-// 예상 못 한 오류가 나도 서버를 끄지 않음 (순위 추적 등이 멈추지 않게). 내용은 data\server.log에
+// 예상 못 한 오류가 나도 서버를 끄지 않음. 내용은 data\server.log에
 process.on('uncaughtException', (e) => logErr('예상 못 한 오류', e));
 process.on('unhandledRejection', (e) => logErr('처리 안 된 오류', e));
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const SOURCES_PATH = path.join(__dirname, 'data', 'existing-keywords.json');
 const SOURCES = createSourceCatalog(SOURCES_PATH);
 const SETTINGS_PATH = path.join(__dirname, 'data', 'settings.json');
-// 저장한 URL (파워링크 분석기 · 순위 추적 · 브리프 · 카피 · 목업 공통). data 폴더는 정한 파일만 GitHub에 올리므로 이 파일은 안 올라감
+// 저장한 URL (브리프, 카피, 목업 공통). data 폴더는 정한 파일만 GitHub에 올리므로 이 파일은 안 올라감
 const URLBOOK_PATH = path.join(__dirname, 'data', 'url-book.json');
 const readUrlBook = () => { try { const j = JSON.parse(fs.readFileSync(URLBOOK_PATH, 'utf8')); return Array.isArray(j.items) ? j.items : []; } catch { return []; } };
 function urlBookOp(b) {
@@ -149,11 +147,7 @@ if (config.claudeKey || config.openaiKey) {
   try { writeAtomic(CONFIG_PATH, JSON.stringify(config, null, 2)); } catch {}
 }
 const hasAd = () => !!(config.adApiKey && config.adSecret && config.adCustomerId);
-// 파워링크 분석기 (크롤링: 순위·캡처, 검색광고 API: 순위별 입찰가·예상 실적) — data\powerlink\ 에 저장
 const TRACK = createBidTracking(path.join(__dirname, 'data'));
-const PL = createPowerlink({ dataDir: path.join(__dirname, 'data'), adRequest: (...a) => adRequest(...a), hasAd: () => hasAd(), getRules: () => SETTINGS.rules.powerlink });
-// 파워링크 순위 추적 (켜 두면 서버가 계속 순위 확인, 서버를 다시 켜도 이어감) — data\powerlink\track\
-const TRK = createTracker({ root: path.join(__dirname, 'data', 'powerlink'), rankOnce: PL.rankOnce, limiter: PL.limiter, adRequest: (...a) => adRequest(...a), hasAd: () => hasAd() });
 const hasOpen = () => !!(config.clientId && config.clientSecret);
 
 // ---------------------------------------------------------------- 캐시 (디스크에도 저장)
@@ -1786,7 +1780,7 @@ function guard(req, u) {
 }
 
 // ---------------------------------------------------------------- 버전: 서버 코드가 바뀌었는지 (다시 시작 필요 여부)
-const SERVER_FILES = ['server.mjs', 'search-trend.mjs', 'search-trend-query.mjs', 'source-catalog.mjs', 'local-backup.mjs', 'ad-guard.mjs', 'powerlink-search-guard.mjs', 'powerlink-track.mjs', 'powerlink-track-raw.mjs', 'public/pl-creative-rules.js', 'public/kw-key.js', 'public/naver-export.js', 'track-report.mjs', 'bid-tracking.mjs', 'bid-diagnosis.mjs', 'bid-raw.mjs', 'bid-review.mjs', 'ledger.mjs', 'public/bid-track-rules.js', 'ai-cli.mjs', 'github-sync.mjs', 'sections.mjs', 'settings-defaults.mjs', 'copy-core.mjs', 'public/copy-spec.js', 'google-core.mjs', 'powerlink-core.mjs', 'powerlink-compare.mjs', 'public/pl-columns.js', 'public/work-title.js', 'ai-persona.mjs', 'ai-data.mjs', 'public/ai-brief.js'];
+const SERVER_FILES = ['server.mjs', 'search-trend.mjs', 'search-trend-query.mjs', 'source-catalog.mjs', 'local-backup.mjs', 'ad-guard.mjs', 'public/kw-key.js', 'public/naver-export.js', 'bid-tracking.mjs', 'bid-diagnosis.mjs', 'bid-raw.mjs', 'bid-review.mjs', 'ledger.mjs', 'public/bid-track-rules.js', 'ai-cli.mjs', 'github-sync.mjs', 'sections.mjs', 'settings-defaults.mjs', 'copy-core.mjs', 'public/copy-spec.js', 'google-core.mjs', 'powerlink-core.mjs', 'powerlink-compare.mjs', 'public/pl-columns.js', 'public/work-title.js', 'ai-persona.mjs', 'ai-data.mjs', 'public/ai-brief.js'];
 const codeHash = () => {
   const h = crypto.createHash('sha1');
   for (const f of SERVER_FILES) { try { h.update(fs.readFileSync(path.join(__dirname, f))); } catch {} }
@@ -1808,12 +1802,10 @@ const server = http.createServer(async (req, res) => {
     if (u.pathname === BACKUP_ROUTE) return await LOCAL_BACKUP(req,res,u,readBody,send);
     if (u.pathname === '/api/version') {
       const now = codeHash();
-      return send(res, 200, { boot: BOOT_HASH, now, stale: now !== BOOT_HASH, startedAt: STARTED_AT, working:streamingWork>0 || PL.isRunning() || TRK.isWorking() || !!LEDGER.job?.running, canRestart: process.env.KT_LOOP === '1', node: process.version });
+      return send(res, 200, { boot: BOOT_HASH, now, stale: now !== BOOT_HASH, startedAt: STARTED_AT, working:streamingWork>0 || !!LEDGER.job?.running, canRestart: process.env.KT_LOOP === '1', node: process.version });
     }
     if (u.pathname === '/api/restart' && req.method === 'POST') {
       if (streamingWork && u.searchParams.get('force') !== '1') return send(res, 200, {ok:false,error:'진행 중인 작업이 있어 다시 시작하지 않았어요. 작업이 끝난 뒤 다시 시작해 주세요.'});
-      if (PL.isRunning() && u.searchParams.get('force') !== '1') return send(res, 200, { ok: false, error: '파워링크 분석이 진행 중이라 다시 시작하지 않았어요. 끝나거나 [중지]한 뒤에 다시 시작하세요 (중지해도 [이어서 하기]로 이어갈 수 있어요)' });
-      if (TRK.isWorking() && u.searchParams.get('force') !== '1') return send(res, 200, { ok: false, error: '순위 또는 평균 입찰가를 확인 중이에요. 완료한 뒤 다시 시작해 주세요.' });
       if (LEDGER.job?.running && u.searchParams.get('force') !== '1') return send(res, 200, { ok: false, error: '운영 원장 스냅샷을 받는 중이에요. 끝나거나 [중지]한 뒤 다시 시작해 주세요.' });
       if (process.env.KT_LOOP !== '1') return send(res, 200, { ok: false, error: '이번에는 start.bat 창을 닫고 다시 실행해 주세요. 그다음부터는 이 버튼으로 다시 시작돼요.' });
       send(res, 200, { ok: true });
@@ -1830,8 +1822,6 @@ const server = http.createServer(async (req, res) => {
       streamingWork++;
       try { return await BID_REVIEW(req,res,send); } finally { streamingWork--; }
     }
-    if (u.pathname === '/api/pl/track' || u.pathname.startsWith('/api/pl/track/')) return TRK.handle(req, res, u, readBody, send);
-    if (u.pathname.startsWith('/api/pl/')) return PL.handle(req, res, u, readBody, send);
     if (u.pathname === '/api/suggest') {
       const kw = String(u.searchParams.get('keyword') || '').trim().slice(0, 60);
       if (!kw) return send(res, 400, { error: '키워드를 넣어주세요' });

@@ -324,7 +324,7 @@
   function showKt(on) {
     const v = $('#ktView'); if (!v) return;
     if (on) {
-      $('#aiView')?.classList.add('hidden'); window.__hideDup?.(); window.__hideBulk?.(); window.__hideCopy?.(); window.__hideMock?.(); window.__hidePl?.(); window.__BID?.hide();
+      $('#aiView')?.classList.add('hidden'); window.__hideDup?.(); window.__hideBulk?.(); window.__hideCopy?.(); window.__hideMock?.(); window.__BID?.hide();
       $('#main').classList.add('hidden'); $('#banners')?.classList.add('hidden'); $('#tabs')?.classList.add('hidden');
       history.replaceState(null, '', location.pathname + location.search + '#kt');
     }

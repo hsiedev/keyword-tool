@@ -10,9 +10,7 @@ import KwKey from '../public/kw-key.js';
 import NaverExport from '../public/naver-export.js';
 import SessionMerge from '../public/session-merge.js';
 import BidRules from '../public/bid-rules.js';
-import Creative from '../public/pl-creative-rules.js';
 import { mapPositionBids } from '../bid-review.mjs';
-import { matchScore, findMine } from '../powerlink-core.mjs';
 import { createSourceCatalog } from '../source-catalog.mjs';
 import { DEFAULT_SETTINGS } from '../settings-defaults.mjs';
 
@@ -49,9 +47,7 @@ await test('T0-1 K2: 무시 기호·동의어는 설정을 따르고 K1과 분�
   assert.notEqual(caseKeep('KB'), caseKeep('kb'));
   assert.equal(KwKey.makeK2({})('운전자 보험!'), '운전자보험'); // 기본 무시 기호
 });
-await test('T0-1 기존 저장 키와 호환: 소재 규칙(대문자)·입찰 규칙(소문자)', () => {
-  assert.equal(Creative.key(' kb 손해보험 '), 'KB손해보험');
-  assert.equal(Creative.key({}), ''); // 문자·숫자가 아니면 빈 키 (예전과 같음)
+await test('T0-1 기존 저장 키와 호환: 대문자 키와 입찰 규칙', () => {
   assert.equal(BidRules.keywordKey('KB 손해보험'.normalize('NFD')), 'kb손해보험');
 });
 
@@ -107,24 +103,10 @@ await test('T0-3 키워드를 하나만 요청했을 때만 키워드 없는 응
   assert.deepEqual([...mapPositionBids(['a', 'a'], null).keys()], ['a']);
 });
 await test('T0-3 서버 대량·단건 조회가 순번 대체 없이 공용 연결을 사용', () => {
-  const s = read('server.mjs'), p = read('powerlink-core.mjs');
-  assert.ok(!/items\[idx\]\?\.key/.test(s) && !/items\[idx\]\?\.key/.test(p), '순번으로 키워드를 고르는 코드가 남아 있음');
+  const s = read('server.mjs');
+  assert.ok(!/items\[idx\]\?\.key/.test(s), '순번으로 키워드를 고르는 코드가 남아 있음');
   assert.ok(/mapPositionBids\(chunk, j\.estimate\)/.test(s) && /mapPositionBids\(\[key\], j\.estimate\)/.test(s));
-  assert.ok(/mapPositionBids\(chunk, r\.estimate, \{ maxPosition: N \}\)/.test(p) && /mapPositionBids\(\[key\], r\.estimate, \{ maxPosition: N \}\)/.test(p));
   assert.ok(/if \(res\[k\]\.pc\.length \|\| res\[k\]\.mobile\.length\) cache\['bid:' \+ k\]/.test(s), '빈 응답을 캐시하면 안 됨');
-});
-
-// ---------------------------------------------------------------- T0-4 URL 경로 경계 (R01)
-await test('T0-4 경로는 / 경계에서만 앞부분 일치', () => {
-  assert.equal(matchScore('example.com/product2026', 'https://example.com/product'), 2);
-  assert.equal(matchScore('example.com/product', 'https://www.example.com/product/'), 3);
-  assert.equal(matchScore('example.com/product/detail', 'example.com/product'), 3);
-  assert.equal(matchScore('example.com/product', 'example.com/product/detail?x=1'), 3);
-  assert.equal(matchScore('m.example.com', 'example.com/anything'), 3);
-  assert.equal(matchScore('shop.example.com/a', 'example.com/a'), 1);
-  assert.equal(matchScore('other.com', 'example.com'), 0);
-  const ads = [{ rank: 1, display: 'example.com/product2026' }, { rank: 2, display: 'example.com/product/a' }];
-  assert.deepEqual(findMine(ads, ['example.com/product']), { rank: 2, display: 'example.com/product/a', score: 3 });
 });
 
 // ---------------------------------------------------------------- T0-5 두 창 저장 병합 (A01)
@@ -253,7 +235,7 @@ await test('공용 스크립트가 쓰는 화면보다 먼저 로드됨', () => 
   const at = (f) => html.indexOf(`<script src="${f}"></script>`);
   for (const f of ['kw-key.js', 'naver-export.js', 'session-merge.js']) assert.ok(at(f) > 0, f + ' 없음');
   assert.ok(at('kw-key.js') < at('naver-export.js') && at('naver-export.js') < at('session-merge.js'));
-  for (const f of ['ai.js', 'dedup.js', 'bulk.js', 'pl-creative-rules.js', 'pl-track.js', 'bid-rules.js', 'kt.js']) assert.ok(at('session-merge.js') < at(f), f + '보다 늦게 로드됨');
+  for (const f of ['ai.js', 'dedup.js', 'bulk.js', 'bid-rules.js', 'kt.js']) assert.ok(at('session-merge.js') < at(f), f + '보다 늦게 로드됨');
 });
 
 console.log(`\nPhase 0: ${passed}개 통과${failed.length ? `, ${failed.length}개 실패` : ''}`);

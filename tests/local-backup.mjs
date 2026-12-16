@@ -42,6 +42,14 @@ try {
 
   const target = fixture('target',{ settings:{ ui:{brand:'현재 브랜드'}, customLegacy:{ keep:true } }, sources:{ unowned:'keep',sources:[fixtureSource('s-hit','현재키워드'),fixtureSource('s-same','그대로')] } });
   const originalSettings = fs.readFileSync(target.settingsPath), originalSources = fs.readFileSync(target.sourcesPath);
+  assert.equal('powerlink' in backup.settings.rules,false);
+  const legacy = withChecksum({ ...backup, settings:{...backup.settings,rules:{...backup.settings.rules,powerlink:{runs:2,gapMs:1200}}} });
+  const legacyTarget = fixture('legacy');
+  const legacyPlan = await legacyTarget.api({action:'preview',backup:legacy});
+  assert.equal(legacyPlan.status,200);
+  assert.ok(!legacyPlan.data.summary.settings.add.some(k=>k.startsWith('rules.powerlink.')));
+  assert.equal((await legacyTarget.api({action:'apply',backup:legacy,previewToken:legacyPlan.data.previewToken})).status,200);
+  assert.equal('powerlink' in JSON.parse(fs.readFileSync(legacyTarget.settingsPath,'utf8')).rules,false);
   const preview = await target.api({ action:'preview',backup });
   assert.equal(preview.status,200,j(preview.data));
   assert.deepEqual(preview.data.summary,{ settings:{add:['ui.accent','rules.dedup.order'],conflicts:['ui.brand']}, sources:{ add:['s-new'],same:['s-same'],conflicts:['s-hit'] }, serverBlocked:false });

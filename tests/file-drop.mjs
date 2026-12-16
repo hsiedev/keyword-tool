@@ -69,7 +69,7 @@ test('행·열 순서의 텍스트 드래그는 손대지 않고, 파일이 칸 
 test('앱은 공통 드롭을 한 번만 불러오며 파일 입력을 다루는 화면은 전용 영역을 표시',()=>{
   const code=f=>fs.readFileSync(new URL('../public/'+f,import.meta.url),'utf8');
   const html=code('index.html'); assert.equal((html.match(/src="file-drop\.js"/g)||[]).length,1);
-  const surfaces={ 'admock.js':1,'ai.js':1,'bid.js':2,'bulk.js':1,'dedup.js':1,'google.js':2,'local-backup.js':1,'pl-creative-ui.js':1,'pl-track.js':1,'pl.js':3,'search-review.js':1,'settings.js':1,'track-average.js':2 };
+  const surfaces={ 'admock.js':1,'ai.js':1,'bid.js':2,'bulk.js':1,'dedup.js':1,'google.js':2,'local-backup.js':1,'search-review.js':1,'settings.js':1 };
   for(const [f,n] of Object.entries(surfaces)){
     const s=code(f), pickers=s.match(/type\s*[:=]\s*['"]file['"]/g)||[];
     assert.equal(pickers.length,n,f+' pickers');
