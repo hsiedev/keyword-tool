@@ -727,15 +727,15 @@ await test('새 작업 제목: 한국 시간 형식, 기존 제목 유지, 공�
   apply(draft,'다른 제목');eq(draft.name,'다른 제목');apply(draft,' ');eq(draft.name,'1202 11:49');
 });
 
-await test('삭제한 분석기: 화면 자산·API·설정 제거, 공용 광고 목업·URL 유지', async () => {
-  for (const route of ['/api/pl/jobs','/api/pl/track','/api/pl/track/raw','/api/pl/track/raw-file','/pl.js','/pl-track.js','/pl-creative.css','/track-average.js']) eq((await get(route)).status,404);
-  for (const route of ['/api/pl/start','/api/pl/track','/api/pl/track/save']) eq((await post(route,{})).status,404);
+await test('분석기는 404, 순위 추적과 공용 광고 목업·URL만 유지', async () => {
+  for (const route of ['/api/pl/jobs','/api/pl/report','/api/pl/xlsx','/pl.js']) eq((await get(route)).status,404);
+  for (const route of ['/api/pl/start','/api/pl/rerun','/api/pl/compare']) eq((await post(route,{})).status,404);
   const html = await (await get('/')).text();
-  ok(!/pl-track\.js|pl-creative|pl\.js/.test(html), '삭제한 에셋을 불러오지 않음');
+  ok(!/src="pl\.js"/.test(html) && html.includes('rank-track-view.js'), '삭제한 에셋을 불러오지 않음');
   const prefs = await (await get('/api/settings')).json();
   ok(!('powerlink' in (prefs.settings?.rules || prefs.rules)), '이전 규칙은 현재 설정에 없음');
-  for (const route of ['/pl-mock-registration.js','/api/ad-mock','/api/copy-projects','/api/url-book','/api/bulk-history']) eq((await get(route)).status,200);
-  ok(!fs.existsSync(path.join(TMP,'data','powerlink')), '삭제한 데이터 디렉터리를 다시 만들지 않음');
+  for (const route of ['/api/pl/track','/api/pl/search-guard','/pl-track.js','/pl-mock-registration.js','/api/ad-mock','/api/copy-projects','/api/url-book','/api/bulk-history']) eq((await get(route)).status,200);
+  ok(fs.readdirSync(path.join(TMP,'data','powerlink')).every(f=>f==='track'||f==='search-guard.json'), '순위 기록 외 분석 작업 폴더 없음');
 });
 await test('입찰 RAW: 파워링크의 캠페인·그룹·키워드 읽기만 허용', async () => {
   const s = await get('/api/bid-raw/campaigns');

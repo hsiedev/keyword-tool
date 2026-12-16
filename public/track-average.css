@@ -1,0 +1,115 @@
+/* 공식 평균 노출순위 전용. 앱 공통 색상을 쓰되 다른 화면의 스타일은 바꾸지 않음. */
+#pltaDialog {
+  box-sizing: border-box;
+  position: fixed;
+  inset: 0;
+  width: min(960px, calc(100% - 24px));
+  max-width: none;
+  max-height: calc(100vh - 24px);
+  max-height: calc(100dvh - 24px);
+  margin: auto;
+  padding: 0;
+  overflow: hidden;
+  color: var(--foreground, #171717);
+  background: var(--card, #fff);
+  border: 1px solid var(--border, #ddd);
+  border-radius: var(--radius, 12px);
+  box-shadow: var(--shadow-lg, 0 16px 48px #0003);
+  font: inherit;
+}
+#pltaDialog[open] { display: flex; flex-direction: column; }
+#pltaDialog::backdrop { background: var(--overlay, #0007); }
+#pltaDialog [hidden] { display: none !important; }
+#pltaDialog :where(h2, h3, p) { margin: 0; }
+#pltaDialog :where(button, input, select):focus-visible, #pltaDialog [tabindex="0"]:focus-visible {
+  outline: 2px solid var(--info-fg, #1d4ed8);
+  outline-offset: 2px;
+}
+#pltaDialog .plta-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 22px;
+  border-bottom: 1px solid var(--border, #ddd);
+}
+#pltaDialog .plta-eyebrow { color: var(--info-fg, #1d4ed8); font-size: 12px; font-weight: 700; }
+#pltaDialog h2 { font-size: 22px; line-height: 1.35; letter-spacing: -.02em; }
+#pltaDialog h3 { font-size: 15px; margin-bottom: 7px; }
+#pltaDialog .plta-body { min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 16px 22px 18px; }
+#pltaDialog .plta-note {
+  padding: 10px 12px;
+  border: 1px solid var(--border, #ddd);
+  border-radius: 8px;
+  background: var(--info-bg, #eef3ff);
+  color: var(--foreground, #171717);
+}
+#pltaDialog .plta-step { margin-top: 16px; padding: 13px 14px; border: 1px solid var(--border, #ddd); border-radius: 9px; }
+#pltaDialog .plta-grid { display: grid; gap: 8px 12px; }
+#pltaDialog .plta-import { grid-template-columns: minmax(155px, 1fr) minmax(0, 1.5fr) max-content; align-items: end; }
+#pltaDialog .plta-master { grid-template-columns: minmax(0, 1fr) max-content; }
+#pltaDialog .plta-scope { grid-template-columns: repeat(3, minmax(0, 1fr)); margin-top: 9px; }
+#pltaDialog label { display: grid; gap: 3px; min-width: 0; font-size: 12px; font-weight: 650; }
+#pltaDialog :where(select, input[type="file"], .plta-btn) {
+  min-height: 36px;
+  padding: 5px 8px;
+  border: 1px solid var(--border, #ddd);
+  border-radius: 7px;
+  background: var(--background, #fff);
+  color: var(--foreground, #171717);
+  font: inherit;
+  font-size: 13px;
+}
+#pltaDialog :where(select, input[type="file"]) { min-width: 0; width: 100%; }
+#pltaDialog select { text-overflow: ellipsis; }
+#pltaDialog input[type="file"] { max-width: 100%; }
+#pltaDialog input::file-selector-button {
+  padding: 3px 8px;
+  margin-inline-end: 7px;
+  border: 0;
+  border-radius: 4px;
+  background: var(--muted, #f5f5f5);
+  color: var(--foreground, #171717);
+  font: inherit;
+}
+#pltaDialog .plta-btn { white-space: nowrap; }
+#pltaDialog .plta-btn:hover:not(:disabled) { background: var(--muted, #f5f5f5); }
+#pltaDialog :disabled { opacity: .55; cursor: not-allowed; }
+#pltaDialog .plta-hint { margin-top: 6px; color: var(--muted-fg, #666); font-size: 12px; }
+#pltaDialog .plta-status:not(:empty), #pltaDialog .plta-error:not(:empty) { margin-top: 8px; font-size: 13px; overflow-wrap: anywhere; }
+#pltaDialog .plta-error:not(:empty) { padding: 6px 8px; color: var(--bad-fg, #b91c1c); background: var(--bad-bg, #fff1f1); border-radius: 6px; }
+#pltaDialog #pltaQuality ul { margin: 3px 0 0; padding-inline-start: 19px; }
+#pltaDialog details { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--border, #ddd); }
+#pltaDialog details > summary { width: fit-content; font-weight: 650; font-size: 13px; cursor: pointer; }
+#pltaDialog details .plta-master { margin-top: 7px; }
+#pltaDialog .plta-context {
+  padding: 7px 9px;
+  border-radius: 6px;
+  background: var(--muted, #f5f5f5);
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  unicode-bidi: plaintext;
+}
+#pltaDialog .plta-table-wrap { overflow: auto; margin-top: 10px; border: 1px solid var(--border, #ddd); border-radius: 6px; }
+#pltaDialog table { width: 100%; min-width: 460px; border-collapse: collapse; font-size: 13px; }
+#pltaDialog :where(th, td) { padding: 6px 9px; border-bottom: 1px solid var(--border, #ddd); text-align: right; vertical-align: top; }
+#pltaDialog :where(th, td):first-child { text-align: left; width: 40%; }
+#pltaDialog thead th { background: var(--muted, #f5f5f5); white-space: nowrap; }
+#pltaDialog tbody tr:last-child > * { border-bottom: 0; }
+#pltaDialog .plta-id { display: block; white-space: normal; overflow-wrap: anywhere; font: 12px/1.5 ui-monospace, Consolas, monospace; }
+#pltaDialog .plta-name { display: block; overflow-wrap: anywhere; white-space: pre-wrap; }
+#pltaDialog .plta-name + .plta-id, #pltaDialog .plta-unavailable { color: var(--muted-fg, #666); }
+#pltaDialog .plta-rank { font-weight: 700; }
+#pltaDialog .plta-pages { margin-top: 8px; display: flex; justify-content: flex-end; align-items: center; gap: 10px; font-size: 12px; }
+#pltaDialog .plta-source { margin-top: 12px; }
+@media (max-width: 620px) {
+  #pltaDialog .plta-head, #pltaDialog .plta-body { padding-inline: 12px; }
+  #pltaDialog .plta-step { padding-inline: 10px; }
+  #pltaDialog .plta-import { grid-template-columns: minmax(0, 1fr); }
+  #pltaDialog .plta-import .plta-btn { justify-self: start; }
+  #pltaDialog .plta-scope { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 360px) {
+  #pltaDialog .plta-scope { grid-template-columns: minmax(0, 1fr); }
+}

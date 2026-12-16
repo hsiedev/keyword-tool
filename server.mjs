@@ -1,5 +1,7 @@
 import { createTrendQuery } from './search-trend-query.mjs';
 import { createBidDiagnosis } from './bid-diagnosis.mjs';
+import { createRankLookup } from './powerlink-rank.mjs';
+import { createTracker } from './powerlink-track.mjs';
 import { createBidTracking } from './bid-tracking.mjs';
 import { createBidRaw } from './bid-raw.mjs';
 import { BID_REVIEW_ROUTE, createBidReview, createBidAccountBinding, mapPositionBids } from './bid-review.mjs';
@@ -148,6 +150,9 @@ if (config.claudeKey || config.openaiKey) {
 }
 const hasAd = () => !!(config.adApiKey && config.adSecret && config.adCustomerId);
 const TRACK = createBidTracking(path.join(__dirname, 'data'));
+const RANK_ROOT = path.join(__dirname, 'data', 'powerlink');
+const RANK = createRankLookup({ root: RANK_ROOT });
+const TRK = createTracker({ root: RANK_ROOT, rankOnce: RANK.rankOnce, limiter: RANK.limiter, adRequest: (...a) => adRequest(...a), hasAd: () => hasAd() });
 const hasOpen = () => !!(config.clientId && config.clientSecret);
 
 // ---------------------------------------------------------------- 캐시 (디스크에도 저장)
@@ -1780,7 +1785,7 @@ function guard(req, u) {
 }
 
 // ---------------------------------------------------------------- 버전: 서버 코드가 바뀌었는지 (다시 시작 필요 여부)
-const SERVER_FILES = ['server.mjs', 'search-trend.mjs', 'search-trend-query.mjs', 'source-catalog.mjs', 'local-backup.mjs', 'ad-guard.mjs', 'public/kw-key.js', 'public/naver-export.js', 'bid-tracking.mjs', 'bid-diagnosis.mjs', 'bid-raw.mjs', 'bid-review.mjs', 'ledger.mjs', 'public/bid-track-rules.js', 'ai-cli.mjs', 'github-sync.mjs', 'sections.mjs', 'settings-defaults.mjs', 'copy-core.mjs', 'public/copy-spec.js', 'google-core.mjs', 'powerlink-core.mjs', 'powerlink-compare.mjs', 'public/pl-columns.js', 'public/work-title.js', 'ai-persona.mjs', 'ai-data.mjs', 'public/ai-brief.js'];
+const SERVER_FILES = ['server.mjs', 'powerlink-rank.mjs', 'powerlink-search-guard.mjs', 'powerlink-track.mjs', 'powerlink-track-raw.mjs', 'public/pl-creative-rules.js', 'rank-xlsx.mjs', 'track-report.mjs', 'search-trend.mjs', 'search-trend-query.mjs', 'source-catalog.mjs', 'local-backup.mjs', 'ad-guard.mjs', 'public/kw-key.js', 'public/naver-export.js', 'bid-tracking.mjs', 'bid-diagnosis.mjs', 'bid-raw.mjs', 'bid-review.mjs', 'ledger.mjs', 'public/bid-track-rules.js', 'ai-cli.mjs', 'github-sync.mjs', 'sections.mjs', 'settings-defaults.mjs', 'copy-core.mjs', 'public/copy-spec.js', 'google-core.mjs', 'powerlink-core.mjs', 'powerlink-compare.mjs', 'public/pl-columns.js', 'public/work-title.js', 'ai-persona.mjs', 'ai-data.mjs', 'public/ai-brief.js'];
 const codeHash = () => {
   const h = crypto.createHash('sha1');
   for (const f of SERVER_FILES) { try { h.update(fs.readFileSync(path.join(__dirname, f))); } catch {} }
@@ -1802,10 +1807,11 @@ const server = http.createServer(async (req, res) => {
     if (u.pathname === BACKUP_ROUTE) return await LOCAL_BACKUP(req,res,u,readBody,send);
     if (u.pathname === '/api/version') {
       const now = codeHash();
-      return send(res, 200, { boot: BOOT_HASH, now, stale: now !== BOOT_HASH, startedAt: STARTED_AT, working:streamingWork>0 || !!LEDGER.job?.running, canRestart: process.env.KT_LOOP === '1', node: process.version });
+      return send(res, 200, { boot: BOOT_HASH, now, stale: now !== BOOT_HASH, startedAt: STARTED_AT, working:streamingWork>0 || TRK.isWorking() || !!LEDGER.job?.running, canRestart: process.env.KT_LOOP === '1', node: process.version });
     }
     if (u.pathname === '/api/restart' && req.method === 'POST') {
       if (streamingWork && u.searchParams.get('force') !== '1') return send(res, 200, {ok:false,error:'진행 중인 작업이 있어 다시 시작하지 않았어요. 작업이 끝난 뒤 다시 시작해 주세요.'});
+      if (TRK.isWorking() && u.searchParams.get('force') !== '1') return send(res, 200, { ok: false, error: '순위 또는 평균 입찰가를 확인 중이에요. 완료한 뒤 다시 시작해 주세요.' });
       if (LEDGER.job?.running && u.searchParams.get('force') !== '1') return send(res, 200, { ok: false, error: '운영 원장 스냅샷을 받는 중이에요. 끝나거나 [중지]한 뒤 다시 시작해 주세요.' });
       if (process.env.KT_LOOP !== '1') return send(res, 200, { ok: false, error: '이번에는 start.bat 창을 닫고 다시 실행해 주세요. 그다음부터는 이 버튼으로 다시 시작돼요.' });
       send(res, 200, { ok: true });
@@ -1815,6 +1821,8 @@ const server = http.createServer(async (req, res) => {
       return;
     }
     if (['/api/bid-diagnosis','/api/bid-diagnosis/explain'].includes(u.pathname)) return await BID_DIAG(req,res,u,readBody,send);
+    if (u.pathname === '/api/pl/search-guard') return RANK.handle(req,res,u,readBody,send);
+    if (u.pathname === '/api/pl/track' || u.pathname.startsWith('/api/pl/track/')) return TRK.handle(req,res,u,readBody,send);
     if (u.pathname === '/api/bid-tracking') return await TRACK(req, res, u, readBody, send);
     if (u.pathname.startsWith('/api/bid-raw/')) return await BID_RAW(req, res, u, send);
     if (LEDGER_ROUTES.includes(u.pathname)) return await LEDGER.handle(req, res, u, send, readBody);

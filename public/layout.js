@@ -8,6 +8,7 @@
     copy: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>',
     kt: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h9M4 12h6M4 18h5"/><circle cx="16.5" cy="15.5" r="3.5"/><path d="m19 18 2.5 2.5"/></svg>',
     terms: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 5h15M4 10h11M4 15h5m3 2 3 3 5-6"/></svg>',
+    plt: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="m7 15 4-4 3 3 6-7"/><circle cx="20" cy="7" r="1.2" fill="currentColor"/></svg>',
     bid: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 19V5m-4 4 4-4 4 4m4-4v14m-4-4 4 4 4-4"/></svg>',
     mock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18"/><path d="M7 13h6M7 16h10"/></svg>',
     bulk: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h18M3 12h18M3 19h18"/><path d="M8 5v14"/></svg>',
@@ -25,6 +26,7 @@
     ['dup', '키워드 중복 검사'],
     ['bulk', '대량 분석'],
     ['fdup', '최종 중복'],
+    ['plt', '순위 추적'],
     ['bid', '키워드 입찰가 조정'],
     ['terms', '검색어 검토함'],
     ['ledger', '운영 원장'],
@@ -34,7 +36,7 @@
   const NAME = Object.fromEntries(VIEWS);
   // 사이드바 묶음 제목 (그 묶음의 첫 메뉴 위에) · 새 메뉴 표시
   const NAV_GROUP = { analyze: '키워드 찾기', bulk: '분석 · 운영', copy: '광고 만들기' };
-  const NAV_NEW = new Set(['kt', 'terms', 'fdup', 'ledger']);
+  const NAV_NEW = new Set(['kt', 'plt', 'terms', 'fdup', 'ledger']);
   // NAVER / Google 모드 (구글은 지금 '키워드 분석'만)
   const getMode = () => (localStorage.getItem('siteMode') === 'google' ? 'google' : 'naver');
   const isG = () => getMode() === 'google';
@@ -142,7 +144,7 @@
 
   // ---------------------------------------------------------------- 화면 전환
   const isOn = (id) => { const el = document.getElementById(id); return el && !el.classList.contains('hidden'); };
-  const current = () => (isG() ? 'analyze' : isOn('ktView') ? 'kt' : isOn('termsView') ? 'terms' : isOn('ledgerView') ? 'ledger' : isOn('fdupView') ? 'fdup' : isOn('bidView') ? 'bid' : isOn('copyView') ? 'copy' : isOn('mockView') ? 'mock' : isOn('aiView') ? 'ai' : isOn('dupView') ? 'dup' : isOn('bulkView') ? 'bulk' : 'analyze');
+  const current = () => (isG() ? 'analyze' : isOn('ktView') ? 'kt' : isOn('termsView') ? 'terms' : isOn('ledgerView') ? 'ledger' : isOn('fdupView') ? 'fdup' : isOn('bidView') ? 'bid' : isOn('copyView') ? 'copy' : isOn('mockView') ? 'mock' : isOn('rankTrackView') ? 'plt' : isOn('aiView') ? 'ai' : isOn('dupView') ? 'dup' : isOn('bulkView') ? 'bulk' : 'analyze');
   // 메뉴(탭)마다 마지막 스크롤 위치: 새로고침해도 유지 (sessionStorage)
   let POS = {};
   try { POS = JSON.parse(sessionStorage.getItem('ktPos') || '{}') || {}; } catch {}
@@ -223,6 +225,8 @@
     }
     if (v !== 'copy') window.__hideCopy?.();
     if (v !== 'mock') window.__hideMock?.();
+    if (v !== 'plt') window.RankTrackView?.hide();
+    if (v === 'plt') window.RankTrackView?.show();
     if (v === 'copy') { observeView('copyView'); window.showCopy?.(true); }
     if (v === 'mock') { observeView('mockView'); window.showMock?.(true); }
     if (v === 'bid') window.__BID?.show(true);
@@ -297,7 +301,7 @@
   }
 
   function sync() {
-    if (isG() && ['aiView', 'dupView', 'bulkView', 'copyView', 'mockView', 'bidView', 'ktView', 'termsView', 'ledgerView', 'fdupView'].some(isOn)) { localStorage.setItem('siteMode', 'naver'); applyMode(); return; }
+    if (isG() && ['aiView', 'dupView', 'bulkView', 'copyView', 'mockView', 'rankTrackView', 'bidView', 'ktView', 'termsView', 'ledgerView', 'fdupView'].some(isOn)) { localStorage.setItem('siteMode', 'naver'); applyMode(); return; }
     adopt();
     const v = current();
     side.querySelectorAll('[data-view]').forEach((b) => b.classList.toggle('on', b.dataset.view === v));
@@ -305,7 +309,7 @@
     const show = (id, on) => document.getElementById(id)?.classList.toggle('hidden', !on);
     show('aiSide', v === 'ai'); show('bSide', v === 'bulk'); show('cSide', v === 'copy'); show('mSide', v === 'mock'); show('ktSide', v === 'kt'); show('asRecent', v === 'analyze'); show('asNone', v === 'dup');
     document.getElementById('asLabel').textContent = v === 'analyze' ? '최근 검색' : v === 'mock' ? '캠페인' : '내역';
-    document.getElementById('asLabel').classList.toggle('hidden', v === 'bid' || v === 'ledger' || v === 'fdup'); // 이 화면에는 사이드 내역이 없음
+    document.getElementById('asLabel').classList.toggle('hidden', v === 'plt' || v === 'bid' || v === 'ledger' || v === 'fdup'); // 이 화면에는 사이드 내역이 없음
     // 설정 › 화면 › 숨길 버튼 → 사이드바에도 적용
     const hide = new Set((window.SETTINGS?.ui?.hideButtons) || []);
     side.querySelectorAll('[data-view]').forEach((b) => { const k = b.dataset.view; b.style.display = k !== 'analyze' && hide.has(k) && k !== v ? 'none' : ''; });
@@ -421,7 +425,7 @@
     const el = document.getElementById(id);
     if (el) mo.observe(el, { attributes: true, attributeFilter: ['class'] });
   }
-  ['aiView', 'dupView', 'bulkView', 'bidView', 'ktView', 'main', 'empty'].forEach(observeView);
+  ['aiView', 'dupView', 'bulkView', 'rankTrackView', 'bidView', 'ktView', 'main', 'empty'].forEach(observeView);
   if (typeof window.applyUI === 'function') { const o = window.applyUI; window.applyUI = function () { const r = o.apply(this, arguments); sync(); return r; }; }
 
   // ---------------------------------------------------------------- 서버 상태 띠: 꺼짐 / 예전 버전 / 코드가 바뀜 → 다시 시작
@@ -468,5 +472,6 @@
   if ('scrollRestoration' in history) history.scrollRestoration = 'manual'; // 브라우저 기본 복원은 내용이 늦게 그려지면 실패해서 직접 함
   const initialView = location.hash.slice(1);
   if (Object.hasOwn(LAZY_VIEWS, initialView)) void go(initialView);
+  else if (initialView === 'plt' || (initialView === 'pl' && localStorage.getItem('plTrack') === '1')) go('plt');
   else setTimeout(() => restoreY(POS[current()] || 0), 50);
 })();

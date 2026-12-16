@@ -81,6 +81,10 @@ start.bat → server.mjs (127.0.0.1:8787)
 - **한계**: 네이버 API 응답은 공식 문서의 모델·샘플로만 맞췄고 실계정 실측 전이다. 띄어쓰기만 다른 키워드를 네이버가 같은 키워드로 보는지, 허용 특수문자, 기기 타게팅의 노출 범위는 네이버 확인 전이라 앱은 보수적으로 '선택 필요'를 둔다. 작업 묶음(`BATCH_STAGES`, 업로드 대기 이후 차단)과 이전 제외 규칙은 판정 함수에만 있고 화면에는 아직 연결하지 않았다(다음 단계).
 - **검증**: `node tests/phase1-ledger.mjs` (T1-1 부분 실패, T1-2 계정 변경, T1-3 1,000개 페이징, T1-4 판정표·등록 목록, T1-5 24시간, 파일 스냅샷·다른 계정 파일·보관 기간·기기 범위 버전·HTTP·화면 연결·예전 서버 안내).
 
+### 독립 순위 추적
+
+`public/rank-track-view.js`가 `public/pl-track.js`의 화면을 열고, 서버는 `/api/pl/track*`와 별도 검색 보호 주소만 실행한다. `powerlink-rank.mjs`는 공개 광고 목록에서 소재 ID 또는 URL 기준으로 순위를 확인한다. 광고 클릭이나 캡처, 분석 작업 API는 없다. 추적 자료, RAW, 기록은 이전과 같이 `data/powerlink/track/`에서 읽으며 GitHub 코드 백업에는 올리지 않는다. `tests/rank-*.mjs`와 `tests/search-protection.mjs`는 실제 계정 없이 확인한다.
+
 ## 4. 저장과 경계
 
 | 위치 | 내용 |
@@ -158,7 +162,7 @@ start.bat → server.mjs (127.0.0.1:8787)
 
 ### 저장한 URL (urlbook.js, /api/url-book)
 
-브리프, 카피, 목업이 `data/url-book.json`의 목록을 공유한다. 선택한 주소를 해당 입력 칸에 넣고 기존 `input`과 `change` 처리를 호출한다. 기능 제거 후 기존 RAW와 순위 기록은 복구용 로컬 백업에 보존하며 앱에서 읽지 않는다.
+브리프, 카피, 목업이 `data/url-book.json`의 목록을 공유한다. 선택한 주소를 해당 입력 칸에 넣고 기존 `input`과 `change` 처리를 호출한다. 순위 추적은 같은 URL 목록에 접근하며 최근 주소는 추적 내역에서만 읽는다.
 
 ### Shift+클릭 범위 체크 (shiftcheck.js)
 

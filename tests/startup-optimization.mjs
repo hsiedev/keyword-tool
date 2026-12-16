@@ -6,7 +6,7 @@ const read = file => readFileSync(new URL(`../public/${file}`, import.meta.url),
 const html = read('index.html'), layout = read('layout.js');
 const eager = [...html.matchAll(/<script\s+src="([^"]+)"/g)].map(m => m[1]);
 for (const file of ['copy-spec.js', 'copy.js', 'pl-mock-registration.js', 'admock.js']) assert.ok(!eager.includes(file), file);
-for (const file of ['ai.js', 'dedup.js', 'bulk.js', 'kt.js', 'quick.js']) assert.ok(eager.includes(file), file);
+for (const file of ['ai.js', 'dedup.js', 'bulk.js', 'kt.js', 'pl-track.js', 'rank-track-view.js', 'quick.js']) assert.ok(eager.includes(file), file);
 assert.match(layout, /const initialView = location\.hash\.slice\(1\);\s*if \(Object\.hasOwn\(LAZY_VIEWS, initialView\)\) void go\(initialView\)/);
 assert.match(html, /await window\.__LAYOUT\?\.go\('copy'\)\) window\.__COPY\?\.fromKeyword\(keyword\)/);
 assert.match(read('copy.js'), /await window\.__LAYOUT\.ensureView\('mock'\);\s*const r = await window\.__MOCK\.addFromCopy/);
