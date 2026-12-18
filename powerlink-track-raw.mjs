@@ -94,6 +94,7 @@ export function createRawArchive(dirOf, writeSafe) {
     if (Buffer.byteLength(JSON.stringify({schema:1,sources}))>MAX_SETTINGS) throw err('기존 자료를 포함한 검증용 RAW가 너무 커요 (25MB까지).', 413);
     return {before,sources,blobs,supplied};
   }
+  // 새 추적에 원본 스냅샷을 독립 보관한다. 원본은 수정하지 않고 경로만 교체하는 파일이다.
   function stage(id, draft) {
     if (!draft.sources.length) return '';
     const version = randomUUID(), made = [];
@@ -102,6 +103,16 @@ export function createRawArchive(dirOf, writeSafe) {
       for (const [blob,size] of draft.blobs) {
         const file = blobOf(id,blob), saved = fs.statSync(file,{throwIfNoEntry:false});
         if (!saved && draft.supplied.has(blob)) { writeSafe(file,draft.supplied.get(blob).bytes); made.push(file); }
+        else if (!saved && draft.from) {
+          const source = blobOf(draft.from, blob), original = fs.statSync(source, {throwIfNoEntry:false});
+          if (!original?.isFile() || original.size!==size) throw Error('보관 중인 원본 파일이 없거나 크기가 달라요.');
+          try { fs.linkSync(source,file); }
+          catch (e) {
+            if (!['EXDEV','EPERM','ENOTSUP','EOPNOTSUPP','ENOSYS','EMLINK'].includes(e.code)) throw e;
+            fs.copyFileSync(source,file,fs.constants.COPYFILE_EXCL);
+          }
+          made.push(file);
+        }
         else if (!saved?.isFile() || saved.size!==size) throw Error('보관 중인 원본 파일이 없거나 크기가 달라요.');
       }
       writeSafe(manifestOf(id,version),JSON.stringify({schema:1,sources:draft.sources}));
@@ -138,5 +149,9 @@ export function createRawArchive(dirOf, writeSafe) {
     res.writeHead(200,{'Content-Type':'application/octet-stream','Content-Disposition':"attachment; filename*=UTF-8''"+name,'Content-Length':bytes.length,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});
     return res.end(bytes);
   }
-  return {read,prepare,stage,prune,list,download};
+  function reuse(t, devices) {
+    const sources = read(t).filter(s=>s.scope==='shared'||devices.includes(s.scope));
+    return {sources, from:t.id, blobs:new Map(sources.map(s=>[s.blob,s.size])), supplied:new Map()};
+  }
+  return {read,prepare,stage,prune,list,download,reuse};
 }

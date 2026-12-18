@@ -811,7 +811,7 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
     }
     return { id: t.id, name: t.name, urls: t.urls, deviceUrls: t.deviceUrls || { pc: [], mo: [] }, devices: t.devices, interval: t.interval, sched: t.sched, notify: t.notify !== false,
       items: t.items, matchMode: creative ? 'creative' : 'url', creativeGroup: t.creativeGroup || '', ...(t.creativeGroups ? { creativeGroups: t.creativeGroups } : {}),
-      ...(creative && t.creativeManual ? { creativeManual: t.creativeManual } : {}), creativeRevision: creativeRevision(t), creativeRawVersion: rawVersion(t), on: !!t.on, waiting: !!t.waiting, inRound: !!t.inRound, cur: t.cur || '', note: t.note || '', nextAt: t.nextAt || 0, endAt: t.endAt || null,
+      ...(creative && t.creativeManual ? { creativeManual: t.creativeManual } : {}), ...(creative && isCreative(T.get(t.quickFrom)) && rawVersion(T.get(t.quickFrom)) ? {quickFrom:t.quickFrom} : {}), creativeRevision: creativeRevision(t), creativeRawVersion: rawVersion(t), on: !!t.on, waiting: !!t.waiting, inRound: !!t.inRound, cur: t.cur || '', note: t.note || '', nextAt: t.nextAt || 0, endAt: t.endAt || null,
       startedAt: t.startedAt || null, stoppedAt: t.stoppedAt || null, endReason: t.endReason || '', roundMs: t.roundMs || null, rounds: t.rounds || 0, checks: t.checks || 0,
       posAt: pos?.at || null, posErr: t.pos?.err || '', posBusy: fetching.has(t.id),
       bids: bidsForView(t), createdAt: t.createdAt, updatedAt: t.updatedAt, saveErr: t.saveErr || '', rows };
@@ -899,6 +899,56 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
     if (paused()) throw Object.assign(new Error('검색 보호로 쉬고 있어요. 대기가 끝나거나 [검색 재개]로 확인한 뒤 시작해 주세요.'), { status: 409 });
   }
 
+  function newTracker(v, rawDraft, run) {
+    if (T.size >= 20) throw new Error('추적은 20개까지 만들 수 있어요. 안 쓰는 추적을 정리해 주세요.');
+    const now = Date.now();
+    const t = { id: 'tr' + now + Math.random().toString(36).slice(2, 6), ...v, on: false, createdAt: now, updatedAt: now, last: {}, bids: [], deviceFocus: {}, events: [] };
+    if (rawDraft) t.creativeRawVersion = raw.stage(t.id,rawDraft);
+    T.set(t.id, t); recent.set(t.id, new Map());
+    if (run) start(t); else save(t, true);
+    if (t.saveErr) {
+      T.delete(t.id); recent.delete(t.id);
+      if (rawDraft) raw.prune(t.id,'',[]);
+      throw Object.assign(new Error('추적을 저장하지 못했어요: ' + t.saveErr), {status:500});
+    }
+    fetchPos(t).catch(() => {});
+    return t;
+  }
+
+  function quickStart(source, b) {
+    if (!isCreative(source) || !rawVersion(source)) throw Error('이 그룹의 설정에서 소재 ID와 RAW를 먼저 저장해 주세요.');
+    if (isCreative(T.get(source.quickFrom)) && rawVersion(T.get(source.quickFrom))) throw Error('최신 RAW를 쓰려면 그룹 원본 탭에서 빠른 추적을 시작해 주세요.');
+    if (b.baseCreative !== creativeRevision(source) || b.baseRawVersion !== rawVersion(source)) {
+      throw Object.assign(Error('그룹의 설정 또는 RAW가 바뀌었어요. 빠른 추적을 다시 열어 주세요.'), {status:409});
+    }
+    if (typeof b.keywords !== 'string' || b.keywords.length>8000) throw Error('키워드는 한 번에 100개까지 넣을 수 있어요.');
+    const { items } = addedKeywords({items:[]}, b.keywords);
+    if (!items.length || items.length>100) throw Error('키워드를 1~100개 넣어 주세요.');
+    const devices = [...source.devices], creativeGroups = {}, manual = Creative.normalizeManual(source.creativeManual);
+    for (const dev of devices) {
+      const selected = savedGroupFor(source, dev);
+      const known = [...new Set(source.items.flatMap(i=>{
+        const m = creativeFor(i,dev);
+        return !excluded(i,dev) && validCreativeMapping(m,hasScopedCreative(i)) && m.gid ? [m.gid] : [];
+      }))];
+      if (selected && known.some(g=>g!==selected) || known.length>1) throw Error(DEVN[dev]+' 광고그룹이 여러 개예요. 설정에서 추적할 광고그룹을 하나 선택해 주세요.');
+      const gid = selected || known[0] || '';
+      if (!gid && !(manual[dev]||manual.shared)?.length) throw Error(DEVN[dev]+' 광고그룹을 확인할 수 없어요. 설정에서 그룹 또는 소재 ID를 먼저 저장해 주세요.');
+      creativeGroups[dev] = gid;
+    }
+    const draft = raw.reuse(source,devices), creativeRawScopes = rawScopes(draft.sources,devices);
+    if (Creative.rawDevices(creativeRawScopes,devices).length !== devices.length) throw Error('선택된 기기에 저장한 키워드 RAW가 없어요. 추적 설정에서 RAW를 갱신해 주세요.');
+    const v = Creative.resolveDevices(items,creativeRawScopes,devices,creativeGroups,manual);
+    const bad = v.rows.find(r=>r.status!=='ready' || !creativeGroups[r.dev] && (!r.manual || r.gid));
+    if (bad) throw Error(DEVN[bad.dev]+' / '+bad.kw+': '+(bad.status!=='ready'?bad.reason:'저장한 소재 ID의 광고그룹을 먼저 설정에서 확인해 주세요.'));
+    // 입찰가가 바뀐 건 순위 기준이 아니므로, 금액은 일반 저장과 동일하게 확인된 값만 쓴다.
+    const title = items[0].kw + (items.length>1?' 외 '+(items.length-1)+'개':'')+' / '+source.name;
+    const next = cleanTracker({name:title, devices, items, matchMode:'creative', interval:source.interval, sched:source.sched, notify:source.notify,
+      creativeGroups, creativeManual:manual, creativeRawScopes, creativeSignature:v.signature});
+    requireSearch();
+    return newTracker({...next,quickFrom:source.id},draft,true);
+  }
+
   // ---------------------------------------------------------------- HTTP (/api/pl/track...)
   const get = (id) => { const t = T.get(String(id || '')); if (!t) { const e = new Error('없는 추적이에요'); e.status = 404; throw e; } return t; };
   async function handle(req, res, u, readBody, send) {
@@ -980,6 +1030,10 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
         return send(res, 200, { active: workload(active), added: workload(extra), combined: workload([...active, ...extra]),
           gapMs: guard.gapMs || 1350, protected: paused() });
       }
+      if (p === '/api/pl/track/quick-start') {
+        const t = quickStart(get(b?.id),b);
+        return send(res,200,{id:t.id,keywords:t.items.length});
+      }
       if (saveRoute) {
         if (p.endsWith('/save-reviewed') !== Object.hasOwn(b,'creativeReviewSignature')) throw new Error('화면을 새로고침한 뒤 검수 결과를 다시 확인해 주세요.');
         const old = b.id ? get(b.id) : null;
@@ -1038,18 +1092,7 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
           fetchPos(old).catch(() => {}); // 새로 넣은 키워드의 평균 입찰가
           return send(res, 200, { id: old.id });
         }
-        if (T.size >= 20) throw new Error('추적은 20개까지 만들 수 있어요. 안 쓰는 추적을 지워 주세요');
-        const now = Date.now();
-        const t = { id: 'tr' + now + Math.random().toString(36).slice(2, 6), ...v, on: false, createdAt: now, updatedAt: now, last: {}, bids: [], deviceFocus: {}, events: [] };
-        if (rawDraft) t.creativeRawVersion = raw.stage(t.id,rawDraft);
-        T.set(t.id, t); recent.set(t.id, new Map());
-        if (b.start) start(t); else save(t, true);
-        if (t.saveErr) {
-          T.delete(t.id); recent.delete(t.id);
-          if (rawDraft) raw.prune(t.id,'',[]);
-          throw Object.assign(new Error('추적을 저장하지 못했어요: ' + t.saveErr), {status:500});
-        }
-        fetchPos(t).catch(() => {});
+        const t = newTracker(v,rawDraft,b.start);
         return send(res, 200, { id: t.id });
       }
       if (p === '/api/pl/track/add-keywords') {

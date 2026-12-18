@@ -149,3 +149,55 @@ test('검수 행을 제외하고 시작해도 사용한 원본과 제외 행의 
   assert((await f.get(id)).rows.find(r=>r.dev==='pc'&&r.kw===added).reviewExcluded);
   assert.equal((await f.list(id)).sources[0].raw.pairs.find(r=>r.kw===added).kw,added);
 });
+
+
+test('빠른 추적은 입력 키워드만 새로 시작하고 소스 추적과 RAW를 그대로 보존한다', async t=>{
+  const f=fixture(t),id=await f.start(true);
+  await f.initial._tick(); await f.call('/stop',{id});
+  const source=await f.get(id), raw=await f.list(id), before=fs.readFileSync(path.join(f.dir(id),'tracker.json'));
+  const body={id,baseRawVersion:raw.version,baseCreative:source.creativeRevision,keywords:added};
+  const folders=fs.readdirSync(path.dirname(f.dir(id)));
+  const missing=await f.call('/quick-start',{...body,keywords:'RAW에없는키워드'});
+  assert.equal(missing.status,400); assert.match(missing.json.error,/RAW에서 찾지 못했어요/);
+  assert.equal((await f.call('/quick-start',{...body,baseRawVersion:'stale'})).status,409);
+  assert.equal((await f.call('/quick-start',{...body,baseCreative:'stale'})).status,409);
+  assert.deepEqual(fs.readdirSync(path.dirname(f.dir(id))),folders);
+  const made=await f.call('/quick-start',{...body,keywords:added+'\n'+added});
+  assert.equal(made.status,200,made.json.error); assert.equal(made.json.keywords,1); assert.notEqual(made.json.id,id);
+  assert.deepEqual(fs.readFileSync(path.join(f.dir(id),'tracker.json')),before);
+  assert.deepEqual(await f.list(id),raw);
+  const child=await f.get(made.json.id); assert.equal(child.on,true); assert.deepEqual(child.items.map(i=>i.kw),[added]);
+  assert.equal(child.quickFrom,id);
+  assert.match((await f.call('/quick-start',{...body,id:child.id,baseRawVersion:child.creativeRawVersion,baseCreative:child.creativeRevision})).json.error,/그룹 원본/);
+  assert.deepEqual(child.rows.map(r=>r.bid0),[850,850]);
+  const copy=await f.list(child.id); assert.notEqual(copy.version,raw.version); assert.deepEqual(copy.sources,raw.sources);
+  f.calls.length=0; await f.initial._tick(); assert.deepEqual(f.calls,[[added,'pc',[ad.pc]],[added,'mo',[ad.mo]]]);
+  await f.call('/stop',{id:child.id});
+  const pcNew=R.parseRaw(table('pc',alt));
+  const replacement=[['f0','새로운 PC.tsv',Buffer.from(table('pc',alt).map(row=>row.join('\t')).join('\n'))]];
+  const nextBody={...payload(f.formFor(source),{pc:pcNew,mo}),creativeSources:[{file:'f0',scope:'pc',label:'새로운 PC.tsv',raw:pcNew},{id:raw.sources[1].id}]};
+  const updated=await f.call('/save',nextBody,replacement); assert.equal(updated.status,200,updated.json.error);
+  const [revised,revisedRaw]=await Promise.all([f.get(id),f.list(id)]);
+  const newRun=await f.call('/quick-start',{...body,baseRawVersion:revisedRaw.version,baseCreative:revised.creativeRevision});
+  assert.equal(newRun.status,200,newRun.json.error);
+  const restarted=createTracker(f.options);
+  assert.deepEqual((await f.file(child.id,raw.sources[0].id,restarted)).data,workbook);
+  f.calls.length=0; await restarted._tick(); assert.deepEqual(f.calls,[[added,'pc',[alt]],[added,'mo',[ad.mo]]]);
+});
+
+test('빠른 추적은 다른 그룹 키워드를 차단하며 그룹 ID 없는 목록에는 저장한 수동 소재 ID만 적용한다', async t=>{
+  const f=fixture(t), one={...spec,devices:['pc'],creativeManual:{pc:[ad.pc]}};
+  const refs=R.parseRaw([['키워드','키워드 ID','입찰가'],[kw,ident('nkw',1),'760'],[added,ident('nkw',2),'850']]), scopes={pc:refs};
+  const base=await f.call('/save',{...one,creativeSources:[{file:'f0',scope:'pc',label:'키워드 목록.tsv',raw:refs}],creativeUseArchive:true,creativeSignature:R.resolveDevices(one.items,scopes,['pc'],{},one.creativeManual).signature},[['f0','키워드 목록.tsv',Buffer.from('키워드 목록')]]);
+  assert.equal(base.status,200,base.json.error);
+  const from=await f.get(base.json.id), req={id:from.id,baseRawVersion:from.creativeRawVersion,baseCreative:from.creativeRevision,keywords:added};
+  const fast=await f.call('/quick-start',req); assert.equal(fast.status,200,fast.json.error);
+  assert.deepEqual((await f.get(fast.json.id)).items[0].creativeByDevice.pc,{gid:'',kid:ident('nkw',2),ids:[ad.pc],manual:true});
+  const multi=table('pc'); multi[2][1]=ident('grp',2); multi[2][3]=alt;
+  const multiRaw=R.parseRaw(multi);
+  const saved=await f.call('/save',{...payload({...spec,devices:['pc']},{pc:multiRaw}),creativeSources:[{file:'f0',scope:'pc',label:'복수 그룹.tsv',raw:multiRaw}]},[['f0','복수 그룹.tsv',Buffer.from('그룹 목록')]]);
+  assert.equal(saved.status,200,saved.json.error);
+  const group=await f.get(saved.json.id);
+  const outside=await f.call('/quick-start',{...req,id:group.id,baseRawVersion:group.creativeRawVersion,baseCreative:group.creativeRevision});
+  assert.equal(outside.status,400); assert.match(outside.json.error,/광고그룹/);
+});

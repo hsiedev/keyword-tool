@@ -328,6 +328,7 @@
         <label class="inl" title="목표 순위 도달·이탈, 미노출일 때 화면 알림과 윈도 알림"><input type="checkbox" id="pltNotify" ${t.notify ? 'checked' : ''}> 알림</label>
         <button class="btn" id="pltNow" ${t.on && !t.waiting && !searchPaused() && per ? '' : 'disabled'} title="보기와 상관없이 이 추적의 켜진 모든 기기 행을 지금 확인">지금 확인</button>
         <button type="button" class="btn" id="pltAdd" title="${t.matchMode==='creative'?'설정에서 키워드 RAW와 소재 ID를 검증':'추적 설정과 기록은 그대로 두고 새 키워드만 추가'}">${t.matchMode==='creative'?'키워드·소재 검증':'+ 키워드 추가'}</button>
+        ${t.quickFrom ? '<button type="button" class="btn" id="pltQuickSource" title="RAW를 갱신하는 원래 그룹 탭 열기">그룹 원본 열기</button>' : t.matchMode==='creative' && t.creativeRawVersion ? '<button type="button" class="btn" id="pltQuick" title="이 탭에 저장한 광고그룹과 RAW를 써서 새 추적 시작">그룹으로 빠른 추적</button>' : ''}
         <button class="btn" id="pltEdit">설정</button>
         <button class="btn" id="pltXlsx" title="키워드 목록·입찰 조정 현황·확인 기록을 엑셀·TXT로">내려받기</button>
         <button class="btn" id="pltDel">삭제</button>
@@ -658,6 +659,9 @@
     const now = $('#pltNow', S.root);
     if (now) now.onclick = async () => { try { const j = await api('/api/pl/track/now', { id: t.id }); toast(j.inRound ? '지금 확인 중이에요' : '지금 확인할게요', 'ok'); } catch (e) { toast(e.message, 'warn'); } setTimeout(() => refresh(true), 1500); };
     const add = $('#pltAdd', S.root); if (add) add.onclick = () => t.matchMode==='creative'?openForm(t):addKeywordsDialog(t);
+    const quick = $('#pltQuick', S.root); if (quick) quick.onclick = () => quickTrackDialog(t);
+    const quickSource = $('#pltQuickSource', S.root);
+    if (quickSource) quickSource.onclick = () => { select(t.quickFrom); S.row=''; S.ptsKey=''; refresh(true); };
     const ed = $('#pltEdit', S.root); if (ed) ed.onclick = () => openForm(t);
     const xl = $('#pltXlsx', S.root); if (xl) xl.onclick = () => xlsxDialog(t);
     const del = $('#pltDel', S.root);
@@ -876,6 +880,50 @@
     refresh(true);
   }
   // 엑셀 내려받기: 입찰 조정 현황(사용자 양식) / 확인 기록 전체
+  function quickTrackDialog(t) {
+    const dlg = document.createElement('dialog');
+    dlg.className = 'pl-modal plt-add-dialog';
+    dlg.setAttribute('aria-labelledby','pltQuickTitle');
+    dlg.innerHTML = `<form class="cfm">
+      <h2 id="pltQuickTitle">그룹으로 빠른 추적</h2>
+      <p><b>저장된 그룹: ${e2(t.name)}</b><br><span class="muted">${t.devices.map(d=>DEVN[d]).join(' / ')} / ${t.interval}분 간격 / ${e2(schedText(t))}</span></p>
+      <label class="plt-f">추적할 키워드
+        <textarea id="pltQuickText" class="inp" rows="5" aria-describedby="pltQuickHelp" placeholder="한 줄에 키워드 하나씩" required autofocus></textarea>
+      </label>
+      <p id="pltQuickHelp" class="muted">이 그룹에 저장된 소재 ID와 RAW를 사용해 입력한 키워드만 새 탭에서 추적해요. 기존 탭과 기록은 바뀌지 않아요. RAW가 달라졌다면 그룹의 설정에서 먼저 업데이트해 주세요.</p>
+      <div data-quick-est class="plt-est" role="status" hidden></div>
+      <p class="plt-add-error" role="alert" hidden></p>
+      <div class="cfm-btns"><button type="button" class="btn" data-cancel>취소</button><button type="submit" class="btn pri">추적 시작</button></div>
+    </form>`;
+    document.body.appendChild(dlg);
+    const form = $('form',dlg), text = $('#pltQuickText',dlg), error = $('[role=alert]',dlg);
+    const cancel = $('[data-cancel]',dlg), submit = $('button[type=submit]',dlg), estimate = $('[data-quick-est]',dlg);
+    let pending=false;
+    text.addEventListener('input',()=>{
+      const keys=new Set(text.value.split(/[\r\n,]+/).map(keyOf).filter(Boolean));
+      const pairs=keys.size*t.devices.length, load=roundEstimate(pairs,t.interval,t.sched);
+      estimate.hidden=!keys.size;
+      estimate.innerHTML=`키워드 ${keys.size.toLocaleString('ko-KR')}개 / 한 바퀴 ${pairs.toLocaleString('ko-KR')}번 검색 (약 ${dur(load.ms)})${warningHTML(load.warnings)}`;
+    });
+    dlg.addEventListener('close',()=>dlg.remove(),{once:true});
+    dlg.addEventListener('cancel',e=>{if(pending)e.preventDefault();});
+    cancel.onclick=()=>dlg.close();
+    form.onsubmit=async e=>{
+      e.preventDefault();
+      if(pending)return;
+      pending=cancel.disabled=submit.disabled=text.readOnly=true;
+      submit.textContent='RAW 확인 중…'; error.hidden=true;
+      try{
+        const j=await api('/api/pl/track/quick-start',{id:t.id,baseCreative:t.creativeRevision,baseRawVersion:t.creativeRawVersion,keywords:text.value});
+        dlg.close(); select(j.id); S.row=''; S.ptsKey='';
+        toast(`키워드 ${j.keywords}개 추적을 시작했어요.`,'ok');
+        await refresh(true);
+      }catch(e){error.textContent=e.message;error.hidden=false;text.focus();}
+      finally{pending=cancel.disabled=submit.disabled=text.readOnly=false;submit.textContent='추적 시작';}
+    };
+    dlg.showModal();
+  }
+
   function addKeywordsDialog(t) {
     const dlg = document.createElement('dialog');
     dlg.className = 'pl-modal plt-add-dialog';
