@@ -12,7 +12,6 @@
     bid: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 19V5m-4 4 4-4 4 4m4-4v14m-4-4 4 4 4-4"/></svg>',
     mock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18"/><path d="M7 13h6M7 16h10"/></svg>',
     bulk: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h18M3 12h18M3 19h18"/><path d="M8 5v14"/></svg>',
-    fdup: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v5c0 4.5-3 8.5-7 10-4-1.5-7-5.5-7-10V6z"/><path d="m9 12 2 2 4-4"/></svg>',
     ledger: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4.5A2.5 2.5 0 0 1 6.5 2H20v17H6.5A2.5 2.5 0 0 0 4 21.5z"/><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M8 7h8M8 11h6"/></svg>',
     set: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>',
     side: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg>',
@@ -25,7 +24,6 @@
     ['ai', 'AI 키워드 생성기'],
     ['dup', '키워드 중복 검사'],
     ['bulk', '대량 분석'],
-    ['fdup', '최종 중복'],
     ['plt', '순위 추적'],
     ['bid', '키워드 입찰가 조정'],
     ['terms', '검색어 검토함'],
@@ -36,7 +34,6 @@
   const NAME = Object.fromEntries(VIEWS);
   // 사이드바 묶음 제목 (그 묶음의 첫 메뉴 위에) · 새 메뉴 표시
   const NAV_GROUP = { analyze: '키워드 찾기', bulk: '분석 · 운영', copy: '광고 만들기' };
-  const NAV_NEW = new Set(['kt', 'plt', 'terms', 'fdup', 'ledger']);
   // NAVER / Google 모드 (구글은 지금 '키워드 분석'만)
   const getMode = () => (localStorage.getItem('siteMode') === 'google' ? 'google' : 'naver');
   const isG = () => getMode() === 'google';
@@ -62,7 +59,7 @@
   side.id = 'appSide';
   side.innerHTML = `
     <div class="as-head"></div>
-    <nav class="as-nav">${VIEWS.map(([k, n]) => `${NAV_GROUP[k] ? `<div class="as-grp">${NAV_GROUP[k]}</div>` : ''}<button type="button" class="as-item" data-view="${k}" title="${n}">${I[k]}<span>${n}</span>${NAV_NEW.has(k) ? '<em class="as-new">new</em>' : ''}</button>`).join('')}</nav>
+    <nav class="as-nav">${VIEWS.map(([k, n]) => `${NAV_GROUP[k] ? `<div class="as-grp">${NAV_GROUP[k]}</div>` : ''}<button type="button" class="as-item" data-view="${k}" title="${n}">${I[k]}<span>${n}</span></button>`).join('')}</nav>
     <div class="as-label" id="asLabel">내역</div>
     <div class="as-slot" id="asSlot"><div class="as-recent" id="asRecent"></div><div class="as-empty hidden" id="asNone">중복 검사는 결과를 따로 저장하지 않아요.</div></div>
     <div class="as-foot">
@@ -144,7 +141,7 @@
 
   // ---------------------------------------------------------------- 화면 전환
   const isOn = (id) => { const el = document.getElementById(id); return el && !el.classList.contains('hidden'); };
-  const current = () => (isG() ? 'analyze' : isOn('ktView') ? 'kt' : isOn('termsView') ? 'terms' : isOn('ledgerView') ? 'ledger' : isOn('fdupView') ? 'fdup' : isOn('bidView') ? 'bid' : isOn('copyView') ? 'copy' : isOn('mockView') ? 'mock' : isOn('rankTrackView') ? 'plt' : isOn('aiView') ? 'ai' : isOn('dupView') ? 'dup' : isOn('bulkView') ? 'bulk' : 'analyze');
+  const current = () => (isG() ? 'analyze' : isOn('ktView') ? 'kt' : isOn('termsView') ? 'terms' : isOn('ledgerView') ? 'ledger' : isOn('bidView') ? 'bid' : isOn('copyView') ? 'copy' : isOn('mockView') ? 'mock' : isOn('rankTrackView') ? 'plt' : isOn('aiView') ? 'ai' : isOn('dupView') ? 'dup' : isOn('bulkView') ? 'bulk' : 'analyze');
   // 메뉴(탭)마다 마지막 스크롤 위치: 새로고침해도 유지 (sessionStorage)
   let POS = {};
   try { POS = JSON.parse(sessionStorage.getItem('ktPos') || '{}') || {}; } catch {}
@@ -189,9 +186,7 @@
     terms: () => window.__TERMS ? undefined : loadScript('search-review-rules.js').then(() => loadScript('search-review.js')),
     copy: () => window.__COPY ? undefined : loadScript('copy-spec.js').then(() => loadScript('copy.js')),
     mock: () => window.__MOCK ? undefined : loadScript('copy-spec.js').then(() => loadScript('pl-mock-registration.js')).then(() => loadScript('admock.js')),
-    // 재설계 Phase 1: 최종 중복(판정표 + 화면) · 운영 원장(판정표의 기기 범위 함수를 같이 써요)
-    fdup: () => window.__FDUP ? undefined : loadScript('final-dedup.js'),
-    ledger: () => window.__LEDGER ? undefined : loadScript('final-dedup.js').then(() => loadScript('ledger.js')),
+    ledger: () => window.__LEDGER ? undefined : loadScript('ledger.js'),
   };
   const ensureView = v => Object.hasOwn(LAZY_VIEWS, v) ? LAZY_VIEWS[v]() : undefined;
   let navTicket = 0;
@@ -212,13 +207,12 @@
     if (isG()) { if (v === 'analyze') return true; setMode('naver'); }
     if (v === current()) return true;
     savePos();
-    const fromBid = isOn('bidView') || isOn('termsView') || isOn('ledgerView') || isOn('fdupView');
+    const fromBid = isOn('bidView') || isOn('termsView') || isOn('ledgerView');
     if (v !== 'terms') window.__TERMS?.hide();
     if (v !== 'ledger') window.__LEDGER?.hide();
-    if (v !== 'fdup') window.__FDUP?.hide();
     if (v !== 'bid') window.__BID?.hide();
     if (v !== 'kt') window.__KTV?.hide();
-    if (v === 'bid' || v === 'terms' || v === 'ledger' || v === 'fdup') {
+    if (v === 'bid' || v === 'terms' || v === 'ledger') {
       if (isOn('aiView')) window.showAI?.(false);
       if (isOn('dupView')) window.showDup?.(false);
       if (isOn('bulkView')) window.showBulk?.(false);
@@ -232,7 +226,6 @@
     if (v === 'bid') window.__BID?.show(true);
     if (v === 'terms') { observeView('termsView'); window.__TERMS?.show(); }
     if (v === 'ledger') { observeView('ledgerView'); window.__LEDGER?.show(); }
-    if (v === 'fdup') { observeView('fdupView'); window.__FDUP?.show(); }
     if (v === 'kt') { if (isOn('aiView')) window.showAI?.(false); if (isOn('dupView')) window.showDup?.(false); if (isOn('bulkView')) window.showBulk?.(false); window.__KTV?.show(); }
     if (v === 'analyze') {
       if (fromBid) { ['main','banners','tabs'].forEach(id => document.getElementById(id)?.classList.remove('hidden')); history.replaceState(null, '', location.pathname + location.search); }
@@ -301,7 +294,7 @@
   }
 
   function sync() {
-    if (isG() && ['aiView', 'dupView', 'bulkView', 'copyView', 'mockView', 'rankTrackView', 'bidView', 'ktView', 'termsView', 'ledgerView', 'fdupView'].some(isOn)) { localStorage.setItem('siteMode', 'naver'); applyMode(); return; }
+    if (isG() && ['aiView', 'dupView', 'bulkView', 'copyView', 'mockView', 'rankTrackView', 'bidView', 'ktView', 'termsView', 'ledgerView'].some(isOn)) { localStorage.setItem('siteMode', 'naver'); applyMode(); return; }
     adopt();
     const v = current();
     side.querySelectorAll('[data-view]').forEach((b) => b.classList.toggle('on', b.dataset.view === v));
@@ -309,7 +302,7 @@
     const show = (id, on) => document.getElementById(id)?.classList.toggle('hidden', !on);
     show('aiSide', v === 'ai'); show('bSide', v === 'bulk'); show('cSide', v === 'copy'); show('mSide', v === 'mock'); show('ktSide', v === 'kt'); show('asRecent', v === 'analyze'); show('asNone', v === 'dup');
     document.getElementById('asLabel').textContent = v === 'analyze' ? '최근 검색' : v === 'mock' ? '캠페인' : '내역';
-    document.getElementById('asLabel').classList.toggle('hidden', v === 'plt' || v === 'bid' || v === 'ledger' || v === 'fdup'); // 이 화면에는 사이드 내역이 없음
+    document.getElementById('asLabel').classList.toggle('hidden', v === 'plt' || v === 'bid' || v === 'ledger'); // 이 화면에는 사이드 내역이 없음
     // 설정 › 화면 › 숨길 버튼 → 사이드바에도 적용
     const hide = new Set((window.SETTINGS?.ui?.hideButtons) || []);
     side.querySelectorAll('[data-view]').forEach((b) => { const k = b.dataset.view; b.style.display = k !== 'analyze' && hide.has(k) && k !== v ? 'none' : ''; });

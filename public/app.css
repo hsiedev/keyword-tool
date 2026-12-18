@@ -799,8 +799,7 @@ table.rel td{padding:9px 11px}
 /* 사이드바 묶음 제목 · new */
 .as-grp{font-size:11.5px;font-weight:600;color:var(--muted-fg);padding:12px 10px 4px;letter-spacing:.02em}
 .as-nav .as-grp:first-child{padding-top:2px}
-.as-new{font-style:normal;font-size:10.5px;font-weight:600;border:1px solid currentColor;border-radius:99px;padding:0 6px;margin-left:auto;color:var(--accent);line-height:1.5}
-body.side-collapsed .as-grp,body.side-collapsed .as-new{display:none}
+body.side-collapsed .as-grp{display:none}
 /* 상단 검색 버튼 */
 .top-search{margin-left:auto;display:flex;align-items:center;gap:8px;min-width:300px;height:36px;padding:0 8px 0 12px;border:1px solid var(--border);border-radius:10px;background:var(--muted);color:var(--muted-fg);font-size:13px;cursor:pointer}
 .top-search span{flex:1;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -974,9 +973,8 @@ td.kwc.kw-starred a::before{content:"★";color:#f59e0b;margin-right:4px;font-si
 [data-file-drop].fd-over{outline:2px solid var(--ring,var(--foreground));outline-offset:2px}
 [data-file-drop].fd-block{outline:2px dashed var(--warn-fg,var(--foreground));outline-offset:2px}
 
-/* 재설계 Phase 1: 최종 중복 · 운영 원장 (검색어 검토함과 같은 틀) */
-#fdupView,#ledgerView{min-width:0;max-width:1680px;padding-inline:clamp(12px,2.1vw,28px)}
-#fdupView header p,#ledgerView header p{margin:5px 0 9px;overflow-wrap:anywhere}
-#fdupView td,#ledgerView td{overflow-wrap:anywhere}
-#fdupView td.wrap,#ledgerView td.wrap{white-space:normal;min-width:200px}
-#fdupView textarea{width:100%;box-sizing:border-box}
+/* 운영 원장 (검색어 검토함과 같은 틀) */
+#ledgerView{min-width:0;max-width:1680px;padding-inline:clamp(12px,2.1vw,28px)}
+#ledgerView header p{margin:5px 0 9px;overflow-wrap:anywhere}
+#ledgerView td{overflow-wrap:anywhere}
+#ledgerView td.wrap{white-space:normal;min-width:200px}

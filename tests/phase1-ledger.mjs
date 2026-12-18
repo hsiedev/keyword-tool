@@ -1,4 +1,4 @@
-// 재설계 Phase 1: 계정 스냅샷 · 운영 원장 · 3단계 최종 중복 (T1-1 ~ T1-5 + 보조 검증)
+// 재설계 Phase 1: 계정 스냅샷 · 운영 원장 (T1-1 ~ T1-3 + 보조 검증)
 // 실제 네이버 계정·data 폴더를 쓰지 않아요. 가짜 API와 임시 폴더만 써요.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -10,7 +10,7 @@ import { createLedger, snapshotFromFile, accountKey, SNAPSHOT_KEEP } from '../le
 import { adAllowed } from '../ad-guard.mjs';
 
 const require = createRequire(import.meta.url);
-const FD = require('../public/final-dedup.js');
+const LedgerUi = require('../public/ledger.js');
 const ACC = '7315747';
 const dirs = [];
 const tmp = () => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'kt-ledger-')); dirs.push(d); return d; };
@@ -81,8 +81,8 @@ test('API 스냅샷: 파워링크 캠페인만, 조회(GET)만, 필드 정리, �
   assert.equal(k['nkw-mo2'].on, false, 'userLock true → OFF'); assert.equal(k['nkw-mo2'].bid, 900);
   assert.equal(k['nkw-pc1'].on, null, 'userLock 없음 → 모름(추측 안 함)');
   const g = Object.fromEntries(st.ledger.groups.map((x) => [x.id, x]));
-  assert.deepEqual(g['grp-mo'].devices, { pc: false, mobile: true }); assert.equal(FD.groupScope(g['grp-mo']), 'mo');
-  assert.equal(g['grp-pc'].on, false); assert.equal(FD.groupScope(g['grp-pc']), 'pc');
+  assert.deepEqual(g['grp-mo'].devices, { pc: false, mobile: true }); assert.equal(LedgerUi.groupScope(g['grp-mo']), 'mo');
+  assert.equal(g['grp-pc'].on, false); assert.equal(LedgerUi.groupScope(g['grp-pc']), 'pc');
   assert.ok(api.calls.length > 0 && api.calls.every((c) => c.method === 'GET' && adAllowed(c.method, c.uri)), '허용된 조회만');
   assert.ok(api.calls.every((c) => c.retryRateLimit === true));
   assert.equal(snapFiles(dir).length, 1);
@@ -146,119 +146,6 @@ test('T1-3 키워드가 1,000개를 넘으면 baseSearchId로 다음 페이지�
   await fetchOnce(L2);
   assert.equal(L2.state().ledger.counts.keywords, 1001);
   assert.equal(api2.calls.filter((c) => c.uri === '/ncc/keywords' && c.query.nccAdgroupId === 'grp-mo').length, 2);
-});
-
-// ------------------------------------------------ 판정표 고정 자료 (설계서 5-2)
-const NOW = Date.parse('2026-12-11T12:00:00Z');
-const LEDGER = {
-  groups: {
-    'grp-t': { name: '대상 MO', scope: 'mo' },
-    'grp-m2': { name: '다른 MO', devices: { pc: false, mobile: true } },
-    'grp-p': { name: 'PC', scope: 'pc' },
-    'grp-u': { name: '범위 모름' },
-  },
-  keywords: [
-    { id: 'nkw-1', gid: 'grp-t', kw: '이미운영', on: true },
-    { id: 'nkw-2', gid: 'grp-t', kw: '꺼둔키워드', on: false },
-    { id: 'nkw-3', gid: 'grp-t', kw: '삭제된키워드', on: true, goneAt: '2026-12-10T00:00:00Z' },
-    { id: 'nkw-4', gid: 'grp-m2', kw: '같은기기다른그룹', on: true },
-    { id: 'nkw-5', gid: 'grp-p', kw: '다른기기만', on: true },
-    { id: 'nkw-6', gid: 'grp-u', kw: '범위모름', on: true },
-    { id: 'nkw-7', gid: 'grp-m2', kw: '운전자 보험 추천', on: true },
-    { id: 'nkw-8', gid: 'grp-m2', kw: 'A/S센터', on: true },
-    { id: 'nkw-9', gid: 'grp-m2', kw: '운전자보험', on: true },
-    { id: 'nkw-10', gid: 'grp-m2', kw: '다이렉트보험', on: true },
-    { id: 'nkw-11', gid: 'grp-t', kw: '상태모름', on: null },
-    { id: 'nkw-12', gid: 'grp-p', kw: '꺼진다른기기', on: false },
-    { id: 'nkw-13', gid: 'grp-m2', kw: '꺼진같은기기', on: false },
-  ],
-};
-const CTX = {
-  now: NOW, snapshotAt: '2026-12-11T09:00:00Z', ledger: LEDGER, target: { groupId: 'grp-t' },
-  refLists: [{ name: '기존 목록', keywords: ['참고목록키워드'] }],
-  batches: [{ name: '1211 분석 중', stage: 'analyze', keywords: ['작업키워드'] }, { name: '1210 업로드 대기', stage: 'upload', keywords: ['업로드키워드'] }],
-  excluded: [{ keyword: '제외했던키워드', reason: '브랜드', batch: '1209' }],
-};
-const CASES = [
-  ['이미 운영', '이미 운영 중', 'block', /같은 광고그룹/], // R2
-  ['상태모름', '이미 운영 중', 'block', /상태 미확인/], // R2 (상태 모름은 운영 중으로)
-  ['꺼둔키워드', '재활성화 후보', 'separate', /대상 그룹/], // R5 같은 그룹 OFF
-  ['삭제된키워드', '재활성화 후보', 'separate', /대상 그룹/], // R5 같은 그룹 삭제됨
-  ['같은기기다른그룹', '그룹 간 중복', 'decide', /같은 기기/], // R3
-  ['범위모름', '그룹 간 중복', 'decide', /기기 범위를 몰라/], // R3 (범위 모름 → 선택 필요)
-  ['다른기기만', '다른 기기 운영 중', 'go', /정상 진행/], // R4
-  ['꺼진같은기기', '재활성화 후보', 'separate', /다른 그룹/], // R5 다른 그룹 OFF (같은 기기)
-  ['꺼진다른기기', '등록 가능', 'go', /^$/], // 다른 기기의 OFF는 영향 없음
-  ['작업키워드', '다른 작업 진행 중', 'go', /1211 분석 중/], // R7 업로드 전
-  ['업로드키워드', '다른 작업과 겹침', 'block', /업로드 대기 이후/], // R7 업로드 대기 이후
-  ['추천 운전자 보험', '확인 필요', 'decide', /어순만 다른/], // R8 어순
-  ['AS센터', '확인 필요', 'decide', /기호/], // R8 K2(기호)
-  ['운전자보험비교', '참고', 'go', /포함/], // R9 포함
-  ['다이렉드보험', '참고', 'go', /1글자 차이/], // R9 1글자
-  ['참고 목록 키워드', '참고', 'go', /참고 목록/], // R10
-  ['제외했던키워드', '등록 가능', 'go', /^$/], // R6은 1차(발굴)에서만
-  ['완전 새 키워드', '등록 가능', 'go', /^$/], // 신규
-  ['완전새키워드', '후보 중복', 'merge', /번째 줄/], // R1 (K1 같음)
-];
-
-test('T1-4 판정표: 같은 그룹·기기·ON/OFF·어순·K2·포함·참고 목록·다른 작업·후보 중복', () => {
-  const R = FD.judge(CASES.map((c) => c[0]), CTX, { stage: 'final' });
-  assert.equal(R.rows.length, CASES.length);
-  R.rows.forEach((row, i) => {
-    const [kw, verdict, action, reason] = CASES[i];
-    assert.equal(row.verdict, verdict, `${kw}: ${row.verdict} (${row.reason})`);
-    assert.equal(row.action, action, `${kw} action`);
-    assert.match(row.reason, reason, `${kw} reason: ${row.reason}`);
-  });
-  const by = Object.fromEntries(R.rows.map((r) => [r.keyword, r]));
-  assert.equal(by['같은기기다른그룹'].matches[0].group, '다른 MO');
-  assert.equal(by['같은기기다른그룹'].matches[0].scope, 'mo', 'API 타게팅 값으로 기기 범위를 앎');
-  assert.equal(by['상태모름'].matches[0].on, 'unknown');
-  assert.equal(by['삭제된키워드'].matches[0].on, 'gone');
-  assert.equal(R.provisional, false);
-  assert.equal(R.target.scope, 'mo');
-  // 1차(발굴) 단계: 막지 않고 표시만, 이전 제외는 숨김
-  const F = FD.judge(['이미운영', '같은기기다른그룹', '제외했던키워드', '작업키워드', '업로드키워드'], CTX, { stage: 'first' });
-  assert.deepEqual(F.rows.map((r) => [r.verdict, r.action]), [['운영 중', 'hide'], ['운영 중', 'info'], ['이전 제외', 'hide'], ['다른 작업 진행 중', 'info'], ['다른 작업 진행 중', 'info']]);
-  assert.equal(F.provisional, false, '1차 단계는 임시 결과로 막지 않음');
-  // 대상 그룹을 PC로 바꾸면 '같은 기기' 판정이 뒤집힘
-  const P = FD.judge(['같은기기다른그룹', '다른기기만'], { ...CTX, target: { groupId: 'grp-t', scope: 'pc' } });
-  assert.deepEqual(P.rows.map((r) => r.verdict), ['다른 기기 운영 중', '그룹 간 중복']);
-  // 사용자가 '어순 무시'를 끄면 어순 차이는 확인 필요로 잡지 않음
-  const O = FD.judge(['추천 운전자 보험'], { ...CTX, dedup: { order: false } });
-  assert.notEqual(O.rows[0].verdict, '확인 필요');
-});
-
-test('T1-4 등록 목록: 선택 필요 줄을 모두 정해야 받을 수 있고, 진행·진행 선택만 들어감', () => {
-  const R = FD.judge(CASES.map((c) => c[0]), CTX);
-  const decide = R.rows.filter((r) => r.action === 'decide');
-  assert.equal(decide.length, 4);
-  const none = FD.exportable(R);
-  assert.equal(none.ok, false); assert.equal(none.pending, 4); assert.deepEqual(none.rows, []);
-  const d = new Map(decide.map((r, i) => [r.k1, i === 0 ? 'skip' : 'go']));
-  const ex = FD.exportable(R, d);
-  assert.equal(ex.ok, true); assert.equal(ex.pending, 0);
-  const kws = ex.rows.map((r) => r.keyword);
-  assert.ok(!kws.includes('같은기기다른그룹'), '제외를 고른 줄은 빠짐');
-  for (const k of ['범위모름', '추천 운전자 보험', 'AS센터', '다른기기만', '완전 새 키워드', '참고 목록 키워드']) assert.ok(kws.includes(k), k);
-  for (const k of ['이미 운영', '상태모름', '꺼둔키워드', '업로드키워드', '완전새키워드']) assert.ok(!kws.includes(k), k);
-});
-
-test('T1-5 24시간 넘은 스냅샷은 임시 결과: 등록 목록 받기·저장을 막는다', () => {
-  const fresh = FD.judge(['새키워드'], { ...CTX, snapshotAt: '2026-12-10T12:30:00Z' });
-  assert.equal(fresh.provisional, false); assert.equal(FD.exportable(fresh).ok, true);
-  const stale = FD.judge(['새키워드'], { ...CTX, snapshotAt: '2026-12-10T11:00:00Z' });
-  assert.equal(Math.round(stale.ageHours), 25);
-  assert.equal(stale.provisional, true); assert.equal(stale.blockedNext, true);
-  const ex = FD.exportable(stale);
-  assert.equal(ex.ok, false, '선택할 줄이 없어도 임시 결과면 막음'); assert.equal(ex.pending, 0);
-  assert.equal(FD.judge(['새키워드'], { ...CTX, snapshotAt: '' }).provisional, true, '스냅샷이 없으면 임시');
-  assert.equal(FD.judge(['새키워드'], { ...CTX, snapshotAt: 'not-a-date' }).provisional, true);
-  // 화면도 같은 값으로 버튼을 막는지
-  const src = fs.readFileSync(new URL('../public/final-dedup.js', import.meta.url), 'utf8');
-  assert.match(src, /\$\('#fdExport'\)\.disabled = !ex\.ok/);
-  assert.match(src, /\$\('#fdSave'\)\.disabled = R\.provisional/);
-  assert.match(src, /if \(!R \|\| R\.provisional\) return;/);
 });
 
 // ------------------------------------------------ 파일 스냅샷 · 보관 · 기기 범위 · HTTP
@@ -330,11 +217,11 @@ test('광고그룹 기기 범위: 버전이 다르면 거부, 직접 정한 값�
   assert.throws(() => L.setScope({ gid: 'grp-none', scope: 'pc', version: v0 }), (e) => e.status === 404);
   assert.equal(L.setScope({ gid: 'grp-mo', scope: 'all', version: v0 }).version, v0 + 1);
   const g = () => L.state().ledger.groups.find((x) => x.id === 'grp-mo');
-  assert.equal(g().scope, 'all'); assert.equal(FD.groupScope(g()), 'all');
+  assert.equal(g().scope, 'all'); assert.equal(LedgerUi.groupScope(g()), 'all');
   await fetchOnce(L);
   assert.equal(g().scope, 'all', '새 스냅샷이 앱 정보를 지우지 않음');
   L.setScope({ gid: 'grp-mo', scope: '', version: L.state().ledger.version });
-  assert.equal(g().scope, null); assert.equal(FD.groupScope(g()), 'mo', '지우면 API 타게팅 값으로');
+  assert.equal(g().scope, null); assert.equal(LedgerUi.groupScope(g()), 'mo', '지우면 API 타게팅 값으로');
 });
 
 function call(L, method, pathname, body, headers = {}) {
@@ -343,7 +230,7 @@ function call(L, method, pathname, body, headers = {}) {
     L.handle({ method, headers }, res, new URL(pathname, 'http://localhost'), (_r, status, obj) => resolve({ status, body: obj, headers: res.headers }), async () => body);
   });
 }
-test('HTTP: 조회·405·교차 사이트 차단·API 없음·결과 저장 조건', async () => {
+test('HTTP: 조회·405·교차 사이트 차단·API 없음·원장 가져오기', async () => {
   const L = createLedger({ dir: tmp(), adRequest: null, accountId: () => '', pause: 0 });
   const st = await call(L, 'GET', '/api/ledger');
   assert.equal(st.status, 200); assert.equal(st.body.ledger.snapshot, null); assert.equal(st.headers['Cache-Control'], 'no-store');
@@ -351,26 +238,25 @@ test('HTTP: 조회·405·교차 사이트 차단·API 없음·결과 저장 조�
   assert.equal((await call(L, 'POST', '/api/ledger', {})).status, 405);
   assert.equal((await call(L, 'POST', '/api/ledger/import', {}, { 'sec-fetch-site': 'cross-site' })).status, 403);
   assert.equal((await call(L, 'POST', '/api/ledger/fetch', {})).status, 503);
-  assert.equal((await call(L, 'POST', '/api/ledger/checks', { rows: [{ keyword: 'a' }] })).status, 409, '스냅샷 없으면 결과 저장 안 함');
   const bad = await call(L, 'POST', '/api/ledger/import', { fileName: 'x.csv', rows: [{ line: 5, gid: 'x', id: 'y', kw: 'z' }] });
   assert.equal(bad.status, 400); assert.match(bad.body.error, /5행/);
   const ok = await call(L, 'POST', '/api/ledger/import', { fileName: 'x.csv', rows: [fileRow(2, 'grp-mo', 'nkw-1', '키워드')] });
   assert.equal(ok.status, 200);
-  const saved = await call(L, 'POST', '/api/ledger/checks', { snapshotAt: ok.body.snapshot.fetchedAt, target: { groupId: 'grp-mo', groupName: 'MO 그룹', scope: 'mo' }, counts: { '등록 가능': 1 }, rows: [{ keyword: '새키워드', verdict: '등록 가능', action: 'go' }] });
-  assert.equal(saved.status, 200);
-  const list = await call(L, 'GET', '/api/ledger/checks');
-  assert.equal(list.body.checks.length, 1); assert.equal(list.body.checks[0].target.groupName, 'MO 그룹');
+  const state = await call(L, 'GET', '/api/ledger');
+  assert.equal(state.body.ledger.counts.keywords, 1);
+  assert.ok(!Object.hasOwn(state.body, 'checks'));
+  assert.equal((await call(L, 'GET', '/api/ledger/checks')).status, 404);
+  assert.equal((await call(L, 'POST', '/api/ledger/checks', { rows: [] })).status, 404);
 });
 
-test('화면 연결: 메뉴 2개(지연 로드)·서버 라우트·재시작 보호', () => {
+test('화면 연결: 최종 중복과 New만 제거, 원장 지연 로드와 메뉴 유지', () => {
   const layout = fs.readFileSync(new URL('../public/layout.js', import.meta.url), 'utf8');
   const server = fs.readFileSync(new URL('../server.mjs', import.meta.url), 'utf8');
   const html = fs.readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
-  assert.match(layout, /\['fdup', '최종 중복'\]/); assert.match(layout, /\['ledger', '운영 원장'\]/);
-  assert.match(layout, /fdup: \(\) => window\.__FDUP \? undefined : loadScript\('final-dedup\.js'\)/);
-  assert.match(layout, /ledger: \(\) => window\.__LEDGER \? undefined : loadScript\('final-dedup\.js'\)\.then\(\(\) => loadScript\('ledger\.js'\)\)/);
-  assert.match(layout, /isOn\('ledgerView'\) \? 'ledger' : isOn\('fdupView'\) \? 'fdup'/);
-  for (const old of ['analyze', 'kt', 'ai', 'dup', 'bulk', 'bid', 'terms', 'copy', 'mock']) assert.match(layout, new RegExp(`\\['${old}', '`), `기존 메뉴 ${old} 유지`);
+  assert.doesNotMatch(layout, /fdup|NAV_NEW|as-new/); assert.match(layout, /\['ledger', '운영 원장'\]/);
+  assert.match(layout, /ledger: \(\) => window\.__LEDGER \? undefined : loadScript\('ledger\.js'\)/);
+  assert.match(layout, /isOn\('ledgerView'\) \? 'ledger'/);
+  for (const old of ['analyze', 'kt', 'ai', 'dup', 'bulk', 'plt', 'bid', 'terms', 'copy', 'mock']) assert.match(layout, new RegExp(`\\['${old}', '`), `기존 메뉴 ${old} 유지`);
   assert.ok(!/<script\s+src="(final-dedup|ledger)\.js"/.test(html), '처음 화면에서는 읽지 않음');
   assert.match(server, /if \(LEDGER_ROUTES\.includes\(u\.pathname\)\) return await LEDGER\.handle\(req, res, u, send, readBody\);/);
   assert.match(server, /LEDGER\.job\?\.running && u\.searchParams\.get\('force'\) !== '1'/);
@@ -378,12 +264,10 @@ test('화면 연결: 메뉴 2개(지연 로드)·서버 라우트·재시작 보
 });
 
 test('서버를 다시 시작하기 전(예전 서버)의 404는 안내 문구로, 새 서버의 JSON 오류는 그대로', async () => {
-  await assert.rejects(FD.readJson(new Response('Not found', { status: 404 })), (e) => e.message === FD.OLD_SERVER && /다시 시작/.test(e.message));
-  assert.deepEqual(await FD.readJson(new Response(JSON.stringify({ error: '원장에 없는 광고그룹이에요.' }), { status: 404 })), { error: '원장에 없는 광고그룹이에요.' });
-  await assert.rejects(FD.readJson(new Response('<html>', { status: 502 })), /서버 응답을 읽지 못했어요 \(502\)/);
-  assert.deepEqual(await FD.readJson(new Response('{"ok":true}', { status: 200 })), { ok: true });
+  await assert.rejects(LedgerUi.readJson(new Response('Not found', { status: 404 })), (e) => e.message === LedgerUi.OLD_SERVER && /다시 시작/.test(e.message));
+  assert.deepEqual(await LedgerUi.readJson(new Response(JSON.stringify({ error: '원장에 없는 광고그룹이에요.' }), { status: 404 })), { error: '원장에 없는 광고그룹이에요.' });
+  await assert.rejects(LedgerUi.readJson(new Response('<html>', { status: 502 })), /서버 응답을 읽지 못했어요 \(502\)/);
+  assert.deepEqual(await LedgerUi.readJson(new Response('{"ok":true}', { status: 200 })), { ok: true });
   const ledgerUi = fs.readFileSync(new URL('../public/ledger.js', import.meta.url), 'utf8');
-  const fdupUi = fs.readFileSync(new URL('../public/final-dedup.js', import.meta.url), 'utf8');
-  assert.ok(!/\.json\(\)/.test(ledgerUi.replace(/\(r\) => r\.json\(\)/, '')), '운영 원장 화면은 응답을 readJson으로만 읽음');
-  assert.equal((fdupUi.match(/\.json\(\)/g) || []).length, 0, '최종 중복 화면은 응답을 readJson으로만 읽음');
+  assert.ok(!/\.json\(\)/.test(ledgerUi), '운영 원장 화면은 응답을 readJson으로만 읽음');
 });

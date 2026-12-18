@@ -1,11 +1,22 @@
 // 7 운영 원장 화면 (2026-12-11 재설계 Phase 1)
 // 네이버 검색광고 계정의 파워링크 캠페인·광고그룹·키워드를 조회만 해서 쌓은 원장을 보여 줘요.
 // - 스냅샷 받기: API 전체 조회(진행 상황·경과 시간·중지) 또는 광고다운로드 파일 가져오기
-// - 광고그룹 기기 범위: 최종 중복의 '같은 기기 · 다른 기기' 판정에 써요 (앱에만 저장, 계정에는 쓰지 않음)
+// - 광고그룹 기기 범위: 원장에서 관리해요 (앱에만 저장, 계정에는 쓰지 않음)
 // - 기존 키워드 목록은 참고용으로 읽기만 해요
 (function () {
   'use strict';
-  const FD = window.FinalDedup;
+  const STALE_HOURS = 24;
+  const SCOPE_LABEL = { pc: 'PC', mo: '모바일', all: 'PC+모바일' };
+  const scopeOf = (v) => (v === 'pc' || v === 'mo' || v === 'all' ? v : null);
+  const devicesToScope = (d) => (d && typeof d.pc === 'boolean' && typeof d.mobile === 'boolean' ? (d.pc && d.mobile ? 'all' : d.pc ? 'pc' : d.mobile ? 'mo' : null) : null);
+  const groupScope = (g) => scopeOf(g?.scope) || devicesToScope(g?.devices);
+  const ageHours = (at, now = Date.now()) => { const t = Date.parse(at); return Number.isFinite(t) ? Math.max(0, (now - t) / 3600000) : Infinity; };
+  const OLD_SERVER = '운영 원장은 서버를 다시 시작한 뒤 쓸 수 있어요. 위쪽 띠의 [서버 다시 시작]을 누르거나 start.bat을 다시 실행해 주세요.';
+  async function readJson(r) {
+    const text = await r.text();
+    try { return JSON.parse(text); } catch { throw Object.assign(new Error(r.status === 404 ? OLD_SERVER : `서버 응답을 읽지 못했어요 (${r.status}).`), { status: r.status }); }
+  }
+  if (typeof module !== 'undefined' && module.exports) { module.exports = { groupScope, ageHours, readJson, OLD_SERVER }; return; }
   const $ = (id) => document.getElementById(String(id).replace(/^#/, ''));
   const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   const fmtN = (n) => Number(n || 0).toLocaleString('ko-KR');
@@ -14,15 +25,13 @@
   const fmtDay = (at) => { const t = new Date(at); return isNaN(t) ? '' : `${t.getFullYear()}.${t.getMonth() + 1}.${t.getDate()}`; };
   const ageText = (h) => (!Number.isFinite(h) ? '받은 적 없음' : h < 1 ? `${Math.max(1, Math.round(h * 60))}분 전` : h < 48 ? `${Math.round(h)}시간 전` : `${Math.round(h / 24)}일 전`);
   const elapsed = (ms) => { const s = Math.max(0, Math.round(ms / 1000)); return s < 60 ? `${s}초` : `${Math.floor(s / 60)}분 ${pad(s % 60)}초`; };
-  const SCOPE_LABEL = FD?.SCOPE_LABEL || { pc: 'PC', mo: '모바일', all: 'PC+모바일' };
-  const readJson = FD?.readJson || ((r) => r.json()); // 서버를 다시 시작하기 전(예전 서버)의 404는 안내 문구로 바꿔 줘요
   const PAGE = 300;
   const S = { st: null, q: '', status: '', gid: '', shown: PAGE, onlyUnset: false, refs: [], poll: 0, pollJob: '' };
 
   const v = document.createElement('main');
   v.id = 'ledgerView'; v.className = 'ai-main sec hidden'; v.setAttribute('aria-labelledby', 'lgHeading');
   v.innerHTML = `<header><h2 id="lgHeading">운영 원장 <span class="muted" style="font-size:13px;font-weight:500">7단계 · 계정 스냅샷</span></h2>
-    <p>네이버 검색광고 계정의 파워링크 캠페인·광고그룹·키워드를 <b>조회만</b> 해서 쌓아요. 최종 중복은 이 원장을 기준으로 판정해요. 계정에는 아무것도 쓰지 않아요.</p></header>
+    <p>네이버 검색광고 계정의 파워링크 캠페인·광고그룹·키워드를 <b>조회만</b> 해서 쌓아요. 계정에는 아무것도 쓰지 않아요.</p></header>
     <div class="card st-card" aria-labelledby="lgSnapTitle">
       <div class="st-tools"><b id="lgSnapTitle">스냅샷</b><span id="lgSnap" class="muted">읽는 중...</span></div>
       <div class="st-tools">
@@ -37,14 +46,14 @@
         <ul class="muted" style="font-size:12px;margin:6px 0 0 18px;padding:0">
           <li>API: 파워링크 캠페인 → 광고그룹 → 키워드 순서로 1,000개씩 읽어요(조회만). 하나라도 실패하거나 중간에 계정이 바뀌면 저장하지 않고 이전 스냅샷을 그대로 둬요.</li>
           <li>파일: 네이버 광고다운로드 원본(광고그룹ID·키워드ID·키워드 열)을 넣으면 <b>그 파일에 있는 광고그룹만</b> 갱신해요. 파일에 없는 그룹을 삭제로 보지 않아요. 한 행이라도 이상하면 전체를 가져오지 않아요.</li>
-          <li>ON/OFF 값이 없으면 상태는 '모름'으로 두고, 최종 중복에서는 운영 중으로 봐요(안전한 쪽).</li>
+          <li>ON/OFF 값이 없으면 상태는 '모름'으로 표시해요.</li>
           <li>스냅샷은 최근 20개(30일)만 보관해요. 이 PC의 data\\ledger 폴더에만 저장되고 GitHub 백업에는 올라가지 않아요.</li>
         </ul></details>
     </div>
     <div class="card st-card" id="lgSummary"></div>
     <section class="card st-card" aria-labelledby="lgGroupTitle">
       <div class="st-tools"><b id="lgGroupTitle">광고그룹 기기 범위</b><label><input type="checkbox" id="lgUnset"> 기기 미지정만</label><span class="muted" id="lgGroupInfo"></span></div>
-      <p class="muted" style="font-size:12px;margin:2px 0 6px">같은 키워드가 <b>같은 기기</b>의 다른 그룹에서 운영 중이면 '그룹 간 중복(선택 필요)', <b>다른 기기</b>면 정상 진행으로 판정해요. API 타게팅 값이 있으면 그 값을 쓰고, 여기서 직접 정하면 직접 정한 값이 먼저예요.</p>
+      <p class="muted" style="font-size:12px;margin:2px 0 6px">광고그룹의 기기 범위를 원장과 내보내기에 표시해요. API 타게팅 값이 있으면 그 값을 쓰고, 여기서 직접 정하면 직접 정한 값이 먼저예요.</p>
       <div class="tbl-wrap" id="lgGroups" style="max-height:420px"></div>
     </section>
     <section class="card st-card" aria-labelledby="lgKwTitle">
@@ -58,7 +67,7 @@
       <div class="st-tools"><button type="button" class="btn sm hidden" id="lgMore">더 보기</button><button type="button" class="btn sm" id="lgXlsx">보이는 조건으로 엑셀 받기</button><button type="button" class="btn sm" id="lgTsv">TSV 복사</button><span class="muted" id="lgExportMsg"></span></div>
     </section>
     <section class="card st-card" aria-labelledby="lgRefTitle">
-      <div class="st-tools"><b id="lgRefTitle">참고 목록 (읽기 전용)</b><span class="muted">기존 키워드 목록이에요. 원장과 별개라 여기서는 바꾸지 않아요. 최종 중복에서 켜면 '참고'로만 표시해요.</span></div>
+      <div class="st-tools"><b id="lgRefTitle">참고 목록 (읽기 전용)</b><span class="muted">기존 키워드 목록이에요. 원장과 별개라 여기서는 바꾸지 않아요.</span></div>
       <div id="lgRefs" class="muted"></div>
     </section>
     <section class="card st-card" aria-labelledby="lgHistTitle">
@@ -68,7 +77,6 @@
   $('main').after(v);
 
   const groupsById = () => new Map((S.st?.ledger?.groups || []).map((g) => [g.id, g]));
-  const scopeOf = (g) => (FD ? FD.groupScope(g) : g?.scope || null);
   const devicesText = (d) => (!d ? '-' : d.pc && d.mobile ? 'PC+모바일' : d.pc ? 'PC' : d.mobile ? '모바일' : '없음');
   const stateOf = (k) => (k.goneAt ? 'gone' : k.on === true ? 'on' : k.on === false ? 'off' : 'unknown');
   const STATE_CHIP = { on: '<span class="st" data-s="신규">ON</span>', off: '<span class="st" data-s="유사">OFF</span>', unknown: '<span class="st muted">모름</span>', gone: '<span class="st" data-s="중복">삭제됨</span>' };
@@ -89,9 +97,9 @@
   function draw() { drawSnap(); drawSummary(); drawGroups(); drawGroupSelect(); drawKw(); drawRefs(); drawHist(); }
 
   function drawSnap() {
-    const st = S.st, snap = st.ledger.snapshot, h = FD ? FD.ageHours(snap?.fetchedAt) : Infinity, stale = !snap || h > (FD?.STALE_HOURS ?? 24);
+    const st = S.st, snap = st.ledger.snapshot, h = ageHours(snap?.fetchedAt), stale = h > STALE_HOURS;
     $('lgSnap').innerHTML = snap
-      ? `${esc(fmtAt(snap.fetchedAt))} (${esc(ageText(h))}) · ${snap.source === 'api' ? 'API 전체 조회' : `파일 '${esc(snap.fileName || '')}' (파일에 있는 그룹만)`} ${stale ? `<span class="st" data-s="중복">${FD?.STALE_HOURS ?? 24}시간 넘음 · 최종 중복 결과는 임시</span>` : '<span class="st" data-s="신규">최신</span>'}${snap.otherCampaignCount ? ` · 파워링크가 아닌 캠페인 ${fmtN(snap.otherCampaignCount)}개는 건너뜀` : ''}`
+      ? `${esc(fmtAt(snap.fetchedAt))} (${esc(ageText(h))}) · ${snap.source === 'api' ? 'API 전체 조회' : `파일 '${esc(snap.fileName || '')}' (파일에 있는 그룹만)`} ${stale ? `<span class="st" data-s="중복">${STALE_HOURS}시간 넘음</span>` : '<span class="st" data-s="신규">최신</span>'}${snap.otherCampaignCount ? ` · 파워링크가 아닌 캠페인 ${fmtN(snap.otherCampaignCount)}개는 건너뜀` : ''}`
       : '아직 받은 스냅샷이 없어요. API로 받거나 광고다운로드 파일을 가져와 주세요.';
     const running = !!st.job?.running;
     $('lgFetch').disabled = running || !st.account.apiConfigured;
@@ -101,15 +109,15 @@
   }
   function drawSummary() {
     const c = S.st.ledger.counts, groups = S.st.ledger.groups.filter((g) => !g.goneAt);
-    const unset = groups.filter((g) => !scopeOf(g)).length;
+    const unset = groups.filter((g) => !groupScope(g)).length;
     $('lgSummary').innerHTML = `<div class="st-tools" style="gap:6px 18px"><span>캠페인 <b>${fmtN(c.campaigns)}</b></span><span>광고그룹 <b>${fmtN(c.groups)}</b></span><span>키워드 <b>${fmtN(c.keywords)}</b> <span class="muted">(ON ${fmtN(c.on)} · OFF ${fmtN(c.off)} · 모름 ${fmtN(c.unknown)})</span></span><span class="muted">삭제됨(스냅샷 기준) ${fmtN(c.gone)}</span>${unset ? `<span class="st" data-s="유사">기기 미지정 그룹 ${fmtN(unset)}</span>` : ''}</div><p class="muted" style="font-size:12px;margin:4px 0 0">네이버 광고관리 화면의 캠페인·광고그룹·키워드 수와 같은지 한 번 확인해 주세요. 다르면 스냅샷을 다시 받아 주세요.</p>`;
   }
   function drawGroups() {
-    const list = S.st.ledger.groups.filter((g) => !g.goneAt && (!S.onlyUnset || !scopeOf(g)))
+    const list = S.st.ledger.groups.filter((g) => !g.goneAt && (!S.onlyUnset || !groupScope(g)))
       .sort((a, b) => String(a.campaignName).localeCompare(String(b.campaignName), 'ko') || String(a.name).localeCompare(String(b.name), 'ko'));
     $('lgGroupInfo').textContent = `${fmtN(list.length)}개`;
     const opt = (g) => ['', 'pc', 'mo', 'all'].map((s) => `<option value="${s}" ${(g.scope || '') === s ? 'selected' : ''}>${s ? SCOPE_LABEL[s] : g.devices ? `API 값 따르기 (${devicesText(g.devices)})` : '미지정'}</option>`).join('');
-    $('lgGroups').innerHTML = list.length ? `<table class="rel" style="min-width:760px"><thead><tr><th class="l">캠페인</th><th class="l">광고그룹</th><th>키워드 (ON/전체)</th><th>API 타게팅</th><th class="l" style="width:220px">기기 범위</th><th>판정에 쓰는 값</th></tr></thead><tbody>${list.map((g) => `<tr><td class="l">${esc(g.campaignName || '-')}</td><td class="l">${esc(g.name)}${g.on === false ? ' <span class="st" data-s="유사">그룹 OFF</span>' : ''}</td><td>${fmtN(g.onCount)}/${fmtN(g.keywordCount)}</td><td>${esc(devicesText(g.devices))}</td><td class="l"><select class="hsel" data-scope="${esc(g.id)}" aria-label="${esc(g.name)} 기기 범위">${opt(g)}</select></td><td>${scopeOf(g) ? esc(SCOPE_LABEL[scopeOf(g)]) : '<span class="muted">모름</span>'}</td></tr>`).join('')}</tbody></table>`
+    $('lgGroups').innerHTML = list.length ? `<table class="rel" style="min-width:760px"><thead><tr><th class="l">캠페인</th><th class="l">광고그룹</th><th>키워드 (ON/전체)</th><th>API 타게팅</th><th class="l" style="width:220px">기기 범위</th><th>적용 기기</th></tr></thead><tbody>${list.map((g) => `<tr><td class="l">${esc(g.campaignName || '-')}</td><td class="l">${esc(g.name)}${g.on === false ? ' <span class="st" data-s="유사">그룹 OFF</span>' : ''}</td><td>${fmtN(g.onCount)}/${fmtN(g.keywordCount)}</td><td>${esc(devicesText(g.devices))}</td><td class="l"><select class="hsel" data-scope="${esc(g.id)}" aria-label="${esc(g.name)} 기기 범위">${opt(g)}</select></td><td>${groupScope(g) ? esc(SCOPE_LABEL[groupScope(g)]) : '<span class="muted">모름</span>'}</td></tr>`).join('')}</tbody></table>`
       : `<p class="muted" style="padding:8px">${S.onlyUnset ? '기기 미지정 그룹이 없어요.' : '광고그룹이 없어요.'}</p>`;
     v.querySelectorAll('[data-scope]').forEach((sel) => (sel.onchange = () => setScope(sel.dataset.scope, sel.value, sel)));
   }
@@ -151,14 +159,14 @@
     $('lgKwInfo').textContent = `${fmtN(list.length)}개`;
     const rows = list.slice(0, S.shown);
     const url = (k) => [k.pcUrl ? `<a class="ext" href="${esc(k.pcUrl)}" target="_blank" rel="noopener noreferrer">PC</a>` : '', k.mobileUrl ? `<a class="ext" href="${esc(k.mobileUrl)}" target="_blank" rel="noopener noreferrer">MO</a>` : ''].filter(Boolean).join(' ') || '<span class="muted">-</span>';
-    $('lgKw').innerHTML = `<table class="rel" style="min-width:900px"><thead><tr><th class="l">키워드</th><th class="l">캠페인 › 광고그룹</th><th>기기</th><th>상태</th><th>입찰가</th><th>최종 URL</th><th>처음 본 날</th><th>마지막 본 날</th></tr></thead><tbody>${rows.map((k) => { const g = G.get(k.gid), s = stateOf(k), sc = scopeOf(g); return `<tr><td class="l">${esc(k.kw)}</td><td class="l">${esc(g?.campaignName ? g.campaignName + ' › ' : '')}${esc(g?.name || k.gid)}</td><td>${sc ? esc(SCOPE_LABEL[sc]) : '<span class="muted">미지정</span>'}</td><td>${STATE_CHIP[s]}${s === 'gone' ? `<div class="muted" style="font-size:11px">${esc(fmtDay(k.goneAt))}</div>` : ''}</td><td>${esc(bidText(k, g))}</td><td>${url(k)}</td><td>${esc(fmtDay(k.firstSeenAt))}</td><td>${esc(fmtDay(k.lastSeenAt))}</td></tr>`; }).join('') || `<tr><td colspan="8" class="l muted" style="padding:16px">${S.st.ledger.snapshot ? '조건에 맞는 키워드가 없어요.' : '스냅샷을 받으면 키워드가 여기 보여요.'}</td></tr>`}</tbody></table>`;
+    $('lgKw').innerHTML = `<table class="rel" style="min-width:900px"><thead><tr><th class="l">키워드</th><th class="l">캠페인 › 광고그룹</th><th>기기</th><th>상태</th><th>입찰가</th><th>최종 URL</th><th>처음 본 날</th><th>마지막 본 날</th></tr></thead><tbody>${rows.map((k) => { const g = G.get(k.gid), s = stateOf(k), sc = groupScope(g); return `<tr><td class="l">${esc(k.kw)}</td><td class="l">${esc(g?.campaignName ? g.campaignName + ' › ' : '')}${esc(g?.name || k.gid)}</td><td>${sc ? esc(SCOPE_LABEL[sc]) : '<span class="muted">미지정</span>'}</td><td>${STATE_CHIP[s]}${s === 'gone' ? `<div class="muted" style="font-size:11px">${esc(fmtDay(k.goneAt))}</div>` : ''}</td><td>${esc(bidText(k, g))}</td><td>${url(k)}</td><td>${esc(fmtDay(k.firstSeenAt))}</td><td>${esc(fmtDay(k.lastSeenAt))}</td></tr>`; }).join('') || `<tr><td colspan="8" class="l muted" style="padding:16px">${S.st.ledger.snapshot ? '조건에 맞는 키워드가 없어요.' : '스냅샷을 받으면 키워드가 여기 보여요.'}</td></tr>`}</tbody></table>`;
     $('lgMore').classList.toggle('hidden', list.length <= S.shown);
     $('lgMore').textContent = `더 보기 (${fmtN(Math.min(PAGE, list.length - S.shown))}개 더 · 지금 ${fmtN(Math.min(S.shown, list.length))}/${fmtN(list.length)})`;
     $('lgXlsx').disabled = $('lgTsv').disabled = !list.length;
   }
   function exportRows() {
     const G = groupsById();
-    return filtered().map((k) => { const g = G.get(k.gid), sc = scopeOf(g); return [g?.campaignName || '', g?.name || '', k.gid, k.kw, k.id, STATE_TEXT[stateOf(k)], k.bidMode === 'group' ? '그룹 입찰가' : k.bidMode === 'keyword' ? '키워드 입찰가' : '', k.bidMode === 'group' ? g?.bid ?? '' : k.bid ?? '', sc ? SCOPE_LABEL[sc] : '', k.pcUrl || '', k.mobileUrl || '', fmtAt(k.firstSeenAt), fmtAt(k.lastSeenAt), k.goneAt ? fmtAt(k.goneAt) : '']; });
+    return filtered().map((k) => { const g = G.get(k.gid), sc = groupScope(g); return [g?.campaignName || '', g?.name || '', k.gid, k.kw, k.id, STATE_TEXT[stateOf(k)], k.bidMode === 'group' ? '그룹 입찰가' : k.bidMode === 'keyword' ? '키워드 입찰가' : '', k.bidMode === 'group' ? g?.bid ?? '' : k.bid ?? '', sc ? SCOPE_LABEL[sc] : '', k.pcUrl || '', k.mobileUrl || '', fmtAt(k.firstSeenAt), fmtAt(k.lastSeenAt), k.goneAt ? fmtAt(k.goneAt) : '']; });
   }
   const HEAD = ['캠페인', '광고그룹', '광고그룹ID', '키워드', '키워드ID', '상태', '입찰가 방식', '입찰가', '기기 범위', 'PC 최종 URL', '모바일 최종 URL', '처음 본 시각', '마지막 본 시각', '삭제됨(스냅샷 기준)'];
   const stamp = () => { const t = new Date(); return `${t.getMonth() + 1}${pad(t.getDate())}_${pad(t.getHours())}${pad(t.getMinutes())}`; };
@@ -181,8 +189,8 @@
   }
   const snapTime = (f) => { const m = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z/.exec(f); return m ? fmtAt(`${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6]}Z`) : f; };
   function drawHist() {
-    const snaps = S.st.snapshots || [], checks = S.st.checks || [];
-    $('lgHist').innerHTML = `<div class="st-form" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr))"><div><div class="muted" style="font-size:12px">스냅샷 (최근 ${fmtN(snaps.length)}개)</div>${snaps.map((f) => `<div style="font-size:13px">${esc(snapTime(f))}${S.st.ledger.snapshot && f.startsWith(S.st.ledger.snapshot.id) ? ' <span class="st" data-s="신규">지금 기준</span>' : ''}</div>`).join('') || '<div class="muted">없음</div>'}</div><div><div class="muted" style="font-size:12px">최종 중복 결과 (최근 ${fmtN(checks.length)}개)</div>${checks.map((c) => `<div style="font-size:13px">${esc(fmtAt(c.at))} · ${esc(c.target?.groupName || c.target?.groupId || '')} · ${fmtN(c.rows)}개 <span class="muted">(${Object.entries(c.counts || {}).map(([k, n]) => `${esc(k)} ${fmtN(n)}`).join(' · ')})</span></div>`).join('') || '<div class="muted">없음</div>'}</div></div>`;
+    const snaps = S.st.snapshots || [];
+    $('lgHist').innerHTML = `<div class="st-form" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr))"><div><div class="muted" style="font-size:12px">스냅샷 (최근 ${fmtN(snaps.length)}개)</div>${snaps.map((f) => `<div style="font-size:13px">${esc(snapTime(f))}${S.st.ledger.snapshot && f.startsWith(S.st.ledger.snapshot.id) ? ' <span class="st" data-s="신규">지금 기준</span>' : ''}</div>`).join('') || '<div class="muted">없음</div>'}</div></div>`;
   }
 
   // ------------------------------------------------ API 스냅샷: 시작 · 진행 상황 · 중지

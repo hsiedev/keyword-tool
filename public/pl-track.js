@@ -1395,9 +1395,8 @@
     if (S.onCount) {
       if (!m) { m = document.createElement('em'); m.className = 'plt-live'; b.appendChild(m); }
       m.textContent = '추적 중 ' + S.onCount;
-      b.querySelector('.as-new')?.classList.add('hidden');
       b.title = `순위 추적 · 추적 중 ${S.onCount}개`;
-    } else { m?.remove(); b.querySelector('.as-new')?.classList.remove('hidden'); b.title = '순위 추적'; }
+    } else { m?.remove(); b.title = '순위 추적'; }
   }
 
   // 화면이 보이는 동안만 5초마다 상태, 1초마다 남은 시간. 별도 lite 알림은 계속 받음.

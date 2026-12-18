@@ -182,10 +182,10 @@ AI 제공자는 서버의 `PROVIDERS`에 정의돼 있어요.
 - **구글 트렌드**는 비공식이라 언제든 막힐 수 있어요. explore → widgetdata(multiline · relatedsearches · comparedgeo) 순서, 요청 사이 0.9초, 429면 쿠키 새로 받아 최대 3번. 실패한 부분만 errors에 넣고 CSV 가져온 값으로 채움. 관련 검색어가 원래 없는 키워드도 있어요(예: 상조회사).
 - **플래너 CSV**는 UTF-16(탭)인 경우가 많아 화면(google.js decode)에서 글자를 풀어 텍스트로 보내요. 머리글은 '키워드/Keyword' 칸이 있는 줄, 월별 칸은 '검색:/Searches:'로 시작.
 - 테스트: tests\run.mjs '3-2. 구글 모드' (가짜 응답으로 429 재시도 · CSV · 유튜브).
-## 11. 공용 키워드 키 · 운영 원장 · 최종 중복 (2026-12-11 추가)
+## 11. 공용 키워드 키와 운영 원장 (2026-12-11 추가)
 - **키워드 키는 `public/kw-key.js` 한 곳**: 같은 키워드 판단은 `KwKey.k1`(NFC · 띄어쓰기·보이지 않는 문자 제거 · 소문자). 예전부터 대문자로 저장된 키(서버 `normKw`)는 `k1u`. 새 코드에서 `replace(/\s+/g, '')` 식 키를 따로 만들지 마세요. 어순 · 기호 · 동의어(K2) 차이는 자동으로 빼지 말고 '확인 필요'로만 표시해요.
 - **네이버 목록 머리글 · 요약 줄**: `public/naver-export.js`의 `cleanKeywords` · `isSummary`를 쓰세요. 저장 · 비교에서만 빼고 원본 파일은 그대로 둬요.
 - **순위별 평균 입찰가 응답**: `bid-review.mjs`의 `mapPositionBids`로만 키워드에 붙이세요. 배열 순서로 키워드를 짐작하거나 빈 순위를 0으로 채우지 않아요.
 - **운영 원장**(`ledger.mjs` · `public/ledger.js`): 검색광고 API는 조회(GET)만 써요. `ad-guard.mjs` 허용 목록을 넓히지 마세요. 데이터는 `data/ledger/`(GitHub 업로드 제외). 일부 조회 실패나 조회 중 계정 변경이면 스냅샷을 저장하지 않는 계약을 지키세요.
-- **최종 중복 판정표는 `public/final-dedup.js`의 `judge` 한 곳**: 바꾸면 `tests/phase1-ledger.mjs`의 T1-4 기대값도 같이 확인하세요. 두 화면은 메뉴를 처음 열 때 layout.js `LAZY_VIEWS`로 읽어요(`index.html`에 넣지 않음).
+- 운영 원장 화면은 메뉴를 처음 열 때 `layout.js`에서 `ledger.js`를 읽어요.
 - 테스트: `tests/phase0-keys.mjs`, `tests/phase1-ledger.mjs` (test.bat이 `tests\*.mjs`를 모두 실행).

@@ -12,8 +12,8 @@ import crypto from 'node:crypto';
 import KwKey from './public/kw-key.js';
 import { createAccountReader, snapshotGroupRow, snapshotKeywordRow, readableError } from './bid-raw.mjs';
 
-export const SNAPSHOT_KEEP = 20, SNAPSHOT_DAYS = 30, CHECKS_KEEP = 200, MAX_IMPORT_ROWS = 200000;
-export const LEDGER_ROUTES = ['/api/ledger', '/api/ledger/fetch', '/api/ledger/job', '/api/ledger/stop', '/api/ledger/import', '/api/ledger/scope', '/api/ledger/checks'];
+export const SNAPSHOT_KEEP = 20, SNAPSHOT_DAYS = 30, MAX_IMPORT_ROWS = 200000;
+export const LEDGER_ROUTES = ['/api/ledger', '/api/ledger/fetch', '/api/ledger/job', '/api/ledger/stop', '/api/ledger/import', '/api/ledger/scope'];
 const GID = /^grp-[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$/, KID = /^nkw-[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$/;
 const SCOPES = ['pc', 'mo', 'all'];
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
@@ -106,7 +106,6 @@ export function createLedger({ dir, adRequest, accountId, pause = 120, now = Dat
   const currentKey = () => { const id = apiAccount(); return id ? accountKey(id) : 'file-default'; };
   const ledgerFile = (key) => path.join(dir, key + '.json');
   const snapDir = (key) => path.join(dir, 'snapshots', key);
-  const checksDir = (key) => path.join(dir, 'checks', key);
   const readLedger = (key) => readJson(ledgerFile(key), null) || emptyLedger(key);
   function appendEvent(key, ev) {
     const t = new Date(now()), file = path.join(dir, `${key}-events-${t.toISOString().slice(0, 7).replace('-', '')}.jsonl`);
@@ -197,24 +196,6 @@ export function createLedger({ dir, adRequest, accountId, pause = 120, now = Dat
     appendEvent(key, { type: 'scope', gid, scope });
     return { ok: true, version: ledger.version };
   }
-  function saveCheck(body) {
-    const key = currentKey(), ledger = readJson(ledgerFile(key), null);
-    if (!ledger?.snapshot) fail(409, '운영 원장 스냅샷이 없어 결과를 저장하지 않았어요.');
-    const rows = Array.isArray(body?.rows) ? body.rows.slice(0, 20000).map((r) => ({ keyword: str(r?.keyword, 300), verdict: str(r?.verdict, 40), action: str(r?.action, 20), reason: str(r?.reason, 300), decision: str(r?.decision, 10), match: str(r?.match, 300) })) : [];
-    if (!rows.length) fail(400, '저장할 결과가 없어요.');
-    const id = stamp(now()) + '-' + crypto.randomBytes(3).toString('hex');
-    const t = body.target || {};
-    const record = { id, at: new Date(now()).toISOString(), snapshotAt: str(body.snapshotAt, 40), target: { groupId: str(t.groupId, 128), groupName: str(t.groupName), scope: SCOPES.includes(t.scope) ? t.scope : null }, counts: body.counts && typeof body.counts === 'object' ? Object.fromEntries(Object.entries(body.counts).slice(0, 30).map(([k, v]) => [str(k, 40), Number(v) || 0])) : {}, rows };
-    writeJsonAtomic(path.join(checksDir(key), id + '.json'), record);
-    appendEvent(key, { type: 'final-dedup', id, target: record.target, counts: record.counts });
-    let files = []; try { files = fs.readdirSync(checksDir(key)).filter((f) => f.endsWith('.json')).sort(); } catch {}
-    for (const f of files.slice(0, Math.max(0, files.length - CHECKS_KEEP))) { try { fs.unlinkSync(path.join(checksDir(key), f)); } catch {} }
-    return { ok: true, id };
-  }
-  function listChecks(key = currentKey(), limit = 10) {
-    let files = []; try { files = fs.readdirSync(checksDir(key)).filter((f) => f.endsWith('.json')).sort().reverse().slice(0, limit); } catch {}
-    return files.map((f) => { try { const r = JSON.parse(fs.readFileSync(path.join(checksDir(key), f), 'utf8')); return { id: r.id, at: r.at, snapshotAt: r.snapshotAt, target: r.target, counts: r.counts, rows: r.rows.length }; } catch { return null; } }).filter(Boolean);
-  }
   function state() {
     const key = currentKey(), L = readLedger(key);
     const scopes = L.app?.groups || {};
@@ -224,7 +205,7 @@ export function createLedger({ dir, adRequest, accountId, pause = 120, now = Dat
     const groups = Object.values(L.groups).map((g) => ({ ...g, scope: scopes[g.id]?.scope || null, keywordCount: per.get(g.id)?.n || 0, onCount: per.get(g.id)?.on || 0 }));
     const live = kws.filter((k) => !k.goneAt);
     const counts = { campaigns: new Set(groups.filter((g) => !g.goneAt).map((g) => g.campaignId || g.campaignName)).size, groups: groups.filter((g) => !g.goneAt).length, keywords: live.length, on: live.filter((k) => k.on === true).length, off: live.filter((k) => k.on === false).length, unknown: live.filter((k) => k.on == null).length, gone: kws.length - live.length };
-    return { account: { key, apiConfigured: !!apiAccount(), name: key === 'file-default' ? '파일로 가져온 계정' : '검색광고 계정 (API)' }, ledger: { version: L.version, updatedAt: L.updatedAt, snapshot: L.snapshot, counts, groups, keywords: kws }, snapshots: listSnapshots(key).slice(-10).reverse(), checks: listChecks(key), job: job?.key === key || job?.running ? publicJob() : null };
+    return { account: { key, apiConfigured: !!apiAccount(), name: key === 'file-default' ? '파일로 가져온 계정' : '검색광고 계정 (API)' }, ledger: { version: L.version, updatedAt: L.updatedAt, snapshot: L.snapshot, counts, groups, keywords: kws }, snapshots: listSnapshots(key).slice(-10).reverse(), job: job?.key === key || job?.running ? publicJob() : null };
   }
 
   // ------------------------------------------------ HTTP
@@ -232,23 +213,22 @@ export function createLedger({ dir, adRequest, accountId, pause = 120, now = Dat
     res.setHeader('Cache-Control', 'no-store');
     if (req.headers?.['sec-fetch-site'] === 'cross-site') return send(res, 403, { error: '다른 사이트에서 온 원장 요청을 막았어요.' });
     const p = u.pathname, get = req.method === 'GET', post = req.method === 'POST';
+    if (!LEDGER_ROUTES.includes(p)) return send(res, 404, { error: '지원하지 않는 원장 주소예요.' });
     try {
       if (p === '/api/ledger' && get) return send(res, 200, state());
       if (p === '/api/ledger/job' && get) return send(res, 200, { job: publicJob() });
-      if (p === '/api/ledger/checks' && get) return send(res, 200, { checks: listChecks() });
       const getOnly = p === '/api/ledger' || p === '/api/ledger/job';
-      if (!post || getOnly) { res.setHeader('Allow', getOnly ? 'GET' : p === '/api/ledger/checks' ? 'GET, POST' : 'POST'); return send(res, 405, { error: '지원하지 않는 요청 방식이에요.' }); }
+      if (!post || getOnly) { res.setHeader('Allow', getOnly ? 'GET' : 'POST'); return send(res, 405, { error: '지원하지 않는 요청 방식이에요.' }); }
       if (p === '/api/ledger/fetch') return send(res, 202, { job: startFetch() });
       if (p === '/api/ledger/stop') return send(res, 200, { job: stopFetch() });
       const body = await readBody(req);
       if (p === '/api/ledger/import') return send(res, 200, importFile(body));
       if (p === '/api/ledger/scope') return send(res, 200, setScope(body));
-      if (p === '/api/ledger/checks') return send(res, 200, saveCheck(body));
       return send(res, 404, { error: '지원하지 않는 원장 주소예요.' });
     } catch (e) {
       const status = [400, 403, 404, 405, 409, 413, 503].includes(e?.status) ? e.status : 500;
       return send(res, status, { error: status === 500 ? '운영 원장을 처리하지 못했어요: ' + String(e?.message || e).slice(0, 200) : e.message, ...(e?.code === 'foreign' ? { code: 'foreign' } : {}) });
     }
   }
-  return { handle, state, startFetch, stopFetch, importFile, setScope, saveCheck, listChecks, get job() { return job; } };
+  return { handle, state, startFetch, stopFetch, importFile, setScope, get job() { return job; } };
 }
