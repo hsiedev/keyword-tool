@@ -248,3 +248,34 @@ test('그룹 저장은 여러 광고그룹을 자동 선택하지 않고 기존 
   assert.equal(response.status,400);
   assert.deepEqual((await f.get(id)).items,old.items);
 });
+
+
+test('RAW 목록에서 선택한 키워드를 기존 추적에 추가하고, 두 기기에서 빼도 순위·입찰 기록과 RAW는 남는다',async t=>{
+  const f=fixture(t), id=await f.start(true);
+  await f.initial._tick();await f.call('/bid',{id,key:kw,dev:'pc',bid:990,focus:false});
+  const snap=await f.get(id), archive=await f.list(id), hist=path.join(f.dir(id),fs.readdirSync(f.dir(id)).find(n=>n.endsWith('.jsonl'))), history=fs.readFileSync(hist);
+  const ver=(s)=>({id,baseCreative:s.creativeRevision,baseRawVersion:s.creativeRawVersion});
+  const options=(s,mode='add',q='')=>f.call('/keyword-options?'+new URLSearchParams({...ver(s),mode,q}));
+  assert.deepEqual((await options(snap)).json.rows,[{kw:added,reason:''}]);
+  assert.deepEqual(new Set((await options(snap,'start',kw)).json.rows.map(r=>r.kw)),new Set([kw,added]));
+  assert.equal((await options(snap,'add','없는키워드')).json.total,0);
+  const bad=await f.call('/add-keywords',{...ver(snap),keywords:added+'\n없는키워드'});
+  assert.equal(bad.status,400);assert.equal((await f.get(id)).items.length,1);
+  const ok=await f.call('/add-keywords',{...ver(snap),keywords:kw+'\n'+added});
+  assert.equal(ok.status,200,ok.json.error);assert.equal(ok.json.added,1);assert.equal(ok.json.skipped,1);assert.equal(ok.json.on,true);
+  const both=await f.get(id);assert.deepEqual(both.items.map(i=>i.kw),[kw,added]);
+  assert.deepEqual(both.rows.filter(r=>r.kw===added).map(r=>[r.dev,r.bid0]),scope.map(d=>[d,850]));
+  assert.equal((await f.call('/remove-keywords',{...ver(snap),keys:[kw]})).status,409);
+  assert.equal((await options(snap)).status,409);
+  const cut=await f.call('/remove-keywords',{...ver(both),keys:[kw,kw]});
+  assert.equal(cut.status,200,cut.json.error);assert.deepEqual(cut.json,{removed:1,total:1,on:true,stopped:false});
+  const one=await f.get(id);assert.deepEqual(one.rows.map(r=>r.kw),[added,added]);assert.equal(one.bids[0].bid,990);
+  assert.deepEqual(fs.readFileSync(hist),history);assert.deepEqual(await f.list(id),archive);
+  const last=await f.call('/remove-keywords',{...ver(one),keys:[added]});
+  assert.deepEqual(last.json,{removed:1,total:0,on:false,stopped:true});
+  const empty=await f.get(id);assert.equal(empty.groupOnly,undefined);assert.equal(empty.items.length,0);
+  const raw=await f.call('/xlsx?'+new URLSearchParams({id,range:'7d',format:'txt'}));
+  assert.equal(raw.status,200);assert.ok(String(raw.data).includes(kw));assert.ok(String(raw.data).includes('990'));
+  const addBack=await f.call('/add-keywords',{...ver(empty),keywords:kw});
+  assert.equal(addBack.status,200,addBack.json.error);assert.equal(addBack.json.on,false);assert.equal((await f.get(id)).items[0].kw,kw);
+});

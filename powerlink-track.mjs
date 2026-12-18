@@ -642,7 +642,7 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
     catch (e) { console.error('[순위 추적] 삭제 폴더 정리 실패: ' + e.message); }
   }
   function start(t) {
-    if (!t.items.length) throw new Error('저장한 그룹은 [그룹으로 빠른 추적]에서 키워드를 넣어 시작해 주세요.');
+    if (!t.items.length) throw new Error(groupOnly(t)?'저장한 그룹은 [그룹으로 빠른 추적]에서 키워드를 넣어 시작해 주세요.':'[키워드 추가]에서 추적할 키워드를 먼저 넣어 주세요.');
     pendingRounds.delete(t);
     t.on = true; t.startedAt = Date.now(); t.stoppedAt = null; t.endReason = ''; t.note = ''; t.nextAt = 0;
     t.endAt = t.sched?.mode === 'for' ? t.startedAt + t.sched.minutes * 60000 : null;
@@ -819,13 +819,13 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
         sp: withSpark ? (m?.get(k) || []) : undefined });
     }
     return { id: t.id, name: t.name, urls: t.urls, deviceUrls: t.deviceUrls || { pc: [], mo: [] }, devices: t.devices, interval: t.interval, sched: t.sched, notify: t.notify !== false,
-      items: t.items, ...(creative&&!t.items.length?{groupOnly:true}:{}), matchMode: creative ? 'creative' : 'url', creativeGroup: t.creativeGroup || '', ...(t.creativeGroups ? { creativeGroups: t.creativeGroups } : {}),
+      items: t.items, ...(groupOnly(t)?{groupOnly:true}:{}), matchMode: creative ? 'creative' : 'url', creativeGroup: t.creativeGroup || '', ...(t.creativeGroups ? { creativeGroups: t.creativeGroups } : {}),
       ...(creative && t.creativeManual ? { creativeManual: t.creativeManual } : {}), ...(creative && isCreative(T.get(t.quickFrom)) && rawVersion(T.get(t.quickFrom)) ? {quickFrom:t.quickFrom} : {}), creativeRevision: creativeRevision(t), creativeRawVersion: rawVersion(t), on: !!t.on, waiting: !!t.waiting, inRound: !!t.inRound, cur: t.cur || '', note: t.note || '', nextAt: t.nextAt || 0, endAt: t.endAt || null,
       startedAt: t.startedAt || null, stoppedAt: t.stoppedAt || null, endReason: t.endReason || '', roundMs: t.roundMs || null, rounds: t.rounds || 0, checks: t.checks || 0,
       posAt: pos?.at || null, posErr: t.pos?.err || '', posBusy: fetching.has(t.id),
       bids: bidsForView(t), createdAt: t.createdAt, updatedAt: t.updatedAt, saveErr: t.saveErr || '', rows };
   }
-  const summary = (t) => ({ id: t.id, name: t.name, on: !!t.on, waiting: !!t.waiting, createdAt: t.createdAt, ...(!t.items.length?{groupOnly:true}:{}) });
+  const summary = (t) => ({ id: t.id, name: t.name, on: !!t.on, waiting: !!t.waiting, createdAt: t.createdAt, ...(groupOnly(t)?{groupOnly:true}:{}) });
   const detailRevs = new WeakMap();
   function pollView(list, params, now) {
     const t = T.get(params.get('id')) || list[0];
@@ -854,7 +854,7 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
   }
   function rawSheets(t, range, device, withRounds = false) {
     const [a, z] = rangeOf(range);
-    const kwOf = new Map(t.items.map((i) => [i.key, i.kw]));
+    const kwOf = new Map([...(t.retiredKeywords||[]),...t.items].map((i) => [i.key, i.kw]));
     const pts = readPoints(t.id, a, z, device ? p => p[2] === device : undefined);
     const withCreative = isCreative(t) || pts.some(p=>p[5]?.matchMode==='creative');
     const fmt = (ms) => { const d = new Date(ms); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`; };
@@ -924,19 +924,19 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
     return t;
   }
 
-  function quickStart(source, b) {
-    if (!isCreative(source) || !rawVersion(source)) throw Error('이 그룹의 설정에서 소재 ID와 RAW를 먼저 저장해 주세요.');
-    if (isCreative(T.get(source.quickFrom)) && rawVersion(T.get(source.quickFrom))) throw Error('최신 RAW를 쓰려면 그룹 원본 탭에서 빠른 추적을 시작해 주세요.');
-    if (b.baseCreative !== creativeRevision(source) || b.baseRawVersion !== rawVersion(source)) {
-      throw Object.assign(Error('그룹의 설정 또는 RAW가 바뀌었어요. 빠른 추적을 다시 열어 주세요.'), {status:409});
+  const groupOnly = t => isCreative(t) && !t.items.length && !t.retiredKeywords?.length;
+  function checkKeywordVersion(source, version) {
+    if (version.baseCreative !== creativeRevision(source) || version.baseRawVersion !== rawVersion(source)) {
+      throw Object.assign(Error('그룹의 설정 또는 RAW가 바뀌었어요. 키워드 창을 다시 열어 주세요.'), {status:409});
     }
-    if (typeof b.keywords !== 'string' || b.keywords.length>8000) throw Error('키워드는 한 번에 100개까지 넣을 수 있어요.');
-    const { items } = addedKeywords({items:[]}, b.keywords);
-    if (!items.length || items.length>100) throw Error('키워드를 1~100개 넣어 주세요.');
+  }
+  function savedKeywordContext(source,version) {
+    if (!isCreative(source) || !rawVersion(source)) throw Object.assign(Error('설정에서 이 추적의 소재 ID와 RAW를 먼저 저장해 주세요.'),{status:409});
+    checkKeywordVersion(source,version);
     const devices = [...source.devices], creativeGroups = {}, manual = Creative.normalizeManual(source.creativeManual);
     for (const dev of devices) {
       const selected = savedGroupFor(source, dev);
-      const known = [...new Set(source.items.flatMap(i=>{
+      const known = [...new Set((source.items.length?source.items:source.retiredKeywords||[]).flatMap(i=>{
         const m = creativeFor(i,dev);
         return !excluded(i,dev) && validCreativeMapping(m,hasScopedCreative(i)) && m.gid ? [m.gid] : [];
       }))];
@@ -947,15 +947,72 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
     }
     const draft = raw.reuse(source,devices), creativeRawScopes = rawScopes(draft.sources,devices);
     if (Creative.rawDevices(creativeRawScopes,devices).length !== devices.length) throw Error('선택된 기기에 저장한 키워드 RAW가 없어요. 추적 설정에서 RAW를 갱신해 주세요.');
-    const v = Creative.resolveDevices(items,creativeRawScopes,devices,creativeGroups,manual);
-    const bad = v.rows.find(r=>r.status!=='ready' || !creativeGroups[r.dev] && (!r.manual || r.gid));
-    if (bad) throw Error(DEVN[bad.dev]+' / '+bad.kw+': '+(bad.status!=='ready'?bad.reason:'저장한 소재 ID의 광고그룹을 먼저 설정에서 확인해 주세요.'));
-    // 입찰가가 바뀐 건 순위 기준이 아니므로, 금액은 일반 저장과 동일하게 확인된 값만 쓴다.
-    const title = items[0].kw + (items.length>1?' 외 '+(items.length-1)+'개':'')+' / '+source.name;
-    const next = cleanTracker({name:title, devices, items, matchMode:'creative', interval:source.interval, sched:source.sched, notify:source.notify,
-      creativeGroups, creativeManual:manual, creativeRawScopes, creativeSignature:v.signature});
+    return {devices,creativeGroups,manual,draft,creativeRawScopes};
+  }
+  const keywordProblem = (row,groups) => row.status!=='ready' ? row.reason : !groups[row.dev]&&(!row.manual||row.gid) ? '저장한 소재 ID의 광고그룹을 먼저 설정에서 확인해 주세요.' : '';
+  function verifyKeywordItems(source,items,c) {
+    const {devices,creativeGroups,manual,creativeRawScopes}=c;
+    const v=Creative.resolveDevices(items,creativeRawScopes,devices,creativeGroups,manual);
+    const bad=v.rows.find(r=>keywordProblem(r,creativeGroups));
+    if(bad)throw Error(DEVN[bad.dev]+' / '+bad.kw+': '+keywordProblem(bad,creativeGroups));
+    return cleanTracker({name:source.name,devices,items,matchMode:'creative',interval:source.interval,sched:source.sched,notify:source.notify,
+      creativeGroups,creativeManual:manual,creativeRawScopes,creativeSignature:v.signature});
+  }
+  function keywordCandidates(t,params) {
+    const mode=params.get('mode');
+    if (!['add','start'].includes(mode)) throw Error('키워드 목록의 사용 범위를 확인해 주세요.');
+    const c=savedKeywordContext(t,Object.fromEntries(params));
+    const query=trackKey((params.get('q')||'').slice(0,60)), active=mode==='add'?itemIndex(t):new Map(), seen=new Map();
+    for(const raw of Object.values(c.creativeRawScopes))for(const which of ['refs','keywords','pairs'])for(const r of raw[which]){
+      if(r.gid && !Object.values(c.creativeGroups).includes(r.gid))continue;
+      const kw=String(r.kw||'').replace(/\s+/g,''), key=trackKey(kw);
+      if(key&&kw.length<=60&&(!query||key.includes(query))&&!active.has(key)&&!seen.has(key))seen.set(key,kw);
+    }
+    const words=[...seen.values()].sort((a,b)=>a.localeCompare(b,'ko')), size=40;
+    const page=Math.min(Math.max(0,Math.trunc(Number(params.get('page'))||0)),Math.max(0,Math.ceil(words.length/size)-1));
+    const shown=words.slice(page*size,(page+1)*size);
+    if(!shown.length)return {page,pages:0,total:0,rows:[]};
+    const v=Creative.resolveDevices(shown,c.creativeRawScopes,c.devices,c.creativeGroups,c.manual);
+    const blocked=new Map();for(const r of v.rows){const reason=keywordProblem(r,c.creativeGroups);if(reason&&!blocked.has(r.key))blocked.set(r.key,DEVN[r.dev]+' / '+reason);}
+    return {page,pages:Math.ceil(words.length/size),total:words.length,rows:shown.map(kw=>({kw,reason:blocked.get(trackKey(kw))||''}))};
+  }
+  function quickStart(source, b) {
+    if (!isCreative(source) || !rawVersion(source)) throw Error('이 그룹의 설정에서 소재 ID와 RAW를 먼저 저장해 주세요.');
+    if (isCreative(T.get(source.quickFrom)) && rawVersion(T.get(source.quickFrom))) throw Error('최신 RAW를 쓰려면 그룹 원본 탭에서 빠른 추적을 시작해 주세요.');
+    const items=quickInput({items:[]},b.keywords).items;
+    const c=savedKeywordContext(source,b), next=verifyKeywordItems(source,items,c);
+    const title=items[0].kw+(items.length>1?' 외 '+(items.length-1)+'개':'')+' / '+source.name;
     requireSearch();
-    return newTracker({...next,quickFrom:source.id},draft,true);
+    return newTracker({...next,name:WorkTitle.clean(title)||source.name,quickFrom:source.id},c.draft,true);
+  }
+  function quickInput(t,text) {
+    if(typeof text!=='string'||text.length>8000)throw Error('키워드는 한 번에 100개까지 넣을 수 있어요.');
+    const result=addedKeywords(t,text);
+    if(result.items.length>100)throw Error('키워드는 한 번에 100개까지 넣을 수 있어요.');
+    return result;
+  }
+  function applyKeywords(t,update) {
+    const before={...t};Object.assign(t,update);save(t,true);
+    if(!t.saveErr)return;
+    const error=t.saveErr;
+    for(const k of Object.keys(update))if(!Object.hasOwn(before,k))delete t[k];
+    Object.assign(t,before,{saveErr:error});
+    throw Object.assign(new Error('키워드를 저장하지 못했어요. 다시 시도해 주세요: '+error),{status:500});
+  }
+  function removeKeywords(t,keys) {
+    if(!Array.isArray(keys)||!keys.length||keys.some(k=>typeof k!=='string'))throw Error('뺄 키워드를 선택해 주세요.');
+    const idx=itemIndex(t), marked=new Set(keys);
+    if([...marked].some(k=>!idx.has(k)))throw Object.assign(Error('선택한 키워드가 바뀌었어요. 표를 다시 확인해 주세요.'),{status:409});
+    const items=t.items.filter(i=>!marked.has(i.key)), retired=new Map((t.retiredKeywords||[]).map(i=>[i.key,i]));
+    for(const k of marked)retired.set(k,idx.get(k));
+    const rows=new Set([...marked].flatMap(k=>DEVICES.map(d=>rowKey(k,d))));
+    const keep=m=>Object.fromEntries(Object.entries(m||{}).filter(([k])=>!rows.has(k)));
+    const stopped=!items.length&&t.on, closing=!items.length?{on:false,waiting:false,inRound:false,cur:'',nextAt:0,endAt:null,...(stopped?{stoppedAt:Date.now(),endReason:'keywords'}:{})}:{};
+    applyKeywords(t,{items,retiredKeywords:[...retired.values()],rankScopes:keep(t.rankScopes),last:keep(t.last),deviceFocus:keep(t.deviceFocus),...closing});
+    if(!items.length)pendingRounds.delete(t);
+    if(rows.has(checking.get(t)?.row))checking.delete(t);
+    for(const k of rows)recent.get(t.id)?.delete(k);
+    return {removed:marked.size,total:items.length,on:!!t.on,stopped};
   }
 
   // ---------------------------------------------------------------- HTTP (/api/pl/track...)
@@ -986,6 +1043,7 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
         if (p.endsWith('/raw-file')) return raw.download(t,u.searchParams.get('source'),res);
         return send(res,200,raw.list(t));
       }
+      if (p === '/api/pl/track/keyword-options' && req.method==='GET') return send(res,200,keywordCandidates(get(u.searchParams.get('id')),u.searchParams));
       if (p === '/api/pl/track/points') {
         const t = get(u.searchParams.get('id')), key = String(u.searchParams.get('key') || ''), dev = u.searchParams.get('dev') === 'mo' ? 'mo' : 'pc';
         const [a, z] = rangeOf(u.searchParams.get('range') || 'today');
@@ -1106,27 +1164,27 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
         return send(res, 200, { id: t.id });
       }
       if (p === '/api/pl/track/add-keywords') {
-        const t = get(b.id);
-        if (isCreative(t)) throw Object.assign(new Error('소재 ID 추적은 설정에서 키워드를 넣고 RAW를 다시 검증해 주세요.'),{status:409});
-        const { items, skipped } = addedKeywords(t, b.keywords);
-        if (items.length) {
-          const before = t.items, oldScopes = t.rankScopes, oldLast = t.last, revision = randomUUID();
-          const newRows = items.flatMap(it => t.devices.map(dev => rowKey(it.key, dev)));
-          t.items = [...before, ...items];
-          t.rankScopes = { ...oldScopes }; t.last = { ...oldLast };
-          for (const k of newRows) { t.rankScopes[k] = revision; delete t.last[k]; }
-          // 현재 바퀴는 이미 고른 목록으로 끝내고 새 키워드는 다음 바퀴부터 확인. 과거 파일은 그대로.
-          save(t, true);
-          if (t.saveErr) {
-            const error = t.saveErr;
-            t.items = before; t.last = oldLast;
-            if (oldScopes) t.rankScopes = oldScopes; else delete t.rankScopes;
-            save(t);
-            throw Object.assign(new Error('키워드를 저장하지 못했어요. 다시 시도해 주세요: ' + error), { status: 500 });
-          }
-          for (const k of newRows) recent.get(t.id)?.delete(k);
-        }
-        return send(res, 200, { added: items.length, skipped, total: t.items.length, on: !!t.on });
+        const t=get(b.id), creative=isCreative(t);
+        if(groupOnly(t))throw Error('저장한 그룹은 [그룹으로 빠른 추적]에서 새 추적을 시작해 주세요.');
+        const c=creative?savedKeywordContext(t,b):null;
+        const {items,skipped}=creative?quickInput(t,b.keywords):addedKeywords(t,b.keywords);
+        if(!items.length)return send(res,200,{added:0,skipped,total:t.items.length,on:!!t.on});
+        const added=creative?verifyKeywordItems(t,items,c).items:items;
+        if(creative) Creative.verifyMappings([...t.items,...added].flatMap(i=>t.devices.flatMap(d=>{
+          const m=creativeFor(i,d);return !excluded(i,d)&&validCreativeMapping(m,hasScopedCreative(i))?[{...m,key:i.key}]:[];
+        })));
+        const revision=randomUUID(), rankScopes={...t.rankScopes}, last={...t.last};
+        const newRows=added.flatMap(it=>t.devices.map(dev=>rowKey(it.key,dev)));
+        for(const k of newRows){rankScopes[k]=revision;delete last[k];}
+        applyKeywords(t,{items:[...t.items,...added],rankScopes,last});
+        for(const k of newRows)recent.get(t.id)?.delete(k);
+        if(creative)fetchPos(t).catch(()=>{});
+        return send(res,200,{added:added.length,skipped,total:t.items.length,on:!!t.on});
+      }
+      if (p === '/api/pl/track/remove-keywords') {
+        const t=get(b.id);
+        if(isCreative(t))checkKeywordVersion(t,b);
+        return send(res,200,removeKeywords(t,b.keys));
       }
       if (p === '/api/pl/track/batch') {
         const { action, ids } = b || {};

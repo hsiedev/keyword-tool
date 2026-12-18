@@ -336,12 +336,12 @@
         <button type="button" class="btn" id="pltFind" title="키워드 찾기 (Ctrl+F)">⌕ 키워드 찾기</button>
         <label class="inl" title="목표 순위 도달·이탈, 미노출일 때 화면 알림과 윈도 알림"><input type="checkbox" id="pltNotify" ${t.notify ? 'checked' : ''}> 알림</label>
         <button class="btn" id="pltNow" ${t.on && !t.waiting && !searchPaused() && per ? '' : 'disabled'} title="보기와 상관없이 이 추적의 켜진 모든 기기 행을 지금 확인">지금 확인</button>
-        <button type="button" class="btn" id="pltAdd" title="${t.matchMode==='creative'?'설정에서 키워드 RAW와 소재 ID를 검증':'추적 설정과 기록은 그대로 두고 새 키워드만 추가'}">${t.matchMode==='creative'?'키워드·소재 검증':'+ 키워드 추가'}</button>
+        <button type="button" class="btn" id="pltAdd" title="설정을 열지 않고 이 추적에 키워드 추가">+ 키워드 추가</button>
         ${t.quickFrom ? '<button type="button" class="btn" id="pltQuickSource" title="RAW를 갱신하는 원래 그룹 탭 열기">그룹 원본 열기</button>' : t.matchMode==='creative' && t.creativeRawVersion ? '<button type="button" class="btn" id="pltQuick" title="이 탭에 저장한 광고그룹과 RAW를 써서 새 추적 시작">그룹으로 빠른 추적</button>' : ''}
         <button class="btn" id="pltEdit">설정</button>
         <button class="btn" id="pltXlsx" title="키워드 목록·입찰 조정 현황·확인 기록을 엑셀·TXT로">내려받기</button>
         <button class="btn" id="pltDel">삭제</button>
-        <button class="btn ${t.on ? '' : 'pri'}" id="pltOn" title="보기와 상관없이 이 추적 전체를 시작하거나 멈춤">${t.on ? '멈춤' : '시작'}</button>
+        <button class="btn ${t.on ? '' : 'pri'}" id="pltOn" ${!t.items.length?'disabled':''} title="보기와 상관없이 이 추적 전체를 시작하거나 멈춤">${t.on ? '멈춤' : '시작'}</button>
       </div></div>`;
   }
   function deviceViewHTML(t, device) {
@@ -402,6 +402,7 @@
       <span class="plt-bk-g"><span class="plt-bk-l">목표 순위</span>${devices.map((d) => `${t.devices.length > 1 ? DEVN[d] + ' ' : ''}${stepHTML('', `data-bk="${d}"`, d === 'pc' ? 3 : 2)}`).join(' ')}<button type="button" class="btn sm" id="pbkT">일괄 적용</button></span>
       <span class="plt-bk-g"><span class="plt-bk-l" title="네이버 광고관리에서 입찰가를 바꾼 뒤 눌러 기록해요. 실제 입찰가는 바뀌지 않아요">목표 입찰가</span><select class="inp" id="pbkMode"><option value="target">각 키워드 목표 순위의 평균 입찰가</option><option value="rank">정한 순위의 평균 입찰가</option><option value="fixed">직접 입력</option></select><select class="inp hidden" id="pbkRank">${ranks}</select><input class="inp hidden" id="pbkWon" inputmode="numeric" placeholder="예: 1200" style="width:90px"><button type="button" class="btn sm pri" id="pbkB">일괄 적용</button></span>
       <span class="plt-bk-g"><span class="plt-bk-l">추적</span><button type="button" class="btn sm" id="pbkOn">켜기</button><button type="button" class="btn sm" id="pbkOff">끄기</button></span>
+      <button type="button" class="btn sm" id="pbkRemove" title="선택한 키워드를 모든 기기의 추적 목록에서 빼기">선택 키워드 빼기</button>
       <button type="button" class="btn sm" id="pbkClr" title="보이는 행만 선택 해제">선택 해제</button>
       <div class="plt-bk-pos muted">${pos}</div></div>`;
   }
@@ -669,7 +670,7 @@
     };
     const now = $('#pltNow', S.root);
     if (now) now.onclick = async () => { try { const j = await api('/api/pl/track/now', { id: t.id }); toast(j.inRound ? '지금 확인 중이에요' : '지금 확인할게요', 'ok'); } catch (e) { toast(e.message, 'warn'); } setTimeout(() => refresh(true), 1500); };
-    const add = $('#pltAdd', S.root); if (add) add.onclick = () => t.matchMode==='creative'?openForm(t):addKeywordsDialog(t);
+    const add = $('#pltAdd', S.root); if (add) add.onclick = () => addKeywordsDialog(t);
     const quick = $('#pltQuick', S.root); if (quick) quick.onclick = () => quickTrackDialog(t);
     const quickSource = $('#pltQuickSource', S.root);
     if (quickSource) quickSource.onclick = () => { select(t.quickFrom); S.row=''; S.ptsKey=''; refresh(true); };
@@ -707,6 +708,21 @@
       return j;
     } catch (e) { toast(e.message, 'warn'); if (S.sel === t.id) await refresh(true); }
   }
+  async function removePickedKeywords(t,rows) {
+    const selected=new Map(rows.map(r=>[r.key,r.kw]));
+    if(!selected.size||S.removingKeys)return;
+    S.removingKeys=true;
+    try{
+      const words=[...selected.values()], label=words.slice(0,8).join(', ')+(words.length>8?' 외 '+(words.length-8)+'개':'');
+      const last=selected.size===t.items.length;
+      if(!(await uiConfirm(`선택한 키워드 ${words.length}개를 이 추적에서 뺄까요?\n${label}\nPC와 모바일에서 모두 빠지고 기존 기록은 남아요.${last?' 마지막 키워드를 빼면 추적을 멈춰요.':''}`,{ok:'키워드 빼기',focusCancel:true})))return;
+      if(S.sel!==t.id)return;
+      const j=await api('/api/pl/track/remove-keywords',{id:t.id,keys:[...selected.keys()],baseCreative:t.creativeRevision,baseRawVersion:t.creativeRawVersion});
+      toast(`키워드 ${j.removed}개를 뺐어요. 기존 기록은 그대로예요.${j.stopped?' 이 추적을 멈췄어요.':''}`,'ok');
+      if(S.sel===t.id){S.ptsKey='';await refresh(true);}
+    }catch(e){toast(e.message,'warn');if(S.sel===t.id)await refresh(true);}
+    finally{S.removingKeys=false;}
+  }
   // 표 동작: 줄을 바꿔 끼워도 다시 붙일 수 있게 나눔 · 누를 때의 추적(cur)을 씀
   // 목표 순위 (줄마다): 화살표는 멈춘 뒤 0.7초에 저장, 직접 쓰면 칸을 벗어날 때 저장
   async function saveTarget(inp, id) {
@@ -743,6 +759,7 @@
     const showMode = () => { $('#pbkRank', bar).classList.toggle('hidden', mode.value !== 'rank'); $('#pbkWon', bar).classList.toggle('hidden', mode.value !== 'fixed'); };
     mode.onchange = showMode; showMode();
     $('#pbkClr', bar).onclick = () => { for (const r of pickedRows(cur())) S.pick.delete(rowId(r)); draw(); };
+    $('#pbkRemove', bar).onclick = () => {const t=cur();if(t)removePickedKeywords(t,pickedRows(t));};
     $('#pbkT', bar).onclick = () => {
       const t = cur(), rows = pickedRows(t), target = {};
       $$('[data-bk]', bar).forEach((inp) => { if (inp.value.trim()) target[inp.dataset.bk] = inp.value.trim(); });
@@ -891,103 +908,89 @@
     refresh(true);
   }
   // 엑셀 내려받기: 입찰 조정 현황(사용자 양식) / 확인 기록 전체
-  function quickTrackDialog(t) {
-    const dlg = document.createElement('dialog');
-    dlg.className = 'pl-modal plt-add-dialog';
-    dlg.setAttribute('aria-labelledby','pltQuickTitle');
-    dlg.innerHTML = `<form class="cfm">
-      <h2 id="pltQuickTitle">그룹으로 빠른 추적</h2>
-      <p><b>저장된 그룹: ${e2(t.name)}</b><br><span class="muted">${t.devices.map(d=>DEVN[d]).join(' / ')} / ${t.interval}분 간격 / ${e2(schedText(t))}</span></p>
-      <label class="plt-f">추적할 키워드
-        <textarea id="pltQuickText" class="inp" rows="5" aria-describedby="pltQuickHelp" placeholder="한 줄에 키워드 하나씩" required autofocus></textarea>
+  function quickTrackDialog(t) { keywordDialog(t,true); }
+  function addKeywordsDialog(t) { keywordDialog(t,false); }
+  function keywordDialog(t,start) {
+    const picker=t.matchMode==='creative'&&!!t.creativeRawVersion;
+    const title=start?'그룹으로 빠른 추적':'키워드 추가', action=start?'추적 시작':'추가';
+    const dlg=document.createElement('dialog');
+    dlg.className='pl-modal plt-add-dialog';
+    dlg.setAttribute('aria-labelledby','pltKeyTitle');
+    dlg.innerHTML=`<form class="cfm">
+      <h2 id="pltKeyTitle">${title}</h2>
+      <p><b>${e2(t.name)}</b><br><span class="muted">${t.devices.map(d=>DEVN[d]).join(' / ')} / ${t.interval}분 간격</span></p>
+      <label class="plt-f">${start?'추적할 키워드':'추가할 키워드'}
+        <textarea class="inp" data-key-text rows="4" aria-describedby="pltKeyHelp" placeholder="한 줄에 키워드 하나씩" required autofocus></textarea>
       </label>
-      <p id="pltQuickHelp" class="muted">이 그룹에 저장된 소재 ID와 RAW를 사용해 입력한 키워드만 새 탭에서 추적해요. 기존 탭과 기록은 바뀌지 않아요. RAW가 달라졌다면 그룹의 설정에서 먼저 업데이트해 주세요.</p>
-      <div data-quick-est class="plt-est" role="status" hidden></div>
+      ${picker?`<details data-key-picker class="plt-key-picker"><summary>저장된 RAW 목록에서 선택</summary><label class="plt-f">RAW 키워드 검색 <input type="search" class="inp" data-key-filter placeholder="키워드 검색" autocomplete="off"></label><p class="muted" role="status" data-key-list-status></p><div data-key-list class="plt-key-list" role="group" aria-label="RAW 키워드 선택"></div><div class="plt-key-pages"><button type="button" class="btn sm" data-key-prev disabled>이전</button><button type="button" class="btn sm" data-key-next disabled>다음</button></div></details>`:''}
+      <p id="pltKeyHelp" class="muted">${start?'선택하거나 입력한 키워드만 새 탭에서 추적해요. 기존 추적과 기록은 그대로예요.':'추적 중이면 다음 확인 회차부터 반영돼요. 기존 설정과 기록은 그대로예요.'}${picker?' 저장된 RAW에서 소재와 키워드를 확인해요.':t.matchMode==='creative'?' 먼저 설정에서 소재 ID와 RAW를 저장해 주세요.':''}</p>
+      <div class="plt-est" data-key-est role="status" hidden></div>
       <p class="plt-add-error" role="alert" hidden></p>
-      <div class="cfm-btns"><button type="button" class="btn" data-cancel>취소</button><button type="submit" class="btn pri">추적 시작</button></div>
+      <div class="cfm-btns"><button type="button" class="btn" data-cancel>취소</button><button type="submit" class="btn pri">${action}</button></div>
     </form>`;
     document.body.appendChild(dlg);
-    const form = $('form',dlg), text = $('#pltQuickText',dlg), error = $('[role=alert]',dlg);
-    const cancel = $('[data-cancel]',dlg), submit = $('button[type=submit]',dlg), estimate = $('[data-quick-est]',dlg);
-    let pending=false;
+    const form=$('form',dlg), text=$('[data-key-text]',dlg), error=$('[role=alert]',dlg), estimate=$('[data-key-est]',dlg);
+    const cancel=$('[data-cancel]',dlg), submit=$('button[type=submit]',dlg), expected={baseCreative:t.creativeRevision,baseRawVersion:t.creativeRawVersion};
+    const existing=new Set(start?[]:t.items.map(i=>i.key)), active=start?0:t.rows.filter(r=>r.on).length;
+    const entries=()=>text.value.split(/[,\r\n]+/).map(kw=>kw.trim()).filter(Boolean);
+    let pending=false, syncPicker=()=>{}, cleanup=()=>{};
     text.addEventListener('input',()=>{
-      const keys=new Set(text.value.split(/[\r\n,]+/).map(keyOf).filter(Boolean));
-      const pairs=keys.size*t.devices.length, load=roundEstimate(pairs,t.interval,t.sched);
+      const keys=new Set(entries().map(keyOf).filter(k=>k&&!existing.has(k)));
+      const pairs=active+keys.size*t.devices.length, load=roundEstimate(pairs,t.interval,t.sched);
       estimate.hidden=!keys.size;
-      estimate.innerHTML=`키워드 ${keys.size.toLocaleString('ko-KR')}개 / 한 바퀴 ${pairs.toLocaleString('ko-KR')}번 검색 (약 ${dur(load.ms)})${warningHTML(load.warnings)}`;
+      estimate.innerHTML=keys.size+'개 '+(start?'추적':'추가')+' / 한 바퀴 '+pairs.toLocaleString('ko-KR')+'번 검색 (약 '+dur(load.ms)+')'+warningHTML(load.warnings);
+      syncPicker();
     });
-    dlg.addEventListener('close',()=>dlg.remove(),{once:true});
+    if(picker){
+      const panel=$('[data-key-picker]',dlg), filter=$('[data-key-filter]',dlg), region=$('[data-key-list]',dlg), status=$('[data-key-list-status]',dlg);
+      const prev=$('[data-key-prev]',dlg), next=$('[data-key-next]',dlg);
+      let timer, controller, page=0, pages=0, loading=false;
+      const buttons=()=>{prev.disabled=pending||loading||page<=0;next.disabled=pending||loading||page+1>=pages;};
+      syncPicker=()=>{
+        const keys=new Set(entries().map(keyOf));
+        for(const box of $$('input[type=checkbox]',region)){box.checked=keys.has(keyOf(box.value));box.disabled=pending;}
+        buttons();
+      };
+      async function load(to){
+        if(pending||!panel.open)return;
+        controller?.abort();const run=new AbortController();controller=run;loading=true;buttons();
+        status.textContent='저장된 RAW를 확인하는 중…';region.replaceChildren();
+        const q=new URLSearchParams({id:t.id,mode:start?'start':'add',q:filter.value.trim(),page:to,...expected});
+        try{
+          const j=await api('/api/pl/track/keyword-options?'+q,null,run.signal);
+          if(!dlg.isConnected||controller!==run)return;
+          page=j.page;pages=j.pages;
+          status.textContent=j.total?j.total.toLocaleString('ko-KR')+'개 / '+(page+1)+'쪽 / '+pages+'쪽. 선택한 키워드는 위 입력칸에 들어가요.':'선택할 키워드가 없어요.';
+          for(const r of j.rows){
+            const label=document.createElement('label');label.className='plt-key-option';
+            if(r.reason){const info=document.createElement('span');info.className='muted';info.textContent=r.kw+' / '+r.reason;label.append(info);}
+            else {const box=document.createElement('input');box.type='checkbox';box.value=r.kw;label.append(box,document.createTextNode(r.kw));
+              box.onchange=()=>{const current=entries(), k=keyOf(r.kw);text.value=(box.checked?[...current.filter(w=>keyOf(w)!==k),r.kw]:current.filter(w=>keyOf(w)!==k)).join(String.fromCharCode(10));text.dispatchEvent(new Event('input'));};}
+            region.append(label);
+          }
+        }catch(e){if(!run.signal.aborted)status.textContent=e.message;}
+        finally{if(controller===run){loading=false;syncPicker();}}
+      }
+      prev.onclick=()=>load(page-1);next.onclick=()=>load(page+1);
+      filter.addEventListener('input',()=>{controller?.abort();clearTimeout(timer);timer=setTimeout(()=>load(0),220);});
+      panel.addEventListener('toggle',()=>{if(panel.open)load(0);else {controller?.abort();clearTimeout(timer);}});
+      cleanup=()=>{clearTimeout(timer);controller?.abort();};
+    }
+    dlg.addEventListener('close',()=>{cleanup();dlg.remove();},{once:true});
     dlg.addEventListener('cancel',e=>{if(pending)e.preventDefault();});
     cancel.onclick=()=>dlg.close();
     form.onsubmit=async e=>{
-      e.preventDefault();
-      if(pending)return;
-      pending=cancel.disabled=submit.disabled=text.readOnly=true;
-      submit.textContent='RAW 확인 중…'; error.hidden=true;
+      e.preventDefault();if(pending)return;
+      pending=cancel.disabled=submit.disabled=text.readOnly=true;syncPicker();
+      submit.textContent=picker?'RAW 확인 중…':'저장 중…';error.hidden=true;
       try{
-        const j=await api('/api/pl/track/quick-start',{id:t.id,baseCreative:t.creativeRevision,baseRawVersion:t.creativeRawVersion,keywords:text.value});
-        dlg.close(); select(j.id); S.row=''; S.ptsKey='';
-        toast(`키워드 ${j.keywords}개 추적을 시작했어요.`,'ok');
-        await refresh(true);
-      }catch(e){error.textContent=e.message;error.hidden=false;text.focus();}
-      finally{pending=cancel.disabled=submit.disabled=text.readOnly=false;submit.textContent='추적 시작';}
-    };
-    dlg.showModal();
-  }
-
-  function addKeywordsDialog(t) {
-    const dlg = document.createElement('dialog');
-    dlg.className = 'pl-modal plt-add-dialog';
-    dlg.setAttribute('aria-labelledby', 'pltAddTitle');
-    dlg.innerHTML = `<form class="cfm">
-      <h2 id="pltAddTitle">키워드 추가</h2>
-      <p><b>${e2(t.name)}</b><br><span class="muted">현재 ${t.items.length.toLocaleString('ko-KR')}개 · 기존 설정과 기록은 그대로예요.</span></p>
-      <label class="plt-f">추가할 키워드
-        <textarea id="pltAddText" class="inp" rows="6" aria-describedby="pltAddHint pltAddEstimate" placeholder="키워드만 한 줄에 하나씩 붙여넣기" required autofocus></textarea>
-      </label>
-      <p id="pltAddHint" class="muted">줄바꿈 또는 쉼표로 구분해 주세요. 중복은 건너뛰고, 새 키워드는 다음 순위 확인부터 대상에 들어가요.</p>
-      <div id="pltAddEstimate" class="plt-est" role="status" hidden></div>
-      <p id="pltAddError" class="plt-add-error" role="alert" hidden></p>
-      <div class="cfm-btns"><button type="button" class="btn" data-cancel>취소</button><button type="submit" class="btn pri">추가</button></div>
-    </form>`;
-    document.body.appendChild(dlg);
-    const form = $('form', dlg), cancel = $('[data-cancel]', dlg), submit = $('button[type=submit]', dlg), text = $('#pltAddText', dlg), error = $('#pltAddError', dlg);
-    const preview = $('#pltAddEstimate', dlg), existing = new Set(t.items.map(it => it.key)), active = t.rows.filter(r => r.on).length;
-    const showEstimate = () => {
-      const names = new Set(); let invalid = false;
-      for (const raw of text.value.split(/[\r\n,]+/)) {
-        const kw = raw.replace(/\s+/g, ''), key = keyOf(kw);
-        if (!key || existing.has(key)) continue;
-        if (kw.length > 60) { invalid = true; continue; }
-        names.add(key);
-      }
-      const extra = names.size, total = t.items.length + extra, pairs = active + extra * t.devices.length;
-      if (!extra && !invalid) { preview.hidden = true; return; }
-      const { ms, warnings } = roundEstimate(pairs, t.interval, t.sched);
-      if (invalid) warnings.push('60자가 넘는 키워드가 있어요. 그 키워드만 줄여 주세요.');
-      preview.innerHTML = (extra ? `추가 후 ${total.toLocaleString('ko-KR')}개 · 한 바퀴 ${pairs.toLocaleString('ko-KR')}번 검색 · 약 ${dur(ms)}` : '') + warningHTML(warnings);
-      preview.hidden = false;
-    };
-    text.addEventListener('input', showEstimate);
-    let pending = false;
-    dlg.addEventListener('close', () => dlg.remove(), { once: true });
-    dlg.addEventListener('cancel', (e) => { if (pending) e.preventDefault(); });
-    cancel.onclick = () => dlg.close();
-    form.onsubmit = async (event) => {
-      event.preventDefault();
-      if (pending) return;
-      pending = submit.disabled = cancel.disabled = text.readOnly = true;
-      error.hidden = true;
-      try {
-        const j = await api('/api/pl/track/add-keywords', { id: t.id, keywords: text.value });
+        const j=await api('/api/pl/track/'+(start?'quick-start':'add-keywords'),{id:t.id,...expected,keywords:text.value});
         dlg.close();
-        toast(j.added ? `키워드 ${j.added}개를 추가했어요${j.skipped ? ` (중복 ${j.skipped}개 제외)` : ''}.` : '모두 이미 있는 키워드예요. 추가한 키워드는 없어요.', j.added ? 'ok' : 'warn');
-        if (S.sel === t.id) await refresh(true);
-      } catch (e) {
-        error.textContent = e.message;
-        error.hidden = false;
-        text.focus();
-      } finally { pending = submit.disabled = cancel.disabled = text.readOnly = false; }
+        if(start){select(j.id);toast('키워드 '+j.keywords+'개 추적을 시작했어요.','ok');}
+        else {toast(j.added?'키워드 '+j.added+'개를 추가했어요.'+(j.skipped?' 중복 '+j.skipped+'개는 기존 목록을 유지했어요.':''):'이미 있는 키워드예요.','ok');}
+        if(start||S.sel===t.id){S.ptsKey='';await refresh(true);}
+      }catch(e){error.textContent=e.message;error.hidden=false;text.focus();}
+      finally{pending=cancel.disabled=submit.disabled=text.readOnly=false;syncPicker();submit.textContent=action;}
     };
     dlg.showModal();
   }
