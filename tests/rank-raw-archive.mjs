@@ -201,3 +201,50 @@ test('빠른 추적은 다른 그룹 키워드를 차단하며 그룹 ID 없는 
   const outside=await f.call('/quick-start',{...req,id:group.id,baseRawVersion:group.creativeRawVersion,baseCreative:group.creativeRevision});
   assert.equal(outside.status,400); assert.match(outside.json.error,/광고그룹/);
 });
+
+
+test('키워드 없이 그룹만 저장하고, RAW를 갱신한 뒤 입력한 키워드만 추적한다',async t=>{
+  const f=fixture(t), body={...spec,items:[],groupOnly:true,creativeUseArchive:true};
+  const group=R.resolveGroup({pc,mo},scope);
+  assert.deepEqual(group.issues,[]);assert.deepEqual(group.groups,{pc:gid,mo:gid});
+  const save={...body,creativeGroups:group.groups,creativeSignature:group.signature,creativeSources:sources};
+  assert.equal((await f.call('/save',{...save,start:true},files)).status,400);
+  assert.equal((await f.call('/save',{...body})).status,400);
+  const addedGroup=await f.call('/save',save,files);
+  assert.equal(addedGroup.status,200,addedGroup.json.error);
+  const id=addedGroup.json.id;
+  assert.equal((await f.call('/start',{id})).status,400);
+  assert.deepEqual((await f.call('/batch',{action:'start',ids:[id]})).json.changed,[]);
+  assert.equal((await f.call('/load',{ids:[id]})).json.added.trackers,0);
+  await f.initial._tick();assert.deepEqual(f.calls,[]);
+  const restart=createTracker(f.options), old=await f.get(id,restart), raw=await f.list(id,restart);
+  assert.deepEqual(old.items,[]);assert.equal(old.groupOnly,true);assert.equal(old.on,false);
+  assert.deepEqual(old.creativeGroups,{pc:gid,mo:gid});assert.equal(raw.sources.length,2);
+  const changed=R.parseRaw(table('pc',alt)), mapped=R.resolveGroup({pc:changed,mo},scope,old.creativeGroups);
+  const persisted=await f.call('/save',{...body,id,baseCreative:old.creativeRevision,baseRawVersion:old.creativeRawVersion,creativeGroups:mapped.groups,creativeSignature:mapped.signature,creativeSources:[{file:'f0',scope:'pc',label:'교체 자료.tsv',raw:changed},{id:raw.sources[1].id}]},[['f0','교체 자료.tsv',Buffer.from('교체 자료')]],restart);
+  assert.equal(persisted.status,200,persisted.json.error);
+  const ready=await f.get(id,restart);assert.equal(ready.groupOnly,true);
+  const q=await f.call('/quick-start',{id,baseCreative:ready.creativeRevision,baseRawVersion:ready.creativeRawVersion,keywords:added},null,restart);
+  assert.equal(q.status,200,q.json.error);
+  assert.deepEqual((await f.get(q.json.id,restart)).items.map(i=>i.kw),[added]);
+  await restart._tick();assert.deepEqual(f.calls,[[added,'pc',[alt]],[added,'mo',[ad.mo]]]);
+  assert.deepEqual((await f.get(id,restart)).items,[]);assert.equal((await f.get(id,restart)).on,false);
+});
+
+test('그룹 저장은 여러 광고그룹을 자동 선택하지 않고 기존 추적 키워드를 지우지 않는다',async t=>{
+  const f=fixture(t), another=ident('grp',2), multi=table('pc');multi[2][1]=another;multi[2][3]=alt;
+  const forPC={pc:R.parseRaw(multi)};
+  const issue=R.resolveGroup(forPC,['pc']);assert.match(issue.issues[0],/여러 개/);
+  assert.deepEqual(issue.byDevice.pc.groups.map(g=>g.id),[gid,another]);
+  const result=R.resolveGroup(forPC,['pc'],{pc:another});assert.deepEqual(result.issues,[]);
+  assert.deepEqual(result.groups,{pc:another});assert.deepEqual(result.byDevice.pc.ids,[alt]);
+  assert.match(R.resolveGroup(forPC,['pc'],{pc:another},{pc:[ad.pc]}).issues[0],/소재 ID/);
+  const refs=R.parseRaw([['키워드','키워드 ID'],[kw,ident('nkw',1)]]);
+  const only=R.resolveGroup({mo:refs},['mo'],{},{mo:[ad.mo]});
+  assert.deepEqual(only.issues,[]);assert.deepEqual(only.groups,{mo:''});assert.deepEqual(only.byDevice.mo.ids,[ad.mo]);
+  assert.throws(()=>R.resolveDevices([],{pc},['pc']),/키워드/);
+  const id=await f.start(), old=await f.get(id), group=R.resolveGroup({pc,mo},scope);
+  const response=await f.call('/save',f.formFor(old,{items:[],groupOnly:true,creativeUseArchive:true,creativeSignature:group.signature,creativeGroups:group.groups}));
+  assert.equal(response.status,400);
+  assert.deepEqual((await f.get(id)).items,old.items);
+});

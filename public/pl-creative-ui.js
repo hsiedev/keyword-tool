@@ -19,7 +19,7 @@
   const count = (raw,type) => raw?.[type]?.length||0;
   const anyRows = raw => Object.keys(rawTypes).some(type=>count(raw,type));
   const summary = raw => [...Object.entries(rawTypes).filter(([type])=>count(raw,type)).map(([type,label])=>`${label} ${num(count(raw,type))}행`),...(raw.ignored?[`다른 광고 유형 ${num(raw.ignored)}행 제외`]:[])].join(' · ');
-  function mount(container,{getItems,getDevices=()=>deviceKeys,initialMode='creative',existing=null,urlFields=null,canEdit=()=>true,canStartPartial=()=>false,onPartialStart}={}) {
+  function mount(container,{getItems,getDevices=()=>deviceKeys,initialMode='creative',existing=null,urlFields=null,canEdit=()=>true,canStartPartial=()=>false,canSaveGroup=()=>false,groupLocked=false,onPartialStart}={}) {
     const R=window.PlCreativeRules, $=s=>container.querySelector(s), alive=()=>container.isConnected;
     const editable=()=>alive()&&canEdit();
     const sources=[...(existing?.rawSources||[])];
@@ -53,7 +53,7 @@
     container.classList.add('plc-ui');
     container.innerHTML=`<div class="plc-head"><label class="plc-field"><span>추적 기준</span><select id="pfCreativeMode" class="inp"><option value="creative">소재 ID</option><option value="url">기존 URL</option></select></label><p class="plc-note" data-note></p></div>
       <div data-panel hidden>
-      <p class="plc-muted">위 <b>키워드</b> 목록은 한 번만 입력하세요. 각 기기에는 해당 소재와 RAW를 넣으세요. RAW는 키워드 목록을 바꾸지 않아요.</p>
+      <p class="plc-muted">각 기기에 맞는 소재와 RAW를 넣으세요. 키워드를 비우면 그룹만 저장할 수 있어요. RAW의 키워드는 추적 목록에 자동 추가되지 않아요.</p>
       <p class="plc-muted" id="pfCreativeManualHelp">칸마다 ID 1개, 기기당 최대 ${manualLimit}개. 여러 ID를 복사해 첫 빈 칸에 붙이면 빈 칸에 나눠 들어가요.</p>
       <div class="plc-source-grid">${deviceKeys.map(d=>setup(d,deviceLabels[d])).join('')}</div>
       <details class="plc-shared" data-shared-details><summary>두 기기에서 같은 소재 ID나 RAW를 쓰는 경우 (공통 입력)</summary>
@@ -74,6 +74,7 @@
     for(const k of scopeKeys)manualFields[k].forEach((field,i)=>{field.value=savedManual[k]?.[i]||'';});
     sharedDetails.open=Boolean(savedManual.shared?.length||sources.some(s=>s.scope==='shared'));
     chooser.value=initialMode==='creative'?'creative':'url';
+    chooser.disabled=groupLocked;
     const mode=()=>chooser.value, items=()=>getItems()||[];
     const devices=()=>{const enabled=getDevices()||[];return deviceKeys.filter(d=>enabled.includes(d));};
     const itemSig=()=>JSON.stringify(items().map(i=>i.kw));
@@ -145,7 +146,7 @@
         }
         catch(e){return e.message;}
       }
-      return '기기별 키워드 RAW를 넣고 [소재 ID·기존 입찰가 확인]을 누르세요.';
+      return canSaveGroup()&&!items().length?'기기별 소재와 RAW를 넣으면 추적 키워드 없이 그룹을 저장할 수 있어요.':'기기별 키워드 RAW를 넣고 [소재 ID·기존 입찰가 확인]을 누르세요.';
     }
     function modeChange(){
       const byUrl=mode()==='url';
@@ -168,6 +169,7 @@
         $(`[data-raw-set="${k}"]`).disabled=on||!selected;
       }
       validateBtn.disabled=on||!enabled.length;
+      validateBtn.textContent=canSaveGroup()&&!items().length?'그룹·소재 확인':'소재 ID·기존 입찰가 확인';
     }
     function busyState(on){busy=on;syncControls();}
     function renderSources(){
@@ -262,6 +264,14 @@
       $('[data-partial-start]').disabled=!p?.active.length;
       $('[data-partial-summary]').textContent=p?.issues.length?`제외 ${num(p.issues.length)}행 (${countsText(p.counts.skip)}) · ${p.active.length?`시작 ${num(p.active.length)}행 (${countsText(p.counts.run)})`:'시작할 수 있는 행이 없어요.'}`:'';
     }
+    function checkGroup(devs,manual) {
+      const raw=mergeScopes(sources.filter(s=>activeScope(s.scope,devs)));
+      const data=R.resolveGroup(raw,devs,groupValues(devs),manual);
+      for(const d of devs){const options=data.byDevice[d].groups, gid=data.groups[d];setOptions(d,options,gid,true);}
+      if(data.issues.length)throw Error(data.issues[0]);
+      say('그룹과 소재를 확인했어요. 키워드 없이 그룹을 저장할 수 있어요.','ok');
+      return data;
+    }
     async function validate() {
       if(busy||!editable()||mode()!=='creative')return;
       const ks=items(), devs=devices(), selected=groupValues(devs), sig=verificationKey(), epoch=rev;
@@ -270,6 +280,7 @@
         if(unadded)throw Error(`${scopeLabels[unadded]} 붙여넣은 표를 먼저 추가해 주세요.`);
         if(!devs.length)throw Error('위에서 추적할 기기를 하나 이상 선택해 주세요.');
         const manual=readManual(true);
+        if(!ks.length&&canSaveGroup()){checkGroup(devs,manual);return;}
         if(!ks.length)throw Error('추적할 키워드를 위 키워드 칸에 넣어 주세요. RAW는 추적 목록에 자동으로 추가되지 않아요.');
         const rawScopes=mergeScopes(sources.filter(s=>activeScope(s.scope,devs))), checked=R.rawDevices(rawScopes,devs);
         const reused=devs.filter(d=>!checked.includes(d));
@@ -327,7 +338,7 @@
     }
     validateBtn.onclick=validate;$('[data-filter]').onchange=()=>{page=0;paint();};
     $('[data-plc-prev]').onclick=()=>{page--;paint();};$('[data-plc-next]').onclick=()=>{page++;paint();};
-    function keywordsChanged(){const sig=itemSig();if(lastItems!==sig){lastItems=sig;mark(sources.length?'키워드가 바뀌었어요. 현재 목록으로 다시 검증해 주세요.':initial());}}
+    function keywordsChanged(){const sig=itemSig();if(lastItems!==sig){lastItems=sig;syncControls();mark(sources.length?'키워드가 바뀌었어요. 현재 목록으로 다시 검증해 주세요.':initial());}}
     function devicesChanged(){const sig=JSON.stringify(devices());if(lastDevices!==sig){lastDevices=sig;syncControls();mark(sources.length?'추적할 기기가 바뀌었어요. 다시 검증해 주세요.':initial());}}
     $('[data-partial-start]').onclick=()=>{if(editable()&&!busy)onPartialStart?.();};
     function saveFields(partial=false){
@@ -339,6 +350,10 @@
       if(unadded)throw Error(`${scopeLabels[unadded]} 붙여넣은 표를 먼저 추가하고 검증해 주세요.`);
       if(!devs.length)throw Error('위에서 추적할 기기를 하나 이상 선택해 주세요.');
       const manual=readManual(true);
+      if(!partial&&!items().length&&canSaveGroup()){
+        const group=checkGroup(devs,manual);
+        return {groupOnly:true,matchMode:'creative',creativeUseArchive:true,creativeGroups:group.groups,creativeSignature:group.signature,creativeManual:group.manual,...archiveFields()};
+      }
       const active=sources.some(s=>activeScope(s.scope,devs));
       const current=verified&&verified.rev===rev&&verified.sig===verificationKey();
       if(!active || (!partial&&!current&&!sourcesChanged()&&verificationKey()===originalCriteria)){

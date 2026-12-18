@@ -147,7 +147,7 @@
         if (S.detail || t) S.redraw = true;
         S.detail = t || null;
       }
-      S.list = list.map(({ id, name, on, waiting, createdAt }) => ({ id, name, on, waiting, createdAt }));
+      S.list = list.map(({ id, name, on, waiting, createdAt, groupOnly }) => ({ id, name, on, waiting, createdAt, groupOnly }));
       const ids = new Set(S.list.map(t => t.id));
       for (const id of S.tabPick) if (!ids.has(id)) S.tabPick.delete(id);
       const listKey = JSON.stringify(S.list);
@@ -178,6 +178,10 @@
     if (S.err && !S.list.length) { root.innerHTML = error(); return; }
     if (!S.list.length) { root.innerHTML = emptyHTML(); $('#pltNew', root).onclick = () => openForm(); return; }
     if (!t) { root.innerHTML = chipsHTML() + (S.err ? error() : loading); bindChips(); return; }
+    if (t.groupOnly) {
+      root.innerHTML = `${chipsHTML()}<div class="card plt-card">${headHTML(t)}<p class="muted">그룹과 RAW만 저장된 상태예요. 모니터링할 키워드는 [그룹으로 빠른 추적]에서 입력하세요.</p></div>`;
+      bindChips(); bindHead(); return;
+    }
     const rows = tableRows(t), device = deviceView(t);
     fixRow(t, rows);
     // 같은 추적 · 같은 줄 구성이면 바뀐 부분만 바꿔 끼움 (깜박임 · 스크롤 튐 없음)
@@ -318,6 +322,11 @@
     return `<span class="plt-st on">추적 중 · 다음 확인 <b data-next="${t.nextAt}">${t.nextAt > now ? dur(t.nextAt - now) + ' 뒤' : '곧'}</b>${left}</span>${t.note ? ` <span class="plt-st warn">${e2(t.note)}</span>` : ''}`;
   }
   function headHTML(t) {
+    if(t.groupOnly)return `<div id="pltHead" class="plt-head">
+      <div class="plt-title"><b>${e2(t.name)}</b><span class="plt-tag">저장된 그룹</span></div>
+      <div class="plt-meta muted">${t.devices.map(d=>DEVN[d]).join(' / ')} / ${t.interval}분 간격 / ${e2(schedText(t))}</div>
+      <div class="plt-acts"><button type="button" class="btn pri" id="pltQuick">그룹으로 빠른 추적</button><button type="button" class="btn" id="pltEdit">설정</button><button type="button" class="btn" id="pltDel">삭제</button></div>
+    </div>`;
     const active = t.rows.filter(r => r.on), kwN = new Set(active.map(r => r.key)).size, per = active.length;
     const load = roundEstimate(per, t.interval, t.sched);
     return `<div id="pltHead" class="plt-head">
@@ -586,8 +595,10 @@
     }
   }
   async function manageTabs(action) {
-    const picked = S.list.filter(t => S.tabPick.has(t.id));
-    if (S.tabBusy || !picked.length) return;
+    const allPicked = S.list.filter(t => S.tabPick.has(t.id));
+    const picked = action==='start' ? allPicked.filter(t=>!t.groupOnly) : allPicked;
+    if (S.tabBusy || !allPicked.length) return;
+    if (!picked.length) return toast('저장된 그룹은 [그룹으로 빠른 추적]에서 키워드를 넣어 시작해 주세요.','warn');
     S.tabBusy = true; paintTabPicks();
     try {
       if (action === 'delete' && !(await uiConfirm(
@@ -1127,7 +1138,7 @@
   // ---------------------------------------------------------------- 새 추적 · 설정
   function openForm(t) {
     const f = t ? {
-      id: t.id, baseKeys: t.items.map(i => i.key), baseCreative: t.creativeRevision, baseRawVersion:t.creativeRawVersion||'', matchMode: t.matchMode || 'url',
+      id: t.id, groupOnly:t.groupOnly===true, baseKeys: t.items.map(i => i.key), baseCreative: t.creativeRevision, baseRawVersion:t.creativeRawVersion||'', matchMode: t.matchMode || 'url',
       creativeExisting: {matchMode:t.matchMode,creativeGroup:t.creativeGroup,creativeGroups:t.creativeGroups,creativeManual:t.creativeManual,items:t.items},
       name: t.name, urls: t.urls.join('\n'), deviceUrls: { pc: (t.deviceUrls?.pc || []).join('\n'), mo: (t.deviceUrls?.mo || []).join('\n') }, devices: [...t.devices], interval: t.interval, byKey: new Map(t.items.map(it => [it.key, it])),
       kws: t.items.map((i) => fmtLine({ kw: i.kw, pc: i.target?.pc ?? '', mo: i.target?.mo ?? '', bid: i.bid0 ?? null })).join('\n'),
@@ -1269,13 +1280,13 @@
     const hours = (v) => Array.from({ length: 25 }, (_, h) => `<option value="${pad(h)}:00" ${v === pad(h) + ':00' ? 'selected' : ''}>${h}시</option>`).join('');
     const durCustom = !DURS.some(([m]) => m === s.minutes);
     return `<div class="card" id="pltForm">
-      <h3>${f.id ? '추적 설정' : '새 추적'}<span class="muted" style="font-size:12px">${f.id && f.on ? '저장하면 바로 다시 확인해요' : ''}</span></h3>
+      <h3>${f.groupOnly ? '그룹 설정' : f.id ? '추적 설정' : '새 추적'}<span class="muted" style="font-size:12px">${f.id && f.on ? '저장하면 바로 다시 확인해요' : ''}</span></h3>
       <label class="plt-f plt-form-name">이름 <input class="inp" id="pfName" maxlength="60" placeholder="비우면 날짜와 시간으로 지정 (예: 1202 11:49)" value="${e2(f.name)}"></label>
       <div class="grid g2 plt-fgrid">
-        <div>
+        <div ${f.groupOnly?'hidden':''}>
           <div class="plt-f fd-box" data-file-drop>키워드 파일 <span class="muted" style="font-size:12px">파일을 이 칸에 놓거나 선택하면 RAW가 아니라 <b>추적 키워드</b>에 추가해요. 광고관리 키워드 다운로드나 입찰 조정 현황 같은 엑셀에서 키워드와 <b>공통 기존 입찰가</b>를 읽어요 ('노출가능'만). DRM으로 못 열면 아래 키워드 칸에 표를 붙여넣으세요 (머리글 없어도 돼요).</span>
             <div style="margin-top:4px"><label class="btn sm" style="cursor:pointer">파일 선택<input type="file" id="pfFile" accept=".xlsx,.xlsm,.csv,.tsv,.txt" hidden multiple></label> <span class="muted" id="pfBidN" style="font-size:12px"></span></div></div>
-          <label class="plt-f">키워드 <span class="muted" style="font-size:12px">한 줄에 하나 · 목표 "키워드, 3" (PC·모바일 같게) 또는 "키워드, 3, 2" (PC, 모바일 · 없으면 -) · 공통 기존 입찰가 "키워드, 1200원"</span><textarea class="inp" id="pfKws" rows="7" aria-describedby="pfEst" placeholder="비씨카드발급, 3, 1200원&#10;비씨바로카드신청, 3, 2&#10;BC카드캐시백이벤트, -, 2, 800원&#10;비씨카드온라인발급">${e2(f.kws)}</textarea></label>
+          <label class="plt-f">키워드 <span class="muted" style="font-size:12px">그룹만 저장하려면 비워 두세요. 한 줄에 하나 · 목표 "키워드, 3" (PC·모바일 같게) 또는 "키워드, 3, 2" (PC, 모바일 · 없으면 -) · 공통 기존 입찰가 "키워드, 1200원"</span><textarea class="inp" id="pfKws" rows="7" aria-describedby="pfEst" placeholder="비씨카드발급, 3, 1200원&#10;비씨바로카드신청, 3, 2&#10;BC카드캐시백이벤트, -, 2, 800원&#10;비씨카드온라인발급">${e2(f.kws)}</textarea></label>
         </div>
         <div>
           <div class="plt-f">기기 <span><label class="inl"><input type="checkbox" class="no-sw" data-pfdev="pc" ${f.devices.includes('pc') ? 'checked' : ''}> PC</label> <label class="inl"><input type="checkbox" class="no-sw" data-pfdev="mo" ${f.devices.includes('mo') ? 'checked' : ''}> 모바일</label></span></div>
@@ -1320,6 +1331,9 @@
   }
   function estimate() {
     const f = readForm(), kws = parseKws(f.kws);
+    const group = (!f.id||f.groupOnly)&&!kws.length&&$('#pfCreativeMode',S.root)?.value==='creative';
+    $('#pfSave',S.root).textContent=group?'그룹만 저장':'저장';
+    $('#pfStart',S.root).disabled=group;
     const pairs = kws.reduce((n, x) => n + f.devices.filter(d => deviceEnabled(f.byKey?.get(keyOf(x.kw.trim())), d)).length, 0);
     const el = $('#pfEst', S.root); if (!el) return;
     const problem = keywordError(f.kws), box = $('#pfKws', S.root);
@@ -1327,7 +1341,7 @@
     if (problem) { el.innerHTML = warningHTML([problem]); return; }
     const { ms, volume, warnings } = roundEstimate(pairs, f.interval, f.sched);
     const bn = $('#pfBidN', S.root); if (bn) { const c = kws.filter((x) => x.bid0 != null).length; bn.textContent = c ? `기존 입찰가 ${c.toLocaleString('ko-KR')}개 읽음` : ''; }
-    el.innerHTML = pairs ? `키워드 ${kws.length.toLocaleString('ko-KR')}개 · 한 바퀴 <b>${pairs.toLocaleString('ko-KR')}번</b> 검색 · 약 ${dur(ms)} · ${f.sched.mode === 'for' ? '설정 시간 동안' : '하루'} 약 ${volume.toLocaleString('ko-KR')}번
+    el.innerHTML = group ? '<span class="muted">소재 ID와 RAW를 넣고 그룹만 저장하세요. 추적은 시작하지 않아요.</span>' : pairs ? `키워드 ${kws.length.toLocaleString('ko-KR')}개 · 한 바퀴 <b>${pairs.toLocaleString('ko-KR')}번</b> 검색 · 약 ${dur(ms)} · ${f.sched.mode === 'for' ? '설정 시간 동안' : '하루'} 약 ${volume.toLocaleString('ko-KR')}번
       ${warningHTML(warnings)}` : kws.length ? '확인할 기기 행이 없어요. 기기 또는 키워드별 추적 상태를 확인해 주세요.' : '<span class="muted">키워드를 넣으면 한 바퀴 걸리는 시간을 계산해 드려요</span>';
   }
   function bindForm() {
@@ -1335,7 +1349,7 @@
     const current = () => S.edit === session && form.isConnected;
     if(session.rawLoading||session.rawError){$('#pfCancel',form).onclick=()=>{if(current()){S.edit=null;draw();refresh(true);}};return;}
     let pending = false;
-    const creative = window.PlCreativeUI?.mount($('#pfCreative',r),{getItems:()=>parseKws(kwInput.value),getDevices:()=>formDevices(r),initialMode:session.matchMode,existing:session.creativeExisting,urlFields:$('#pfUrlFields',r),canEdit:()=>current()&&!pending,canStartPartial:()=>S.reviewRemainder,onPartialStart:()=>save(true,true)});
+    const creative = window.PlCreativeUI?.mount($('#pfCreative',r),{getItems:()=>parseKws(kwInput.value),getDevices:()=>formDevices(r),initialMode:session.matchMode,existing:session.creativeExisting,urlFields:$('#pfUrlFields',r),canSaveGroup:()=>!session.id||session.groupOnly,groupLocked:session.groupOnly,canEdit:()=>current()&&!pending,canStartPartial:()=>S.reviewRemainder,onPartialStart:()=>save(true,true)});
     const signature = () => { const f = readForm(); return JSON.stringify([f.name, f.urls, f.deviceUrls, f.kws, f.devices, f.interval, f.sched, f.notify,creative?.draftKey()]); };
     const original = session.original ??= signature();
     kwInput.addEventListener('input',()=>creative?.keywordsChanged());
@@ -1385,7 +1399,7 @@
           if (f.id && fields.matchMode!==f.matchMode) lines.push('추적 기준도 바뀌어요. 이전 순위·입찰 기록은 보존해요.');
           if (!(await uiConfirm(lines.join('\n'),{ok:f.on?'제외하고 계속':'제외하고 시작',cancel:'돌아가기',danger:false,focusCancel:true}))) return;
         } else if (f.id && fields.matchMode && fields.matchMode!==f.matchMode && !(await uiConfirm('순위 추적 기준을 바꿀까요? 이전 순위·입찰 기록은 보존하고, 다음 확인부터 새 기준으로 순위를 기록해요.',{ok:'기준 변경',danger:false,focusCancel:true}))) return;
-        if (body.notify) await askPermission();
+        if (body.notify && !body.groupOnly) await askPermission();
         if (!current()) return;
         let payload=body;
         if(creativeUploads.length){
@@ -1396,7 +1410,7 @@
         if (body.urls.trim()) localStorage.setItem('plUrls', body.urls.trim());
         if (!current()) return;
         S.edit = null; select(j.id); S.row = ''; S.ptsKey = '';
-        toast(plan ? `검수 필요 ${numReview(plan.skip)}행 제외 · ${numReview(plan.run)}행 추적 ${f.on?'계속':'시작'}` : start && !f.on ? '추적을 시작했어요. 첫 확인을 바로 해요' : '저장했어요', 'ok');
+        toast(plan ? `검수 필요 ${numReview(plan.skip)}행 제외 · ${numReview(plan.run)}행 추적 ${f.on?'계속':'시작'}` : body.groupOnly ? '그룹만 저장했어요. 키워드는 빠른 추적에서 입력해 주세요.' : start && !f.on ? '추적을 시작했어요. 첫 확인을 바로 해요' : '저장했어요', 'ok');
         await refresh(true); draw();
       } catch (e) { if (current()) toast(e.message, 'warn'); }
       finally { pending = false; controls.forEach((x, i) => x.disabled = prior[i]); }

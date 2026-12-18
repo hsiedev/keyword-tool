@@ -201,7 +201,9 @@ export function cleanTracker(b, old, now = Date.now()) {
     items.push({ key, kw, on: before.has(key) ? o.on !== false : obj?.on !== false, ...(o.deviceOn ? { deviceOn: { ...o.deviceOn } } : {}), bid0: obj && 'bid0' in obj ? bid0 : o.bid0 ?? null, ...(scopedBids ? { bid0ByDevice: scopedBids } : {}),
       target: { pc: obj && 'targetPc' in obj ? tg(obj.targetPc) : o.target?.pc ?? null, mo: obj && 'targetMo' in obj ? tg(obj.targetMo) : o.target?.mo ?? null } });
   }
-  if (!items.length) throw new Error('추적할 키워드를 넣어주세요');
+  const groupOnly = b.groupOnly === true;
+  if (groupOnly && (matchMode!=='creative' || partial || b.start || items.length || old?.items.length || !b.creativeRawScopes)) throw new Error('새 그룹 또는 키워드 없는 그룹만 소재와 RAW를 따로 저장할 수 있어요.');
+  if (!items.length && !groupOnly) throw new Error('추적할 키워드를 넣어주세요');
   let creativeGroup = '', creativeGroups, creativeManual;
   const assertCreativeSignature = v => {
     if (typeof b.creativeSignature !== 'string' || b.creativeSignature !== v.signature) throw new Error('화면에서 검증한 소재 ID 또는 입찰가와 달라요. 현재 키워드와 RAW로 다시 검증해 주세요.');
@@ -212,7 +214,13 @@ export function cleanTracker(b, old, now = Date.now()) {
     }
   };
   if (matchMode === 'creative') {
-    if (b.creativeRawScopes != null) {
+    if (groupOnly) {
+      const v = Creative.resolveGroup(b.creativeRawScopes,devices,b.creativeGroups,b.creativeManual);
+      if (v.issues.length) throw new Error(v.issues[0]);
+      assertCreativeSignature(v);
+      creativeGroups=v.groups;
+      if (Object.keys(v.manual).length) creativeManual=v.manual;
+    } else if (b.creativeRawScopes != null) {
       const groups = b.creativeGroups === undefined ? {} : b.creativeGroups;
       const checked = Creative.rawDevices(b.creativeRawScopes, devices);
       if (!checked.length) throw new Error('선택한 기기의 키워드 RAW를 넣어 주세요.');
@@ -634,6 +642,7 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
     catch (e) { console.error('[순위 추적] 삭제 폴더 정리 실패: ' + e.message); }
   }
   function start(t) {
+    if (!t.items.length) throw new Error('저장한 그룹은 [그룹으로 빠른 추적]에서 키워드를 넣어 시작해 주세요.');
     pendingRounds.delete(t);
     t.on = true; t.startedAt = Date.now(); t.stoppedAt = null; t.endReason = ''; t.note = ''; t.nextAt = 0;
     t.endAt = t.sched?.mode === 'for' ? t.startedAt + t.sched.minutes * 60000 : null;
@@ -731,7 +740,7 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
   // ---------------------------------------------------------------- 순위별 평균 입찰가 (검색광고 API, 읽기 전용 예상치)
   const fetching = new Set();
   async function fetchPos(t, force = false) {
-    if (fetching.has(t.id) || !T.has(t.id)) return;
+    if (!t.items.length || fetching.has(t.id) || !T.has(t.id)) return;
     t.posTry = Date.now();
     const previous = trustedPos(t);
     if (!adRequest || !hasAd?.()) { t.pos = { ...previous, err: '검색광고 API 키가 없어 순위별 평균 입찰가를 못 받아요 (설정 › 네이버 API)' }; return; }
@@ -810,13 +819,13 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
         sp: withSpark ? (m?.get(k) || []) : undefined });
     }
     return { id: t.id, name: t.name, urls: t.urls, deviceUrls: t.deviceUrls || { pc: [], mo: [] }, devices: t.devices, interval: t.interval, sched: t.sched, notify: t.notify !== false,
-      items: t.items, matchMode: creative ? 'creative' : 'url', creativeGroup: t.creativeGroup || '', ...(t.creativeGroups ? { creativeGroups: t.creativeGroups } : {}),
+      items: t.items, ...(creative&&!t.items.length?{groupOnly:true}:{}), matchMode: creative ? 'creative' : 'url', creativeGroup: t.creativeGroup || '', ...(t.creativeGroups ? { creativeGroups: t.creativeGroups } : {}),
       ...(creative && t.creativeManual ? { creativeManual: t.creativeManual } : {}), ...(creative && isCreative(T.get(t.quickFrom)) && rawVersion(T.get(t.quickFrom)) ? {quickFrom:t.quickFrom} : {}), creativeRevision: creativeRevision(t), creativeRawVersion: rawVersion(t), on: !!t.on, waiting: !!t.waiting, inRound: !!t.inRound, cur: t.cur || '', note: t.note || '', nextAt: t.nextAt || 0, endAt: t.endAt || null,
       startedAt: t.startedAt || null, stoppedAt: t.stoppedAt || null, endReason: t.endReason || '', roundMs: t.roundMs || null, rounds: t.rounds || 0, checks: t.checks || 0,
       posAt: pos?.at || null, posErr: t.pos?.err || '', posBusy: fetching.has(t.id),
       bids: bidsForView(t), createdAt: t.createdAt, updatedAt: t.updatedAt, saveErr: t.saveErr || '', rows };
   }
-  const summary = (t) => ({ id: t.id, name: t.name, on: !!t.on, waiting: !!t.waiting, createdAt: t.createdAt });
+  const summary = (t) => ({ id: t.id, name: t.name, on: !!t.on, waiting: !!t.waiting, createdAt: t.createdAt, ...(!t.items.length?{groupOnly:true}:{}) });
   const detailRevs = new WeakMap();
   function pollView(list, params, now) {
     const t = T.get(params.get('id')) || list[0];
@@ -1025,7 +1034,7 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
       const saveRoute = p === '/api/pl/track/save' || p === '/api/pl/track/save-reviewed';
       const {body:b,files} = saveRoute && rawMultipart(req) ? await readRawSave(req) : {body:await readBody(req),files:new Map()};
       if (p === '/api/pl/track/load') {
-        const chosen = batchTargets(b.ids), active = [...T.values()].filter(t => t.on), extra = chosen.filter(t => !t.on);
+        const chosen = batchTargets(b.ids), active = [...T.values()].filter(t => t.on), extra = chosen.filter(t => !t.on&&t.items.length);
         const guard = limiter?.() || {};
         return send(res, 200, { active: workload(active), added: workload(extra), combined: workload([...active, ...extra]),
           gapMs: guard.gapMs || 1350, protected: paused() });
@@ -1039,6 +1048,7 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
         const old = b.id ? get(b.id) : null;
         if (old && Object.hasOwn(b,'baseCreative') && b.baseCreative !== creativeRevision(old)) throw Object.assign(new Error('설정을 연 뒤 소재 매칭 기준이 바뀌었어요. 설정을 다시 열어 주세요.'),{status:409});
         const mutateRaw = Object.hasOwn(b,'creativeSources'), useSavedRaw = b.creativeUseArchive === true;
+        if (b.groupOnly === true && !useSavedRaw) throw new Error('광고그룹을 저장하려면 이 기기의 RAW를 함께 저장해 주세요.');
         if ((Object.hasOwn(b,'baseRawVersion') || old && (mutateRaw || useSavedRaw)) && b.baseRawVersion !== rawVersion(old)) throw Object.assign(new Error('설정을 연 뒤 저장된 RAW가 바뀌었어요. 설정을 다시 열어 주세요.'),{status:409});
         if ((mutateRaw || useSavedRaw) && (b.matchMode !== 'creative' || b.creativeRaw != null || b.creativeRawScopes != null) || files.size && !mutateRaw) throw new Error('현재 RAW와 추적 기준을 다시 확인해 주세요.');
         if (rawVersion(old) && (b.creativeRaw != null || b.creativeRawScopes != null)) throw Object.assign(new Error('이 추적에는 보관한 RAW가 있어요. 화면을 새로고침한 뒤 검증해 주세요.'),{status:409});
@@ -1122,9 +1132,10 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
         const { action, ids } = b || {};
         if (!['start', 'stop', 'delete'].includes(action)) throw new Error('일괄 동작을 다시 골라 주세요.');
         const chosen = batchTargets(ids);
-        if (action === 'start' && chosen.some(t => !t.on)) requireSearch();
+        if (action === 'start' && chosen.some(t => !t.on && t.items.length)) requireSearch();
         const changed = [], unchanged = [], failed = [];
         for (const t of chosen) {
+          if (action === 'start' && !t.items.length) { unchanged.push(t.id); continue; }
           if (action !== 'delete' && !!t.on === (action === 'start')) { unchanged.push(t.id); continue; }
           try {
             if (action === 'delete') removeTracker(t);
