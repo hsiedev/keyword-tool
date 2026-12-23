@@ -296,7 +296,29 @@
     }
     return files;
   }
-  const api = { MIN_BID, MAX_BID, BID_STEP, MAX_CSV_ROWS, parseBid, readTargets, readTargetText, parseTargets, parseTargetText, inspectRaw, bindRawGroup, parseRaw, isTargetHeader, isRawHeader, isFileRawHeader, match, review, assessExport, validateExport, csvFiles, referenceBid, reviewWorkbookRows, keywordKey:key };
+  // 순위 추적에서 쓰는 빈 양식 전용. 확정 금액을 요구하는 csvFiles와 섞지 않아요.
+  function bidDraftKeyword(kw) {
+    if (!outputKw(kw)) return false;
+    try { return new TextDecoder('euc-kr', {fatal:true}).decode(encode949(kw)) === kw; }
+    catch { return false; }
+  }
+  function bidDraftPart(template, rows) {
+    const bytes = new Uint8Array(template);
+    templateLines(bytes);
+    if (!rows.length || rows.length > MAX_CSV_ROWS) throw Error('입찰가 CSV 초안은 파일당 1~10,000행으로 만들어 주세요.');
+    const used = new Set();
+    const body = rows.map(r => {
+      if ((r.gid !== '' && !gidOk(r.gid)) || !idOk(r.id) || !outputKw(r.kw) || used.has(r.id)) throw Error('초안의 광고그룹 ID와 키워드 ID를 다시 확인해 주세요.');
+      used.add(r.id);
+      return [r.gid,r.id,r.kw,''].map(quote).join(',');
+    }).join('\r\n') + '\r\n';
+    const tail = encode949(body);
+    if (new TextDecoder('euc-kr', {fatal:true}).decode(tail) !== body) throw Error('초안의 키워드를 원본 그대로 저장하지 못했어요.');
+    const out = new Uint8Array(bytes.length + tail.length);
+    out.set(bytes); out.set(tail, bytes.length);
+    return out;
+  }
+  const api = { bidDraftKeyword, bidDraftPart, MIN_BID, MAX_BID, BID_STEP, MAX_CSV_ROWS, parseBid, readTargets, readTargetText, parseTargets, parseTargetText, inspectRaw, bindRawGroup, parseRaw, isTargetHeader, isRawHeader, isFileRawHeader, match, review, assessExport, validateExport, csvFiles, referenceBid, reviewWorkbookRows, keywordKey:key };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else window.BidMatch = api;
 })();

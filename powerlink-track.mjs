@@ -13,6 +13,7 @@ import WorkTitle from './public/work-title.js';
 import Creative from './public/pl-creative-rules.js';
 import path from 'node:path';
 import { buildXlsx } from './rank-xlsx.mjs';
+import { BID_DRAFT_LIMIT, optionalBidGroup, rawBidDraftRows, rawBidDraftNames, planBidDraft, bidDraftFile } from './track-bid-csv.mjs';
 import { searchHeld } from './powerlink-search-guard.mjs';
 import { createRawArchive, rawMultipart, readRawSave, rawScopes, rawVersion } from './powerlink-track-raw.mjs';
 import { bidReport, bidKeywordRows, uniqueBidKeywords, buildBidText, buildBidXlsx, buildTextTables, existingBid, parseDay, dayStart, nextDay, ymd } from './track-report.mjs';
@@ -339,7 +340,8 @@ export function cleanTracker(b, old, now = Date.now()) {
     minutes: Math.min(1440, Math.max(10, Math.round(Number(s.minutes) || 60))) };
   if (mode === 'hours' && hm(sched.from) === hm(sched.to)) throw new Error('추적 시작 시각과 끝 시각이 같아요');
   const name = WorkTitle.clean(b.name) || old?.name || WorkTitle.dateTitle();
-  return { name, urls, deviceUrls, devices, interval, items, sched, notify: b.notify !== false, matchMode, creativeGroup, ...(creativeGroups ? { creativeGroups } : {}), ...(creativeManual ? { creativeManual } : {}) };
+  const bidGroupId = Object.hasOwn(b,'bidGroupId') ? optionalBidGroup(b.bidGroupId) : old?.bidGroupId || '';
+  return { name, urls, deviceUrls, devices, interval, items, sched, notify: b.notify !== false, matchMode, creativeGroup, bidGroupId, ...(creativeGroups ? { creativeGroups } : {}), ...(creativeManual ? { creativeManual } : {}) };
 }
 
 // 추가만: 현재 목록을 기준으로 중복·상한 검사. 기존 키워드 객체와 순서를 유지.
@@ -819,7 +821,7 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
         sp: withSpark ? (m?.get(k) || []) : undefined });
     }
     return { id: t.id, name: t.name, urls: t.urls, deviceUrls: t.deviceUrls || { pc: [], mo: [] }, devices: t.devices, interval: t.interval, sched: t.sched, notify: t.notify !== false,
-      items: t.items, ...(groupOnly(t)?{groupOnly:true}:{}), matchMode: creative ? 'creative' : 'url', creativeGroup: t.creativeGroup || '', ...(t.creativeGroups ? { creativeGroups: t.creativeGroups } : {}),
+      items: t.items, bidGroupId: t.bidGroupId || '', ...(groupOnly(t)?{groupOnly:true}:{}), matchMode: creative ? 'creative' : 'url', creativeGroup: t.creativeGroup || '', ...(t.creativeGroups ? { creativeGroups: t.creativeGroups } : {}),
       ...(creative && t.creativeManual ? { creativeManual: t.creativeManual } : {}), ...(creative && isCreative(T.get(t.quickFrom)) && rawVersion(T.get(t.quickFrom)) ? {quickFrom:t.quickFrom} : {}), creativeRevision: creativeRevision(t), creativeRawVersion: rawVersion(t), on: !!t.on, waiting: !!t.waiting, inRound: !!t.inRound, cur: t.cur || '', note: t.note || '', nextAt: t.nextAt || 0, endAt: t.endAt || null,
       startedAt: t.startedAt || null, stoppedAt: t.stoppedAt || null, endReason: t.endReason || '', roundMs: t.roundMs || null, rounds: t.rounds || 0, checks: t.checks || 0,
       posAt: pos?.at || null, posErr: t.pos?.err || '', posBusy: fetching.has(t.id),
@@ -887,6 +889,44 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
     const safe = filename.replace(/[\\/:*?"<>|]/g, '_');
     res.writeHead(200, { 'Content-Type': text ? 'text/plain; charset=utf-8' : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(safe + (text ? '.txt' : '.xlsx'))}`, 'Cache-Control': 'no-store' });
     return res.end(buf);
+  }
+
+  function bidDraft(t, device) {
+    if (device && !t.devices.includes(device)) throw Error('이 추적에서 사용 중인 기기를 골라 주세요.');
+    if (!isCreative(t)) return planBidDraft(t.items.map(()=>({problem:'unavailable'})), '');
+    const devices = device ? [device] : t.devices;
+    const scopes = rawVersion(t) ? rawScopes(raw.read(t),t.devices) : null;
+    const candidates = [];
+    const groups = Object.fromEntries(t.devices.map(dev=>[dev,savedGroupFor(t,dev)]));
+    const knownGroups = [...Object.values(groups),...t.items.flatMap(it=>t.devices.map(dev=>excluded(it,dev)?'':creativeFor(it,dev)?.gid))];
+    if (groupOnly(t)) {
+      if (!scopes) return planBidDraft([{problem:'unavailable'}],'');
+      const v = Creative.resolveGroup(scopes,t.devices,groups,t.creativeManual);
+      if (v.issues.length) throw Error(v.issues[0]);
+      knownGroups.push(...Object.values(v.groups));
+      for (const dev of devices) {
+        const names = rawBidDraftNames(scopes,dev);
+        const words = rawBidDraftRows(scopes,dev,v.groups[dev]);
+        if (!words.length) continue;
+        const checked = Creative.resolveDevices(words,scopes,[dev],v.groups,t.creativeManual);
+        for (const r of checked.rows) {
+          if (r.status!=='ready') { candidates.push({problem:'excluded',id:r.kid,gid:r.gid,kw:r.kw}); continue; }
+          const kw = names(r.kid,r.kw,r.gid);
+          candidates.push({id:r.kid,gid:r.gid,kw:kw ?? r.kw,raw:true,...(kw===null?{problem:'conflict'}:{})});
+        }
+      }
+    } else {
+      const names = Object.fromEntries(devices.map(dev=>[dev,scopes && rawBidDraftNames(scopes,dev)]));
+      for (const it of t.items) for (const dev of devices) {
+        const m = creativeFor(it,dev);
+        if (excluded(it,dev)) { candidates.push({problem:'excluded',id:m?.kid,gid:m?.gid,kw:it.kw}); continue; }
+        if (!validCreativeMapping(m,hasScopedCreative(it)) || !Creative.validKid(m.kid)) { candidates.push({problem:'unavailable'}); continue; }
+        const kw = names[dev] ? names[dev](m.kid,it.kw,m.gid) : it.kw;
+        const mismatch = kw===null || (groups[dev] && m.gid && groups[dev]!==m.gid);
+        candidates.push({id:m.kid,gid:m.gid,kw:kw ?? it.kw,raw:!!names[dev],...(mismatch?{problem:'conflict'}:{})});
+      }
+    }
+    return planBidDraft(candidates,t.bidGroupId || '',knownGroups);
   }
 
   function batchTargets(ids) {
@@ -983,7 +1023,7 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
     const c=savedKeywordContext(source,b), next=verifyKeywordItems(source,items,c);
     const title=items[0].kw+(items.length>1?' 외 '+(items.length-1)+'개':'')+' / '+source.name;
     requireSearch();
-    return newTracker({...next,name:WorkTitle.clean(title)||source.name,quickFrom:source.id},c.draft,true);
+    return newTracker({...next,name:WorkTitle.clean(title)||source.name,quickFrom:source.id,bidGroupId:source.bidGroupId||''},c.draft,true);
   }
   function quickInput(t,text) {
     if(typeof text!=='string'||text.length>8000)throw Error('키워드는 한 번에 100개까지 넣을 수 있어요.');
@@ -1042,6 +1082,20 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
         if (expected !== null && expected !== rawVersion(t)) throw Object.assign(new Error('저장된 RAW가 바뀌었어요. 설정을 다시 열어 주세요.'),{status:409});
         if (p.endsWith('/raw-file')) return raw.download(t,u.searchParams.get('source'),res);
         return send(res,200,raw.list(t));
+      }
+      if (p === '/api/pl/track/bid-draft') {
+        if (req.method !== 'GET') return send(res, 405, {error:'입찰가 CSV 초안은 조회로 열어 주세요.'});
+        const t = get(u.searchParams.get('id')), device = u.searchParams.get('dev') || '';
+        const plan = bidDraft(t,device), q = u.searchParams;
+        if (!q.has('part')) return send(res,200,{...plan.summary, version:plan.version,groupOnly:groupOnly(t)});
+        if (q.get('version') !== plan.version) throw Object.assign(Error('저장된 설정 또는 CSV 대상이 바뀌었어요. 초안을 다시 열어 주세요.'),{status:409});
+        const part = Number(q.get('part')), format = q.get('format') || 'csv';
+        if (!Number.isSafeInteger(part) || part<1 || part>plan.summary.parts || !['csv','txt'].includes(format)) throw Error('내려받을 초안 파일을 다시 선택해 주세요.');
+        const text = format==='txt', rows = plan.rows.slice((part-1)*BID_DRAFT_LIMIT,part*BID_DRAFT_LIMIT);
+        const bytes = bidDraftFile(rows,text);
+        const filename = `네이버_입찰가_빈초안_${t.name}${device?'_'+DEVN[device]:''}${plan.summary.parts>1?'_'+part:''}.${format}`.replace(/[\\/:*?"<>|\u0000-\u001f\u007f]/g,'_');
+        res.writeHead(200,{'Content-Type':text?'text/plain; charset=utf-8':'text/csv; charset=windows-949','Content-Disposition':`attachment; filename*=UTF-8''${encodeURIComponent(filename)}`,'Cache-Control':'no-store'});
+        return res.end(bytes);
       }
       if (p === '/api/pl/track/keyword-options' && req.method==='GET') return send(res,200,keywordCandidates(get(u.searchParams.get('id')),u.searchParams));
       if (p === '/api/pl/track/points') {
@@ -1104,6 +1158,7 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
       if (saveRoute) {
         if (p.endsWith('/save-reviewed') !== Object.hasOwn(b,'creativeReviewSignature')) throw new Error('화면을 새로고침한 뒤 검수 결과를 다시 확인해 주세요.');
         const old = b.id ? get(b.id) : null;
+        if (old && Object.hasOwn(b,'baseBidGroupId') && b.baseBidGroupId !== (old.bidGroupId || '')) throw Object.assign(Error('설정을 연 뒤 광고그룹 ID가 바뀌었어요. 설정을 다시 열어 주세요.'),{status:409});
         if (old && Object.hasOwn(b,'baseCreative') && b.baseCreative !== creativeRevision(old)) throw Object.assign(new Error('설정을 연 뒤 소재 매칭 기준이 바뀌었어요. 설정을 다시 열어 주세요.'),{status:409});
         const mutateRaw = Object.hasOwn(b,'creativeSources'), useSavedRaw = b.creativeUseArchive === true;
         if (b.groupOnly === true && !useSavedRaw) throw new Error('광고그룹을 저장하려면 이 기기의 RAW를 함께 저장해 주세요.');

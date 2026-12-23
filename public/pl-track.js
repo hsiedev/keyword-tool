@@ -325,7 +325,7 @@
     if(t.groupOnly)return `<div id="pltHead" class="plt-head">
       <div class="plt-title"><b>${e2(t.name)}</b><span class="plt-tag">저장된 그룹</span></div>
       <div class="plt-meta muted">${t.devices.map(d=>DEVN[d]).join(' / ')} / ${t.interval}분 간격 / ${e2(schedText(t))}</div>
-      <div class="plt-acts"><button type="button" class="btn pri" id="pltQuick">그룹으로 빠른 추적</button><button type="button" class="btn" id="pltEdit">설정</button><button type="button" class="btn" id="pltDel">삭제</button></div>
+      <div class="plt-acts"><button type="button" class="btn pri" id="pltQuick">그룹으로 빠른 추적</button><button type="button" class="btn" id="pltBidDraft">입찰가 CSV 초안</button><button type="button" class="btn" id="pltEdit">설정</button><button type="button" class="btn" id="pltDel">삭제</button></div>
     </div>`;
     const active = t.rows.filter(r => r.on), kwN = new Set(active.map(r => r.key)).size, per = active.length;
     const load = roundEstimate(per, t.interval, t.sched);
@@ -340,6 +340,7 @@
         ${t.quickFrom ? '<button type="button" class="btn" id="pltQuickSource" title="RAW를 갱신하는 원래 그룹 탭 열기">그룹 원본 열기</button>' : t.matchMode==='creative' && t.creativeRawVersion ? '<button type="button" class="btn" id="pltQuick" title="이 탭에 저장한 광고그룹과 RAW를 써서 새 추적 시작">그룹으로 빠른 추적</button>' : ''}
         <button class="btn" id="pltEdit">설정</button>
         <button class="btn" id="pltXlsx" title="키워드 목록·입찰 조정 현황·확인 기록을 엑셀·TXT로">내려받기</button>
+        <button type="button" class="btn" id="pltBidDraft" title="변경 입찰가를 비워 내려받기">입찰가 CSV 초안</button>
         <button class="btn" id="pltDel">삭제</button>
         <button class="btn ${t.on ? '' : 'pri'}" id="pltOn" ${!t.items.length?'disabled':''} title="보기와 상관없이 이 추적 전체를 시작하거나 멈춤">${t.on ? '멈춤' : '시작'}</button>
       </div></div>`;
@@ -676,6 +677,7 @@
     if (quickSource) quickSource.onclick = () => { select(t.quickFrom); S.row=''; S.ptsKey=''; refresh(true); };
     const ed = $('#pltEdit', S.root); if (ed) ed.onclick = () => openForm(t);
     const xl = $('#pltXlsx', S.root); if (xl) xl.onclick = () => xlsxDialog(t);
+    const draft = $('#pltBidDraft', S.root); if (draft) draft.onclick = () => bidDraftDialog(t);
     const del = $('#pltDel', S.root);
     if (del) del.onclick = () => removeTracker(t);
     const nf = $('#pltNotify', S.root);
@@ -1086,6 +1088,67 @@
     $$('[data-format]', dlg).forEach(b => b.onclick = () => ok(b.dataset.format));
     dlg.showModal();
   }
+  function bidDraftDialog(t) {
+    const dlg = document.createElement('dialog');
+    dlg.className = 'pl-modal plt-download-dialog'; dlg.setAttribute('aria-labelledby','pltBidDraftTitle');
+    dlg.innerHTML = `<div class="cfm">
+      <div class="cfm-msg"><b id="pltBidDraftTitle">입찰가 CSV 초안</b><div class="muted">${e2(t.name)}</div></div>
+      <p class="muted">${t.groupOnly?'저장된 그룹에서 검증한 RAW 키워드':'이 추적에 저장된 키워드'}를 내보내요. 같은 키워드 ID는 한 번만 넣어요. 변경 입찰가는 전부 빈칸이며, 금액을 직접 넣기 전에는 업로드할 수 없어요.</p>
+      <label class="plt-f">기기 범위 <select class="inp" data-draft-device>${t.devices.length>1?'<option value="">전체 기기</option>':''}${t.devices.map(d=>`<option value="${d}">${DEVN[d]}</option>`).join('')}</select></label>
+      <div class="plt-download-status" data-draft-status role="status" style="white-space:pre-line"></div><div class="cfm-btns" data-draft-files></div>
+      <div class="cfm-btns"><button type="button" class="btn" data-draft-close>닫기</button></div></div>`;
+    document.body.appendChild(dlg);
+    const scope = $('[data-draft-device]',dlg), status = $('[data-draft-status]',dlg), files = $('[data-draft-files]',dlg);
+    scope.value = deviceView(t)==='all' ? (t.devices.length===1 ? t.devices[0] : '') : deviceView(t);
+    let controller;
+    const show = (message,fail=false) => { status.textContent=message; status.classList.toggle('fail',fail); };
+    function dlButton(label,part,format,version) {
+      const b = document.createElement('button'); b.type = 'button'; b.className = `btn ${format==='csv'?'pri':''}`; b.textContent = label;
+      b.onclick = async () => {
+        const current = controller;
+        const q = new URLSearchParams({id:t.id,dev:scope.value,part,format,version});
+        b.disabled = true;
+        try {
+          const r = await fetch('/api/pl/track/bid-draft?'+q,{cache:'no-store',signal:current.signal});
+          if (!r.ok) { const j=await r.json().catch(()=>({})); if(r.status===409 && !current.signal.aborted)files.replaceChildren(); throw Error(j.error||'초안 파일을 만들지 못했어요.'); }
+          const blob=await r.blob();
+          if (current.signal.aborted || !dlg.open) return;
+          const header = /filename\*=UTF-8''([^;]+)/i.exec(r.headers.get('Content-Disposition')||'')?.[1];
+          const name = header?decodeURIComponent(header):`입찰가_빈초안.${format}`;
+          const url=URL.createObjectURL(blob), a=document.createElement('a');
+          a.href=url; a.download=name;
+          document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(url),30000);
+        } catch(e) { if (!current.signal.aborted && dlg.open) show(e.message,true); }
+        finally { b.disabled = false; }
+      };
+      return b;
+    }
+    async function preview() {
+      controller?.abort(); const current=controller=new AbortController();
+      files.replaceChildren(); show('저장된 키워드 ID를 확인 중이에요…');
+      const q = new URLSearchParams({id:t.id,dev:scope.value});
+      try {
+        const j = await api('/api/pl/track/bid-draft?'+q,null,current.signal);
+        if (current.signal.aborted || !dlg.open) return;
+        if (!Number.isInteger(j.count)) throw Error('새로고침하거나 서버를 다시 시작한 뒤 열어 주세요.');
+        const n = v => v.toLocaleString('ko-KR');
+        const lines = [j.count?`내려받을 키워드 ID ${n(j.count)}개`:'내려받을 키워드 ID가 없어요. 추적 설정의 키워드 RAW를 확인해 주세요.'];
+        if(j.noGroup)lines.push(`광고그룹 ID가 없는 ${n(j.noGroup)}개는 그룹 칸을 비워요.`);
+        if(j.manual)lines.push(`${n(j.manual)}개에 설정에서 직접 입력한 광고그룹 ID를 사용해요.`);
+        if(j.manualMismatch)lines.push('직접 입력한 그룹 ID와 검증된 그룹이 달라, 직접 입력값은 쓰지 않아요.');
+        for (const r of j.skipped) lines.push(`제외: ${r.reason} (${n(r.count)})`);
+        show(lines.join('\n'),!j.count);
+        for (let p=1;p<=j.parts;p++) {
+          const suffix=j.parts>1?` ${p}/${j.parts}`:'';
+          files.append(dlButton('CSV'+suffix,p,'csv',j.version),dlButton('TXT'+suffix,p,'txt',j.version));
+        }
+      } catch(e){if(!current.signal.aborted&&dlg.open)show(e.message,true);}
+    }
+    scope.onchange=preview;
+    $('[data-draft-close]',dlg).onclick=()=>dlg.close();
+    dlg.addEventListener('close',()=>{controller?.abort();dlg.remove();},{once:true});
+    dlg.showModal(); void preview();
+  }
   function bidBaseHTML(r) {
     const issue = window.PlCreativeRules?.bidIssues[r?.bid0Issue];
     if (r?.bid0 == null) return issue ? `<span class="muted plt-bid-src" title="${e2(issue)}">미확인</span>` : '<span class="muted">—</span>';
@@ -1143,7 +1206,7 @@
     const f = t ? {
       id: t.id, groupOnly:t.groupOnly===true, baseKeys: t.items.map(i => i.key), baseCreative: t.creativeRevision, baseRawVersion:t.creativeRawVersion||'', matchMode: t.matchMode || 'url',
       creativeExisting: {matchMode:t.matchMode,creativeGroup:t.creativeGroup,creativeGroups:t.creativeGroups,creativeManual:t.creativeManual,items:t.items},
-      name: t.name, urls: t.urls.join('\n'), deviceUrls: { pc: (t.deviceUrls?.pc || []).join('\n'), mo: (t.deviceUrls?.mo || []).join('\n') }, devices: [...t.devices], interval: t.interval, byKey: new Map(t.items.map(it => [it.key, it])),
+      name: t.name, bidGroupId:t.bidGroupId||'', baseBidGroupId:t.bidGroupId||'', urls: t.urls.join('\n'), deviceUrls: { pc: (t.deviceUrls?.pc || []).join('\n'), mo: (t.deviceUrls?.mo || []).join('\n') }, devices: [...t.devices], interval: t.interval, byKey: new Map(t.items.map(it => [it.key, it])),
       kws: t.items.map((i) => fmtLine({ kw: i.kw, pc: i.target?.pc ?? '', mo: i.target?.mo ?? '', bid: i.bid0 ?? null })).join('\n'),
       sched: { ...t.sched }, notify: t.notify, on: t.on, bid0: Object.fromEntries(t.items.filter((i) => i.bid0 != null).map((i) => [i.key, i.bid0])),
     } : { bid0: {}, id: '', matchMode:'creative', name: '', urls: '', deviceUrls: { pc: '', mo: '' }, devices: ['pc', 'mo'], interval: 5, kws: '', sched: { mode: 'always', from: '09:00', to: '24:00', minutes: 60 }, notify: true, on: false };
@@ -1285,6 +1348,7 @@
     return `<div class="card" id="pltForm">
       <h3>${f.groupOnly ? '그룹 설정' : f.id ? '추적 설정' : '새 추적'}<span class="muted" style="font-size:12px">${f.id && f.on ? '저장하면 바로 다시 확인해요' : ''}</span></h3>
       <label class="plt-f plt-form-name">이름 <input class="inp" id="pfName" maxlength="60" placeholder="비우면 날짜와 시간으로 지정 (예: 1202 11:49)" value="${e2(f.name)}"></label>
+      <label class="plt-f plt-form-name">광고그룹 ID (선택)<input class="inp" id="pfBidGroupId" maxlength="80" autocomplete="off" spellcheck="false" placeholder="grp-a001-01-…" value="${e2(f.bidGroupId||'')}"><span class="muted">입찰가 CSV 초안용이에요. RAW에서 그룹이 확인되면 확인된 값을 먼저 쓰며, 비워도 추적할 수 있어요.</span></label>
       <div class="grid g2 plt-fgrid">
         <div ${f.groupOnly?'hidden':''}>
           <div class="plt-f fd-box" data-file-drop>키워드 파일 <span class="muted" style="font-size:12px">파일을 이 칸에 놓거나 선택하면 RAW가 아니라 <b>추적 키워드</b>에 추가해요. 광고관리 키워드 다운로드나 입찰 조정 현황 같은 엑셀에서 키워드와 <b>공통 기존 입찰가</b>를 읽어요 ('노출가능'만). DRM으로 못 열면 아래 키워드 칸에 표를 붙여넣으세요 (머리글 없어도 돼요).</span>
@@ -1322,7 +1386,7 @@
   const formDevices = r => $$('[data-pfdev]:checked', r).map(c => c.dataset.pfdev);
   function readForm() {
     const f = S.edit, r = S.root;
-    f.name = $('#pfName', r).value; f.urls = $('#pfUrls', r).value; f.kws = $('#pfKws', r).value;
+    f.name = $('#pfName', r).value; f.bidGroupId = $('#pfBidGroupId',r).value.trim(); f.urls = $('#pfUrls', r).value; f.kws = $('#pfKws', r).value;
     f.deviceUrls = { pc: $('#pfUrlsPc', r).value, mo: $('#pfUrlsMo', r).value };
     f.devices = formDevices(r);
     f.interval = +$('#pfInt', r).value;
@@ -1353,7 +1417,7 @@
     if(session.rawLoading||session.rawError){$('#pfCancel',form).onclick=()=>{if(current()){S.edit=null;draw();refresh(true);}};return;}
     let pending = false;
     const creative = window.PlCreativeUI?.mount($('#pfCreative',r),{getItems:()=>parseKws(kwInput.value),getDevices:()=>formDevices(r),initialMode:session.matchMode,existing:session.creativeExisting,urlFields:$('#pfUrlFields',r),canSaveGroup:()=>!session.id||session.groupOnly,groupLocked:session.groupOnly,canEdit:()=>current()&&!pending,canStartPartial:()=>S.reviewRemainder,onPartialStart:()=>save(true,true)});
-    const signature = () => { const f = readForm(); return JSON.stringify([f.name, f.urls, f.deviceUrls, f.kws, f.devices, f.interval, f.sched, f.notify,creative?.draftKey()]); };
+    const signature = () => { const f = readForm(); return JSON.stringify([f.name, f.bidGroupId, f.urls, f.deviceUrls, f.kws, f.devices, f.interval, f.sched, f.notify,creative?.draftKey()]); };
     const original = session.original ??= signature();
     kwInput.addEventListener('input',()=>creative?.keywordsChanged());
     $$('[data-pfdev]',r).forEach(c=>c.addEventListener('change',()=>creative?.devicesChanged()));
@@ -1387,12 +1451,13 @@
       if (pending || !current()) return;
       const f = readForm(), problem = keywordError(f.kws);
       if (problem && !partial) { estimate(); kwInput.focus(); return toast(problem, 'warn'); }
+      if (f.bidGroupId && !window.PlCreativeRules?.validGid(f.bidGroupId)) { $('#pfBidGroupId',r).focus(); return toast('광고그룹 ID 형식을 확인해 주세요. 비워도 저장할 수 있어요.', 'warn'); }
       const items = parseKws(f.kws);
       let fields, plan;
       try { if (partial) ({fields,plan}=creative.saveFields(true)); else fields=creative?.saveFields() || {}; } catch (e) { toast(e.message, 'warn'); $('#pfCreative',r)?.scrollIntoView({block:'nearest'}); return; }
       const {creativeUploads=[],...saveFields}=fields;
       if((saveFields.creativeSources||saveFields.creativeUseArchive)&&!S.rawArchive)return toast('서버를 다시 시작한 뒤 RAW를 저장할 수 있어요.', 'warn');
-      const body = { id: f.id || undefined, baseKeys: f.baseKeys, baseCreative: f.baseCreative, baseRawVersion:f.baseRawVersion, name: f.name, urls: f.urls, deviceUrls: { ...f.deviceUrls }, devices: [...f.devices], interval: f.interval, items, sched: { ...f.sched }, notify: f.notify, start, ...saveFields };
+      const body = { id: f.id || undefined, baseKeys: f.baseKeys, baseCreative: f.baseCreative, baseRawVersion:f.baseRawVersion, baseBidGroupId:f.baseBidGroupId, name: f.name, bidGroupId:f.bidGroupId, urls: f.urls, deviceUrls: { ...f.deviceUrls }, devices: [...f.devices], interval: f.interval, items, sched: { ...f.sched }, notify: f.notify, start, ...saveFields };
       pending = true;
       const controls = $$('button,textarea,input,select', form), prior = controls.map(x => x.disabled);
       controls.forEach(x => x.disabled = true);
