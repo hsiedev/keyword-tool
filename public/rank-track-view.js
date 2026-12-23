@@ -3,6 +3,7 @@
   const $ = (s,r=document) => r.querySelector(s);
   const $$ = (s,r=document) => [...r.querySelectorAll(s)];
   const findScope = () => $('#rankTrackView:not(.hidden)') ? window.__PLT.findScope() : null;
+  const dialogOpen = () => $$('dialog[open],[aria-modal="true"]').some(el => el.getClientRects().length);
   let averageReady;
   function loadAverage() {
     if (averageReady) return averageReady;
@@ -88,16 +89,66 @@
     addEventListener('keydown', e => {
       if (e.defaultPrevented || !(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || (e.key?.toLowerCase() !== 'f' && e.code !== 'KeyF')) return;
       if (!$('#rankTrackView') || $('#rankTrackView').classList.contains('hidden')) return;
-      if ($('dialog[open],[aria-modal="true"]').some(el => el.getClientRects().length)) return;
+      if (dialogOpen()) return;
       if (open()) e.preventDefault(); // 검색할 표가 없는 화면은 브라우저의 기본 찾기를 그대로 사용
     });
     return { open, close };
   })();
   const view = document.createElement('div');
   view.id = 'rankTrackView'; view.className = 'hidden';
-  view.innerHTML = `<main class="ai-main" id="rankTrackBody"><div id="plSearchGuard" class="plt-guard" hidden></div><div class="sec"><div class="plt-panel-heading"><h2>파워링크 순위 추적</h2><button type="button" class="btn" id="pltAvg" title="검색 페이지와 별개로 공식 광고 성과 보고서 읽기">공식 평균 순위</button></div><p class="muted plt-panel-intro">켜 두면 이 PC가 정해진 간격으로 내 파워링크 순위를 확인해요. 클릭과 캡처는 하지 않아요.</p><div id="pltRoot"></div></div></main>`;
+  view.innerHTML = `<main class="ai-main" id="rankTrackBody"><div id="plSearchGuard" class="plt-guard" hidden></div><div class="sec"><div class="plt-panel-heading"><h2>파워링크 순위 추적</h2><div class="plt-panel-actions"><button type="button" class="btn" id="pltAvg" title="검색 페이지와 별개로 공식 광고 성과 보고서 읽기">공식 평균 순위</button><button type="button" class="btn" id="pltFullscreen">전체 화면</button></div></div><p class="muted plt-panel-intro">켜 두면 이 PC가 정해진 간격으로 내 파워링크 순위를 확인해요. 클릭과 캡처는 하지 않아요.</p><div id="pltRoot"></div></div></main>`;
   $('#main').after(view);
-  const avg = $('#pltAvg',view);
+  const avg = $('#pltAvg',view), fullscreen = $('#pltFullscreen',view);
+  const page = document.documentElement;
+  let expanded = false, native = false, transitioning = false;
+  function setExpanded(active) {
+    expanded = active;
+    document.body.classList.toggle('rank-track-full', active);
+    fullscreen.textContent = active ? '전체 화면 종료' : '전체 화면';
+    fullscreen.title = active ? '기본 화면으로 돌아가기 (Esc)' : '순위 추적 화면을 넓게 보기';
+    // 레이아웃만 바뀌어도 차트는 새 표시 폭으로 다시 맞춰요.
+    window.dispatchEvent(new Event('resize'));
+  }
+  async function leaveFullscreen() {
+    const owned = native;
+    native = false;
+    setExpanded(false);
+    if (!owned || document.fullscreenElement !== page) return;
+    try { await document.exitFullscreen(); }
+    catch {
+      if (!view.classList.contains('hidden') && document.fullscreenElement === page) {
+        native = true;
+        setExpanded(true);
+        toast('전체 화면을 종료하려면 Esc를 눌러 주세요.', 'warn');
+      }
+    }
+  }
+  fullscreen.onclick = async () => {
+    if (transitioning || view.classList.contains('hidden')) return;
+    transitioning = true;
+    try {
+      if (expanded) { await leaveFullscreen(); return; }
+      setExpanded(true);
+      // 문서 전체를 사용해 본문 밖에 붙는 확인창, 찾기, 보고서 창도 유지해요.
+      if (!document.fullscreenElement && document.fullscreenEnabled && page.requestFullscreen) {
+        try {
+          await page.requestFullscreen();
+          native = document.fullscreenElement === page;
+          if (native && (!expanded || view.classList.contains('hidden'))) await leaveFullscreen();
+        } catch { /* 브라우저가 차단하면 앱 안에서만 전체 화면으로 봐요. */ }
+      }
+    } finally { transitioning = false; }
+  };
+  document.addEventListener('fullscreenchange', () => {
+    if (native && document.fullscreenElement !== page) { native = false; setExpanded(false); }
+  });
+  addEventListener('keydown', e => {
+    if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing || !expanded || dialogOpen()) return;
+    e.preventDefault();
+    void leaveFullscreen();
+    fullscreen.focus({preventScroll:true});
+  });
+  fullscreen.title = '순위 추적 화면을 넓게 보기';
   avg.onclick = async () => {
     avg.disabled = true;
     try { await loadAverage(); if (!view.classList.contains('hidden')) window.__PLT_AVG.open(); }
@@ -115,6 +166,7 @@
     hide() {
       if (view.classList.contains('hidden')) return;
       Finder.close(); view.classList.add('hidden');
+      if (expanded || native) void leaveFullscreen();
       $('#main')?.classList.remove('hidden'); $('#banners')?.classList.remove('hidden');
       try { $('#tabs').classList.toggle('hidden', !STATE); } catch {}
       if(location.hash==='#plt') history.replaceState(null,'',location.pathname+location.search);

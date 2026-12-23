@@ -55,6 +55,14 @@ html.dark #rankTrackBody tr.pl-hit>td{background:#422006!important}
 /* 파워링크 순위 추적: 공유 검색 보호와 보고서 입구 */
 .plt-panel-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
 .plt-panel-heading h2{margin:0}
+.plt-panel-actions{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+body.rank-track-full{padding-left:0;transition:none}
+body.rank-track-full>:is(#appSide,.side-scrim,.top){display:none}
+body.rank-track-full #rankTrackBody{padding-top:0;max-width:none}
+body.rank-track-full .plt-panel-heading{position:sticky;top:0;z-index:25;background:var(--background);padding-block:10px;border-bottom:1px solid var(--border)}
+body.rank-track-full .plt-tbl{max-height:max(240px,calc(100dvh - 250px))}
+body.rank-track-full .pl-find{top:65px}
+@media(max-width:520px){body.rank-track-full .pl-find{top:105px}}
 .plt-panel-intro{margin:5px 0 12px;font-size:13px}
 .plt-guard:not([hidden]){display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px 14px;padding:11px 13px;margin:0 0 12px;border:1px solid var(--warn-fg);border-radius:9px;background:color-mix(in oklab,var(--warn-fg) 7%,var(--card));font-size:13px;line-height:1.55}
 .plt-guard>div{min-width:0;flex:1 1 240px}
