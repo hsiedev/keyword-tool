@@ -1,3 +1,4 @@
+import { MOCK_IMAGE_ROUTE, createMockImages } from './mock-images.mjs';
 import { createTrendQuery } from './search-trend-query.mjs';
 import { createBidDiagnosis } from './bid-diagnosis.mjs';
 import { createRankLookup } from './powerlink-rank.mjs';
@@ -129,6 +130,7 @@ const BULK_DIR = path.join(__dirname, 'data', 'bulk-history'); // 대량 분석 
 const BULK_INDEX = path.join(BULK_DIR, 'index.json');
 const COPY_STORE = createStore(path.join(__dirname, 'data', 'copy-projects'), copyMeta); // AI 카피 생성기 탭
 const GOOGLE = createGoogle({ dataDir: path.join(__dirname, 'data'), cached: (...a) => cached(...a), getConfig: () => config }); // 구글 모드 (무료 방식)
+const MOCK_IMAGES = createMockImages(path.join(__dirname, 'data', 'ad-mock', 'images'));
 const MOCK_STORE = createStore(path.join(__dirname, 'data', 'ad-mock'), mockMeta); // 광고 목업 캠페인
 let SETTINGS = DEFAULT_SETTINGS;
 try { SETTINGS = normalizeSettings(JSON.parse(fs.readFileSync(SETTINGS_PATH, 'utf8'))); } catch { SETTINGS = normalizeSettings({}); }
@@ -1785,7 +1787,7 @@ function guard(req, u) {
 }
 
 // ---------------------------------------------------------------- 버전: 서버 코드가 바뀌었는지 (다시 시작 필요 여부)
-const SERVER_FILES = ['server.mjs', 'powerlink-rank.mjs', 'powerlink-search-guard.mjs', 'powerlink-track.mjs', 'powerlink-track-raw.mjs', 'public/pl-creative-rules.js', 'rank-xlsx.mjs', 'track-report.mjs', 'search-trend.mjs', 'search-trend-query.mjs', 'source-catalog.mjs', 'local-backup.mjs', 'ad-guard.mjs', 'public/kw-key.js', 'public/naver-export.js', 'bid-tracking.mjs', 'bid-diagnosis.mjs', 'bid-raw.mjs', 'bid-review.mjs', 'ledger.mjs', 'public/bid-track-rules.js', 'ai-cli.mjs', 'github-sync.mjs', 'sections.mjs', 'settings-defaults.mjs', 'copy-core.mjs', 'public/copy-spec.js', 'google-core.mjs', 'powerlink-core.mjs', 'powerlink-compare.mjs', 'public/pl-columns.js', 'public/work-title.js', 'ai-persona.mjs', 'ai-data.mjs', 'public/ai-brief.js'];
+const SERVER_FILES = ['server.mjs', 'powerlink-rank.mjs', 'powerlink-search-guard.mjs', 'powerlink-track.mjs', 'powerlink-track-raw.mjs', 'public/pl-creative-rules.js', 'rank-xlsx.mjs', 'track-report.mjs', 'search-trend.mjs', 'search-trend-query.mjs', 'source-catalog.mjs', 'local-backup.mjs', 'ad-guard.mjs', 'public/kw-key.js', 'public/naver-export.js', 'bid-tracking.mjs', 'bid-diagnosis.mjs', 'bid-raw.mjs', 'bid-review.mjs', 'ledger.mjs', 'public/bid-track-rules.js', 'ai-cli.mjs', 'github-sync.mjs', 'sections.mjs', 'settings-defaults.mjs', 'copy-core.mjs', 'mock-images.mjs', 'public/copy-spec.js', 'google-core.mjs', 'powerlink-core.mjs', 'powerlink-compare.mjs', 'public/pl-columns.js', 'public/work-title.js', 'ai-persona.mjs', 'ai-data.mjs', 'public/ai-brief.js'];
 const codeHash = () => {
   const h = crypto.createHash('sha1');
   for (const f of SERVER_FILES) { try { h.update(fs.readFileSync(path.join(__dirname, f))); } catch {} }
@@ -1846,6 +1848,7 @@ const server = http.createServer(async (req, res) => {
       try { return send(res, 200, await competitorAds(kw)); }
       catch (e) { return send(res, 200, { error: '경쟁 광고를 가져오지 못했어요: ' + e.message }); }
     }
+    if (u.pathname === MOCK_IMAGE_ROUTE) return await MOCK_IMAGES(req,res,u,readBody,send);
     if (u.pathname === '/api/copy-projects' || u.pathname === '/api/ad-mock') {
       const [st, obj] = await (u.pathname === '/api/ad-mock' ? MOCK_STORE : COPY_STORE).handle(req, u, readBody);
       return send(res, st, obj);

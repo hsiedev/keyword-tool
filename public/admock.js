@@ -18,8 +18,8 @@ function safeUrl(u) { u = String(u || '').trim(); if (!/^(data:image\/|https?:\/
   // ---------------------------------------------------------------- 규격 (네이버 광고등록기준 · 2026-12)
   const EXT = R.EXT;
   const T = (key, label, max, o = {}) => ({ key, t: 'text', label, max, min: o.min ?? 1, ...o });
-  const I = (key, label, w, h, o = {}) => ({ key, t: 'img', label, w, h, mb: 10, types: ['image/jpeg', 'image/png'], ...o });
-  const exactImage = (key, label, w, h, o = {}) => I(key, label, w, h, { exact: true, mb: 2, ...o });
+  const I = (key, label, w, h, o = {}) => ({ key, t: 'img', label, w, h, types: ['image/jpeg', 'image/png'], ...o });
+  const exactImage = (key, label, w, h, o = {}) => I(key, label, w, h, { exact: true, ...o });
   const SEC = (label) => ({ t: 'sec', label });
   const SEL = (key, label, options, o = {}) => ({ key, t: 'sel', label, options, ...o });
   const LIST = (key, label, min, max, item, o = {}) => ({ key, t: 'list', label, min, max, item, ...o });
@@ -69,7 +69,7 @@ function safeUrl(u) { u = String(u || '').trim(); if (!/^(data:image\/|https?:\/
   const heroFields = (w, h, dmax, bmax, safe) => [
     SEL('heroMode', '이미지 위 텍스트', ['텍스트 입력형', '제작형']),
     SEL('heroInk', '이미지 위 글자색', ['흰색', '검정'], { when: overlay }),
-    LIST('slides', '메인이미지 (1~5장)', 1, 5, [exactImage('img', '이미지', w, h, { note: `${w}×${h}px · 좌우 ${safe}px 안에 주요 내용 금지 · 2MB 이하` }),
+    LIST('slides', '메인이미지 (1~5장)', 1, 5, [exactImage('img', '이미지', w, h, { note: `${w}×${h}px · 좌우 ${safe}px 안에 주요 내용 금지` }),
       T('title1', '타이틀 1줄', 12, { title: true, spaceAtMax: true, when: overlay }), T('title2', '타이틀 2줄 (선택)', 12, { min: 0, title: true, spaceAtMax: true, when: overlay }),
       T('desc1', '설명 1줄', dmax, { min: 0, spaceAtMax: true, when: overlay }), T('desc2', '설명 2줄 (선택)', dmax, { min: 0, spaceAtMax: true, when: overlay }), T('button', '메인 버튼', bmax, { when: overlay }),
     ], { lines3: true, note: '텍스트 입력형은 타이틀 1줄+설명 2줄 또는 타이틀 2줄+설명 1줄이에요.' }), ...COLORS(),
@@ -80,7 +80,7 @@ function safeUrl(u) { u = String(u || '').trim(); if (!/^(data:image\/|https?:\/
     pc_video: { name: 'PC 프리미엄 동영상', dev: 'pc', video: true, src: [1659, 1660, 1661, 1668], fields: [...HOME('pc'), SEC('메인 콘텐츠 · 동영상 (정지 화면)'), ...COLORS(true), exactImage('videoBanner', '브랜딩 배너 (투명 PNG)', 1340, 200, { types: ['image/png'] }), T('videoButton', '배너 버튼', 8), exactImage('poster', '스틸이미지', 1264, 712), ...pcSubs(), ...LEGAL] },
     mo_light: { name: '모바일 라이트형', dev: 'mo', src: [1627, 1628, 1666], fields: [...HOME('mo'), SEC('메인 콘텐츠'), SEL('mainType', '메인 유형', ['베이직', '리스팅']), I('mainImg', '메인이미지', 208, 208, { when: is('mainType', '베이직'), ratio: true }), T('sub', '서브타이틀', 15, { when: is('mainType', '베이직') }), T('main', '메인타이틀', 14, { title: true, spaceAtMax: true, when: is('mainType', '베이직'), note: '한 줄 · 14자면 띄어쓰기 1회 필수' }), T('desc1', '설명 1줄', 17, { spaceAtMax: true, when: is('mainType', '베이직') }), T('desc2', '설명 2줄', 17, { spaceAtMax: true, when: is('mainType', '베이직') }), T('ltitle', '타이틀', 30, { title: true, when: is('mainType', '리스팅') }), T('ldesc1', '설명 1줄', 30, { when: is('mainType', '리스팅') }), T('ldesc2', '설명 2줄', 30, { when: is('mainType', '리스팅') }), SEL('lbtn', '버튼 아이콘', ['전화', '계산기', '상세', '이벤트'], { when: is('mainType', '리스팅') }), ...moSubs(false), ...LEGAL] },
     mo_story: { name: '모바일 프리미엄 스토리', dev: 'mo', src: [1637, 1667], fields: [...HOME('mo'), SEC('메인 콘텐츠 · 스토리'), ...heroFields(786, 496, 16, 7, 48), ...moSubs(true), ...LEGAL] },
-    mo_wide: { name: '모바일 프리미엄 와이드', dev: 'mo', src: [1638, 1667], fields: [...HOME('mo'), SEC('메인 콘텐츠 · 와이드 이미지'), exactImage('wideImg', '와이드 이미지', 1464, 548, { note: '이미지에 문구를 넣어 제작 · 1464×548px · 2MB 이하' }), LIST('heroButtons', '메인 버튼', 2, 2, [T('text', '버튼', 7)]), ...COLORS(), ...moSubs(true), ...LEGAL] },
+    mo_wide: { name: '모바일 프리미엄 와이드', dev: 'mo', src: [1638, 1667], fields: [...HOME('mo'), SEC('메인 콘텐츠 · 와이드 이미지'), exactImage('wideImg', '와이드 이미지', 1464, 548, { note: '이미지에 문구를 넣어 제작 · 1464×548px' }), LIST('heroButtons', '메인 버튼', 2, 2, [T('text', '버튼', 7)]), ...COLORS(), ...moSubs(true), ...LEGAL] },
     mo_video: { name: '모바일 프리미엄 동영상', dev: 'mo', video: true, src: [1641, 1642, 1643, 1644, 1645, 1667], fields: [...HOME('mo'), SEC('메인 콘텐츠 · 동영상 (정지 화면)'), SEL('videoType', '메인 유형', ['오토플레이', '동영상']), ...COLORS(true), exactImage('videoBg', '배경이미지', 786, 443, { when: is('videoType', '오토플레이') }), exactImage('autoPoster', '오토플레이 스틸이미지', 378, 213, { when: is('videoType', '오토플레이') }), exactImage('videoBanner', '브랜딩 배너 (투명 PNG)', 786, 184, { types: ['image/png'], when: is('videoType', '동영상') }), exactImage('poster', '스틸이미지', 754, 424, { when: is('videoType', '동영상') }), ...moSubs(true), ...LEGAL] },
   };
   function defaults(fields) {
@@ -143,8 +143,6 @@ function safeUrl(u) { u = String(u || '').trim(); if (!/^(data:image\/|https?:\/
       q.timer = null;
       const current = q.pending.then(async () => {
         try {
-          const body = JSON.stringify({ doc });
-          if (body.length > 22e6) throw new Error('이미지가 너무 많아요 (22MB 넘음). 이미지를 줄여 주세요');
           const { meta } = await api({ doc });
           H.list = [meta, ...H.list.filter(m => m.id !== doc.id)];
           H.cache.set(doc.id, doc); H.err = ''; return true;
@@ -234,7 +232,6 @@ function safeUrl(u) { u = String(u || '').trim(); if (!/^(data:image\/|https?:\/
       if (im.w>2000 || im.h>2000) add('err',`${label}: 2000×2000px 초과`);
       if (min && im.w && im.h && (im.w<min || im.h<min)) add('err',`${label}: ${min}×${min}px 이상이어야 해요`);
       if (im.w && im.h && im.w!==im.h) add('warn',`${label}: 정사각형이 아니어서 미리보기에서 중앙을 잘라 보여줘요`);
-      if (im.bytes>5*1024*1024) add('err',`${label}: 이미지 5MB 초과`);
       if (im.mime && !/^image\/(?:bmp|x-ms-bmp|jpeg|jpg|png)$/i.test(im.mime)) add('err',`${label}: BMP, JPG, JPEG, PNG만 가능해요`);
     };
     if (sp.links) {
@@ -266,7 +263,6 @@ function safeUrl(u) { u = String(u || '').trim(); if (!/^(data:image\/|https?:\/
     else if (f.exact ? w !== f.w || h !== f.h : w < f.w || h < f.h) issue('err', `${w}×${h}px (${f.exact ? '필수' : '최소'} ${f.w}×${f.h}px)`);
     else if ((f.maxW && w > f.maxW) || (f.maxH && h > f.maxH)) issue('err', `${w}×${h}px (최대 ${f.maxW}×${f.maxH}px)`);
     else if (f.ratio && Math.abs(w / h / (f.w / f.h) - 1) > .025) issue('warn', `${w}×${h}px (${f.w}:${f.h} 비율과 달라 일부가 잘려 보여요)`);
-    if (im.bytes && f.mb && im.bytes > f.mb * 1024 * 1024) issue('err', `원본 용량 ${f.mb}MB 초과`);
     if (im.mime && f.types && !f.types.includes(im.mime)) issue('err', `파일 형식 확인 (${f.types.map(t => t.split('/')[1].toUpperCase()).join(' / ')})`);
   }
   function hsbB(hex) { const m = /^#?([0-9a-f]{6})$/i.exec(hex || ''); if (!m) return 0; const n = parseInt(m[1], 16); return (Math.max(n >> 16, (n >> 8) & 255, n & 255) / 255) * 100; }
@@ -776,12 +772,38 @@ function safeUrl(u) { u = String(u || '').trim(); if (!/^(data:image\/|https?:\/
     });
     return frame;
   }
+  const localImage = src => typeof src === 'string' && /^\/api\/ad-mock\/image\?id=[a-f0-9]{64}\.(png|jpg)$/.test(src);
+  async function snapshotFrame(el) {
+    const frame = freezeFrame(el), cache = new Map();
+    function dataUrl(src) {
+      if (!cache.has(src)) cache.set(src, (async () => {
+        const response = await fetch(src);
+        if (!response.ok) throw new Error('목업 이미지를 읽지 못했어요');
+        const blob = await response.blob();
+        return await new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(reader.result);
+          reader.onerror = () => reject(new Error('목업 이미지를 내보내지 못했어요'));
+          reader.readAsDataURL(blob);
+        });
+      })());
+      return cache.get(src);
+    }
+    await Promise.all([...frame.querySelectorAll('img[src], [style]')].map(async el => {
+      const src = el.getAttribute('src');
+      if (localImage(src)) el.setAttribute('src', await dataUrl(src));
+      const bg = /^url\(["']?(.*?)["']?\)$/.exec(el.style.backgroundImage || '')?.[1];
+      if (localImage(bg)) el.style.backgroundImage = `url("${await dataUrl(bg)}")`;
+    }));
+    return frame;
+  }
+
   async function toPng(el, name) {
     const w = el.offsetWidth, h = el.offsetHeight;
     if (!w || !h) throw new Error('미리보기를 먼저 열어 주세요');
     const wrap = document.createElement('div');
     const s = document.createElement('style'); s.textContent = MOCK_CSS; wrap.appendChild(s);
-    wrap.appendChild(freezeFrame(el));
+    wrap.appendChild(await snapshotFrame(el));
     const xml = new XMLSerializer().serializeToString(wrap);
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><foreignObject x="0" y="0" width="100%" height="100%">${xml}</foreignObject></svg>`;
     const img = new Image();
@@ -796,33 +818,36 @@ function safeUrl(u) { u = String(u || '').trim(); if (!/^(data:image\/|https?:\/
     if (!blob?.size) throw new Error('이미지 용량이 너무 커요');
     dl(blob, name + '.png');
   }
-  function toHtml(el, name) {
-    const html = `<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${e2(name)}</title><style>body{margin:0;padding:20px;background:#e9ebef}${MOCK_CSS}</style></head><body>${freezeFrame(el).outerHTML}<p style="font:12px sans-serif;color:#666">네이버 광고 목업 (노출 예시) · ${new Date().toLocaleString('ko-KR')}</p></body></html>`;
+  async function toHtml(el, name) {
+    const html = `<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${e2(name)}</title><style>body{margin:0;padding:20px;background:#e9ebef}${MOCK_CSS}</style></head><body>${(await snapshotFrame(el)).outerHTML}<p style="font:12px sans-serif;color:#666">네이버 광고 목업 (노출 예시) · ${new Date().toLocaleString('ko-KR')}</p></body></html>`;
     dl(new Blob([html], { type: 'text/html;charset=utf-8' }), name + '.html');
   }
   function dl(blob, name) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name.replace(/[\\/:*?"<>|]/g, ''); document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 3000); }
 
-  // 이미지 읽기: 원본 크기는 규격 검사용으로 기억, 저장은 최대 1600px로 줄여서
-  function readImg(file) {
-    return new Promise((res, rej) => {
-      if (!/^image\//.test(file.type)) return rej(new Error('이미지 파일이 아니에요'));
-      const fr = new FileReader();
-      fr.onload = () => {
-        const im = new Image();
-        im.onload = () => {
-          const w = im.naturalWidth, h = im.naturalHeight;
-          const k = Math.min(1, 1600 / Math.max(w, h));
-          const cv = document.createElement('canvas'); cv.width = Math.round(w * k); cv.height = Math.round(h * k);
-          cv.getContext('2d').drawImage(im, 0, 0, cv.width, cv.height);
-          const png = /png|gif|webp/.test(file.type);
-          res({ src: k === 1 && file.size < 900e3 ? fr.result : cv.toDataURL(png ? 'image/png' : 'image/jpeg', 0.88), w, h, name: file.name.slice(0, 60), bytes: file.size, mime: file.type });
-        };
-        im.onerror = () => rej(new Error('이미지를 읽지 못했어요'));
-        im.src = fr.result;
-      };
-      fr.readAsDataURL(file);
-    });
+  // 원본 용량과 상관없이 읽고, 원본 대신 최대 1600px 미리보기만 로컬에 저장해요.
+  async function readImg(file) {
+    const src = URL.createObjectURL(file);
+    try {
+      const im = new Image();
+      im.src = src;
+      try { await im.decode(); }
+      catch { throw new Error('이미지를 읽지 못했어요. 브라우저에서 열리는 이미지인지 확인해 주세요.'); }
+      const w = im.naturalWidth, h = im.naturalHeight;
+      if (!w || !h) throw new Error('이미지 크기를 읽지 못했어요');
+      const k = Math.min(1, 1600 / Math.max(w, h));
+      const cv = document.createElement('canvas');
+      cv.width = Math.max(1, Math.round(w * k)); cv.height = Math.max(1, Math.round(h * k));
+      const ctx = cv.getContext('2d');
+      if (!ctx) throw new Error('브라우저가 이미지를 그릴 수 없어요');
+      ctx.drawImage(im, 0, 0, cv.width, cv.height);
+      const preview = cv.toDataURL(/^image\/(jpeg|jpg)$/i.test(file.type) ? 'image/jpeg' : 'image/png', 0.9);
+      const r = await fetch('/api/ad-mock/image', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ preview }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || !localImage(j.src)) throw new Error(r.status === 404 ? '서버를 다시 시작한 다음 이미지를 넣어 주세요' : j.error || '미리보기 이미지를 저장하지 못했어요');
+      return { src: j.src, w, h, name: file.name.slice(0, 60), bytes: file.size, mime: file.type || preview.slice(5, preview.indexOf(';')) };
+    } finally { URL.revokeObjectURL(src); }
   }
+
 
   // ---------------------------------------------------------------- 화면 틀
   function mount() {
@@ -918,7 +943,7 @@ ${window.WorkTitle.field('mkTitle')}
     $('#mkCName').onchange = (e) => { d.name = e.target.value.trim() || d.name; d.custom = true; save(); drawSide(); };
     $('#mkCOn').onchange = (e) => { d.on = e.target.checked; save(); draw(); };
     $$('[data-c]', body).forEach((b) => (b.onclick = () => campAction(b.dataset.c, d.id)));
-    $('#mkAddG').onclick = () => { const g = newGroup(d.type, `광고그룹 ${d.groups.length + 1}`); d.groups.push(g); save(); M.group = g.id; M.tab = d.type === 'pl' ? 'ads' : 'bs'; M.edit = d.type === 'pl' ? g.ads[0].id : null; draw(); };
+    $('#mkAddG').onclick = () => { const g = newGroup(d.type, `광고그룹 ${d.groups.length + 1}`); d.groups.push(g); save(); M.group = g.id; M.tab = d.type === 'pl' ? 'ads' : 'bs'; M.edit = null; M.sel = new Set(); draw(); };
     $$('tr[data-g]', body).forEach((tr) => {
       const g = d.groups.find((x) => x.id === tr.dataset.g);
       $$('[data-open]', tr).forEach((a) => (a.onclick = (e) => { e.preventDefault(); M.group = g.id; M.tab = d.type === 'pl' ? 'ads' : 'bs'; M.edit = null; draw(); }));
@@ -944,7 +969,7 @@ ${window.WorkTitle.field('mkTitle')}
       if(!R.parsedUrl(pc)||(mo&&!R.parsedUrl(mo))){note.textContent='사이트 URL은 http:// 또는 https://부터 입력하세요. 공백은 허용하지 않아요.';return;}
       const prev=g.plChannel;g.plChannel={site,pc,mo}; b.disabled=true;
       if(!await save(true)){g.plChannel=prev;b.disabled=false;note.textContent='로컬 저장에 실패했어요. 다시 확인해 주세요.';return;}
-      draw(); $('.mk-pl-channel').open=true; $('#mkChStatus').textContent='로컬 비즈채널에 저장했어요.';
+      if(G()===g){draw(); $('.mk-pl-channel').open=true; $('#mkChStatus').textContent='로컬 비즈채널에 저장했어요.';}
     };
   }
 
@@ -961,7 +986,7 @@ ${window.WorkTitle.field('mkTitle')}
     $('#mkGName').onchange = (e) => { g.name = e.target.value.trim() || g.name; save(); };
     $('#mkGOn').onchange = (e) => { g.on = e.target.checked; save(); draw(); };
     $('#mkKw').onchange = (e) => { g.keyword = e.target.value.trim(); save(); drawTab(); };
-    $$('[data-tab]', body).forEach((b) => (b.onclick = () => { M.tab = b.dataset.tab; draw(); }));
+    $$('[data-tab]', body).forEach((b) => (b.onclick = () => { M.tab = b.dataset.tab; $$('[data-tab]', body).forEach(btn => btn.classList.toggle('on', btn === b)); drawTab(); }));
     if(d.type === 'pl') bindChannel(g);
     drawTab();
   }
@@ -1029,11 +1054,25 @@ ${window.WorkTitle.field('mkTitle')}
   const cnt = (s, max, min = 0) => { const n = S.len(s); return `<span class="cp-n ${n > max || (n && n < min) ? 'bad' : 'ok'}">${n}/${max}</span>`; };
   function imgPick(im, key, spec) {
     return `<div class="mk-img"><label class="mk-img-btn" data-file-drop title="이미지 파일을 놓거나 눌러 선택하세요">${im?.src ? `<img src="${safeUrl(im.src)}" alt="">` : '<span>이미지 선택<br>또는 드롭</span>'}<input type="file" accept="image/*" data-img="${e2(key)}" hidden></label>
-      <div class="mk-img-i">${im ? `${im.w}×${im.h}px` : ''}${spec ? `<div class="muted">${e2(spec)}</div>` : ''}${im ? `<button class="btn sm" data-imgdel="${e2(key)}">지우기</button>` : ''}</div></div>`;
+      <div class="mk-img-i"><span role="status" data-mk-img-status></span>${im ? `${im.w}×${im.h}px` : ''}${spec ? `<div class="muted">${e2(spec)}</div>` : ''}${im ? `<button class="btn sm" data-imgdel="${e2(key)}">지우기</button>` : ''}</div></div>`;
   }
   function bindImg(box, set) {
-    $$('[data-img]', box).forEach((inp) => (inp.onchange = async () => { const f = inp.files[0]; if (!f) return; try { set(inp.dataset.img, await readImg(f)); } catch (e) { toast(e.message, 'err'); } }));
-    $$('[data-imgdel]', box).forEach((b) => (b.onclick = (e) => { e.preventDefault(); set(b.dataset.imgdel, null); }));
+    $$('[data-img]', box).forEach(inp => (inp.onchange = async () => {
+      const f = inp.files[0]; inp.value = '';
+      if (!f || box.querySelector('[data-mk-image-busy]')) return;
+      const slot = inp.closest('.mk-img'), dialog = inp.closest('dialog');
+      const status = slot.querySelector('[data-mk-img-status]');
+      const signal = () => dialog?.dispatchEvent(new Event('mk-image-state'));
+      slot.dataset.mkImageBusy = '1'; inp.disabled = true;
+      status.textContent = '이미지 처리 중…'; signal();
+      try {
+        const image = await readImg(f);
+        if (inp.isConnected && (!dialog || dialog.open)) set(inp.dataset.img, image);
+        else if (!dialog || dialog.open) toast('설정이 바뀌었어요. 원하는 칸에 이미지를 다시 넣어 주세요.', 'err');
+      } catch (e) { if (inp.isConnected && (!dialog || dialog.open)) toast(e.message, 'err'); }
+      finally { delete slot.dataset.mkImageBusy; status.textContent = ''; inp.disabled = false; signal(); }
+    }));
+    $$('[data-imgdel]', box).forEach((b) => (b.onclick = (e) => { e.preventDefault(); if (!b.closest('[data-mk-image-busy]')) set(b.dataset.imgdel, null); }));
   }
 
   // ---------------------------------------------------------------- 파워링크 확장 소재
@@ -1114,7 +1153,14 @@ ${window.WorkTitle.field('mkTitle')}
         const before = getP(g.v, inp.dataset.p);
         setP(g.v, inp.dataset.p, inp.value);
         save();
-        if (inp.dataset.re || (inp.dataset.p === 'imgText' && !!before !== !!inp.value)) { const sy = scrollY; drawTab(); scrollTo(0, sy); return; }
+        if (inp.dataset.re || (inp.dataset.p === 'imgText' && !!before !== !!inp.value)) {
+          const sy = scrollY, p = inp.dataset.p, start = inp.selectionStart, end = inp.selectionEnd;
+          drawTab();
+          const next = $$('[data-p]', $('#mkBSForm')).find(x => x.dataset.p === p);
+          next?.focus({preventScroll:true});
+          if (start != null) next?.setSelectionRange(start, end);
+          scrollTo(0, sy); return;
+        }
         if (inp.dataset.max) { const c = inp.parentElement.querySelector('.cp-n'); if (c) c.outerHTML = cnt(inp.value, +inp.dataset.max, +inp.dataset.min); }
         if (inp.type === 'color') inp.nextElementSibling.textContent = inp.value;
         liveBS(g);
@@ -1192,7 +1238,7 @@ ${window.WorkTitle.field('mkTitle')}
       catch (err) { toast('PNG로 저장하지 못했어요: ' + err.message + ' (HTML로 저장할 수 있어요)', 'err'); }
       finally { btn.disabled = false; }
     };
-    $('#mkHtml').onclick = () => toHtml($('#mkFrame'), name);
+    $('#mkHtml').onclick = async e => { const btn = e.currentTarget; btn.disabled = true; try { await toHtml($('#mkFrame'), name); } catch (err) { toast('HTML로 저장하지 못했어요: ' + err.message, 'err'); } finally { btn.disabled = false; } };
     $('#mkReComp').onclick = () => loadComp(kw, true);
     if (isPL) {
       bindPLDevices(box);

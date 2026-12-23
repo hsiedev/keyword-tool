@@ -422,6 +422,42 @@ await test('광고 목업 저장소: 저장 · 다른 사이트에서 온 저장
   eq([j.meta.type, j.meta.groups], ['pl', 2]);
   eq((await post('/api/ad-mock', { doc: { id: 'mt1' } }, { Origin: 'https://evil.example' })).status, 403);
 });
+await test('목업 이미지 저장소: 참조형 미리보기 저장·중복 제거·복원, 예전 Data URL과 공존', async () => {
+  const preview = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a1u4AAAAASUVORK5CYII=';
+  const route = '/api/ad-mock/image';
+  const local = { Origin: 'http://localhost:' + PORT };
+  const r = await post(route, {preview}, local); eq(r.status, 200);
+  const { src } = await r.json(); ok(/^\/api\/ad-mock\/image\?id=[a-f0-9]{64}\.png$/.test(src));
+  eq((await (await post(route, {preview}, local)).json()).src, src);
+  const image = await get(src); eq(image.headers.get('content-type'), 'image/png');
+  eq(Buffer.from(await image.arrayBuffer()).toString('base64'), preview.split(',')[1]);
+  eq((await post(route, {preview}, {Origin:'https://evil.example'})).status, 403);
+  eq((await post(route, {preview:'data:image/svg+xml;base64,PHN2Zz4='}, local)).status, 400);
+  eq((await post(route, {preview:'data:image/png;base64,PHN2Zz4='}, local)).status, 400);
+  eq((await get(route+'?id=../index.json')).status, 400);
+  const doc = { id:'image-test', name:'이미지', type:'bs', groups:[{v:{mainImg:{src, bytes:36_000_000},logo:{src:preview}}}] };
+  eq((await post('/api/ad-mock', {doc}, local)).status, 200);
+  const loaded = (await (await get('/api/ad-mock?id='+doc.id)).json()).doc;
+  eq(loaded.groups[0].v.mainImg.src, src); eq(loaded.groups[0].v.logo.src, preview);
+});
+await test('목업 이미지: 미리보기 저장과 복원, 중복 제거, 예전 Data URL과 공존', async () => {
+  const preview = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a1u4AAAAASUVORK5CYII=';
+  const route = '/api/ad-mock/image';
+  const local = { Origin: 'http://localhost:' + PORT };
+  const r = await post(route, {preview}, local); eq(r.status, 200);
+  const { src } = await r.json(); ok(/^\/api\/ad-mock\/image\?id=[a-f0-9]{64}\.png$/.test(src));
+  eq((await (await post(route, {preview}, local)).json()).src, src);
+  const image = await get(src); eq(image.headers.get('content-type'), 'image/png');
+  eq(Buffer.from(await image.arrayBuffer()).toString('base64'), preview.split(',')[1]);
+  eq((await post(route, {preview}, {Origin:'https://evil.example'})).status, 403);
+  eq((await post(route, {preview:'data:image/svg+xml;base64,PHN2Zz4='}, local)).status, 400);
+  eq((await post(route, {preview:'data:image/png;base64,PHN2Zz4='}, local)).status, 400);
+  eq((await get(route+'?id=../index.json')).status, 400);
+  const doc = { id:'image-test', name:'이미지', type:'bs', groups:[{v:{mainImg:{src, bytes:36_000_000},logo:{src:preview}}}] };
+  eq((await post('/api/ad-mock', {doc}, local)).status, 200);
+  const loaded = (await (await get('/api/ad-mock?id='+doc.id)).json()).doc;
+  eq(loaded.groups[0].v.mainImg.src, src); eq(loaded.groups[0].v.logo.src, preview);
+});
 // 광고 목업은 실제 브라우저와 같은 렌더러/검수 함수를 실행하되 마운트는 하지 않아요.
 const mkWin = { CopySpec: CS };
 vm.runInNewContext(fs.readFileSync(path.join(TMP, 'public', 'pl-mock-registration.js'), 'utf8'), { window: mkWin, URL });

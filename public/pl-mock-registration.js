@@ -147,7 +147,7 @@ html.dark .pl-reg-dialog{background:var(--card,#171e2e);color:var(--fg,#e0e7fb)}
   function attachSave(dlg, current, validate, commit) {
     const status = dlg.querySelector('[data-reg-status]');
     async function run(keepDraft) {
-      if (dlg.dataset.busy || validate().some(i => i.blocksDraft || (!keepDraft && i.level === 'err'))) return;
+      if (dlg.dataset.busy || dlg.querySelector('[data-mk-image-busy]') || validate().some(i => i.blocksDraft || (!keepDraft && i.level === 'err'))) return;
       dlg.dataset.busy = '1';
       for (const el of dlg.querySelectorAll('button,input,select,textarea')) if (!el.disabled) { el.dataset.regBusy = '1'; el.disabled = true; }
       status.textContent = '로컬 저장 중…';
@@ -166,9 +166,10 @@ html.dark .pl-reg-dialog{background:var(--card,#171e2e);color:var(--fg,#e0e7fb)}
     set(dlg,'save',() => void run(false));
     const update = () => {
       const issues = validate();
-      dlg.querySelector('[data-reg-act="save"]').disabled = !!dlg.dataset.busy || issues.some(i => i.level === 'err');
-      dlg.querySelector('[data-reg-act="draft"]').disabled = !!dlg.dataset.busy || issues.some(i => i.blocksDraft);
+      dlg.querySelector('[data-reg-act="save"]').disabled = !!dlg.dataset.busy || !!dlg.querySelector('[data-mk-image-busy]') || issues.some(i => i.level === 'err');
+      dlg.querySelector('[data-reg-act="draft"]').disabled = !!dlg.dataset.busy || !!dlg.querySelector('[data-mk-image-busy]') || issues.some(i => i.blocksDraft);
     };
+    dlg.addEventListener('mk-image-state', update);
     return update;
   }
   function urlInput(key, label, value, fallbackScheme = 'https://') {
@@ -286,7 +287,7 @@ html.dark .pl-reg-dialog{background:var(--card,#171e2e);color:var(--fg,#e0e7fb)}
     const render = () => {
       const old = body.querySelector('.pl-reg-extbody'), scroll = old?.scrollTop || 0;
       const open = old?.querySelector('[data-reg-schedule]')?.open;
-      const imageSpec = 'BMP, JPG, JPEG, PNG · 최대 2000×2000px · 5MB · 로컬 이미지' + (e.kind==='imgsub'?' · 214×214px 이상':'');
+      const imageSpec = 'BMP, JPG, JPEG, PNG · 최대 2000×2000px · 로컬 이미지' + (e.kind==='imgsub'?' · 214×214px 이상':'');
       let f='';
       if (sp.max && !sp.links) f+=inp('text',e.kind === 'promo' ? '추가설명' : sp.name,e.text,Math.max(60,sp.max*2),sp.max);
       if (e.kind==='addtitle') f+=`<label class="reg-field">${capLabel('노출 가능 위치 지정',false)}<select class="hsel" data-reg-field="position">${Object.entries(R.POS).map(([k,t])=>sel(k,t,e.position||'all')).join('')}</select></label>`;
