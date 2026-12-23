@@ -27,7 +27,21 @@ a=await go(first,page([17,18],18,17));assert.equal(a.result.rank,null);assert.eq
 a=await go(page(ranks(1,15),18,null,'//example.invalid/search.naver'));assert.equal(a.calls.length,1);assert.equal(a.result.coverage,'partial');
 a=await go(page(ranks(1,15),18,null,base.replace('query=fixture','query=other')));assert.equal(a.calls.length,1);assert.equal(a.result.coverage,'partial');
 a=await go(page([1,2],2,null,null));assert.equal(a.result.coverage,'complete');assert.equal(a.calls.length,1);
-a=await go(page([1,2],71,null,base,2),page([3,4],71,null,base,2),page([5,6],71,null,base,2),page([7,8],71,null,base,2));assert.equal(a.calls.length,4);assert.equal(a.result.coverage,'partial');
+const across = (total, found) => Array.from({length:Math.ceil(total/15)}, (_,i)=>
+  page(ranks(i*15+1, Math.min(15,total-i*15)),total,found,(i+1)*15<total?base:null));
+a=await go(...across(99,76)); // 6페이지에서 찾으면 7페이지까지 불필요하게 조회하지 않음
+assert.equal(a.result.rank,76);assert.equal(a.result.coverage,'found');assert.equal(a.calls.length,6);
+assert.deepEqual(a.calls.map(([u])=>Number(new URL(u).searchParams.get('page')||1)),[1,2,3,4,5,6]);
+a=await go(...across(99));assert.equal(a.result.rank,null);assert.equal(a.result.coverage,'complete');
+assert.equal(a.result.total,99);assert.equal(a.calls.length,7);
+const longList=across(99);
+a=await go(...longList.slice(0,5),longList[4]);assert.equal(a.result.coverage,'partial');assert.equal(a.result.total,75);assert.equal(a.calls.length,6);
+a=await go(...longList.slice(0,5),new Error('fetch failed'));assert.equal(a.result.coverage,'partial');assert.equal(a.result.total,75);
+const guarded=Object.assign(new Error('검색 보호 대기'),{code:'PL_SEARCH_HOLD'});
+await assert.rejects(go(...longList.slice(0,5),guarded),e=>e===guarded);
+let pagesRead=0;
+await assert.rejects(trackMobileRank(url,target,async()=>longList[pagesRead++],()=>pagesRead===5),/STOP/);
+assert.equal(pagesRead,5);
 await assert.rejects(trackMobileRank(url,target,async()=>first,()=>true),/STOP/);
 
 // Exercise real tracker persistence: incomplete observation preserves previous rank,
@@ -44,8 +58,8 @@ try {
   let view=await request();const firstRow=view.trackers[0].rows[0];
   assert.equal(view.trackers[0].checks,1); assert.equal(firstRow.r,7); assert.equal(firstRow.partial.checked,15);assert.equal(firstRow.partial.listed,18);
   assert.equal(view.events.some(e=>e.type==='gone'),false);assert.equal(fs.readdirSync(folder).filter(f=>f.endsWith('.jsonl')).length,0);
-  answer={rank:16,total:18,listed:18,coverage:'found',display:'target.invalid/path'};
+  answer=(await go(...across(99,76))).result;
   tr._T.get(id).nextAt=0;await tr._tick();view=await request();
-  assert.equal(view.trackers[0].rows[0].r,16);assert.equal(view.trackers[0].rows[0].partial,null);assert.equal(view.trackers[0].checks,2);
+  assert.equal(view.trackers[0].rows[0].r,76);assert.equal(view.trackers[0].rows[0].partial,null);assert.equal(view.trackers[0].checks,2);
 } finally {fs.rmSync(root,{recursive:true,force:true});}
-console.log('순위 추적: 15→18개 조회와 16위 발견, 미완료/미노출 구분, 기록·알림 보존 통과');
+console.log('순위 추적: 6페이지 76위 발견과 7페이지 끝까지 확인, 미완료/미노출 구분, 기록·알림 보존 통과');

@@ -101,7 +101,6 @@ export function parseAds(html) {
 }
 // Mobile search shows only the first page in the initial HTML. Read the same
 // advertised continuation as the public More button, only when no match was found.
-const MAX_TRACK_PAGES = 4;
 const htmlAttr = (tag, name) => {
   const m=new RegExp('(?:^|\\s)'+name+'\\s*=\\s*(?:"([^"]*)"|\'([^\']*)\')','i').exec(tag||'');
   return m ? unent(m[1]??m[2]).replace(/&#0*38;|&#x0*26;/ig,'&') : null;
@@ -133,29 +132,29 @@ export async function trackMobileRank(url, targets, load, stop = () => false, op
   const first = new URL(url), creative = byCreative(opts);
   let page = mobilePage(await load(first.href,false));
   const expected=page.total, route=page.next, step=page.pageSize;
-  const ads=new Map();
-  const result=(me,coverage,reason='')=>({rank:me?.rank??null,total:ads.size,listed:expected,display:me?.display||'',score:me?.score||0,...(me?.adId?{adId:me.adId}:{}),coverage,reason});
+  let checked=0;
+  const result=(me,coverage,reason='')=>({rank:me?.rank??null,total:checked,listed:expected,display:me?.display||'',score:me?.score||0,...(me?.adId?{adId:me.adId}:{}),coverage,reason});
   const incomplete=reason=>result(null,'partial',reason);
-  for(let i=1;i<=MAX_TRACK_PAGES;i++){
+  // Each continuation must advance contiguous ranks toward the same server-reported total.
+  for(let i=1;;i++){
     if(stop())throw new Error('STOP');
-    const start=ads.size+1;
+    const start=checked+1;
     const consecutive=page.ads.every((a,j)=>a.rank===start+j);
     if(i>1&&(!page.list||!page.ads.length||!consecutive||page.total!==expected||start-1+page.ads.length>expected))return incomplete('다음 광고 목록이 이전 목록과 이어지지 않아요.');
-    for(const ad of page.ads) if(!ads.has(ad.rank)) ads.set(ad.rank,ad);
-    const { me, unsure } = trackedMatch([...ads.values()], targets, opts);
+    checked+=page.ads.length;
+    // A prior page would already have returned on a match or unresolved identity.
+    const { me, unsure } = trackedMatch(page.ads, targets, opts);
     if (me) return result(me, 'found');
     if (unsure) return result(null, 'ambiguous', unsure); // 검증 실패를 미노출로 보지 않음
-    if(!page.list||!page.ads.length||!consecutive||[...ads.values()].some(a=>creative?!a.adId:!a.display))return incomplete(creative?'광고 순위나 소재 ID를 모두 읽지 못했어요.':'광고 순위나 표시 URL을 모두 읽지 못했어요.');
-    if(expected==null||page.total!==expected||ads.size>expected)return incomplete('네이버 목록의 전체 개수를 확인하지 못했어요.');
-    if(ads.size===expected)return result(null,'complete');
+    if(!page.list||!page.ads.length||!consecutive||page.ads.some(a=>creative?!a.adId:!a.display))return incomplete(creative?'광고 순위나 소재 ID를 모두 읽지 못했어요.':'광고 순위나 표시 URL을 모두 읽지 못했어요.');
+    if(expected==null||page.total!==expected||checked>expected)return incomplete('네이버 목록의 전체 개수를 확인하지 못했어요.');
+    if(checked===expected)return result(null,'complete');
     if(!step||step>100||page.ads.length!==step)return incomplete('다음 광고 목록이 이전 목록과 이어지지 않아요.');
-    if(i===MAX_TRACK_PAGES)return incomplete('한 번에 확인하는 페이지 한도에 도달했어요.');
     const next=safeMobilePage(first,route,i+1);
     if(!next)return incomplete('다음 광고 페이지 주소를 확인하지 못했어요.');
     try { page=mobilePage(await load(next,true)); }
     catch(e){if (searchHeld(e)) throw e; if(e?.message==='STOP'||stop())throw new Error('STOP');return incomplete('네이버의 다음 광고 목록을 가져오지 못했어요.');}
   }
-  return incomplete('광고 목록 확인을 끝내지 못했어요.');
 }
 
 export function createRankLookup({ root, readGap }) {

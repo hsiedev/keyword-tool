@@ -331,7 +331,7 @@
     const load = roundEstimate(per, t.interval, t.sched);
     return `<div id="pltHead" class="plt-head">
       <div class="plt-title"><span class="plt-dot big ${t.on ? (t.waiting ? 'wait' : 'on') : ''}"></span><b>${e2(t.name)}</b>${t.matchMode==='creative'?'<span class="plt-tag">소재 ID 기준</span>':''}${statusHTML(t)}</div>
-      <div class="plt-meta muted">${t.interval}분마다 · ${t.devices.map((d) => DEVN[d]).join('·')} · 키워드 ${kwN}개 · 한 바퀴 ${per}번 검색(약 ${dur(load.ms)}) · ${schedText(t)}${t.roundMs ? ` · 지난 바퀴 ${dur(t.roundMs)}` : ''}${warningHTML(load.warnings)}</div>
+      <div class="plt-meta muted">${t.interval}분마다 · ${t.devices.map((d) => DEVN[d]).join('·')} · 키워드 ${kwN}개 · 한 바퀴 ${per}개 확인(첫 페이지 기준 약 ${dur(load.ms)}) · ${schedText(t)}${t.roundMs ? ` · 지난 바퀴 ${dur(t.roundMs)}` : ''}${warningHTML(load.warnings)}</div>
       <div class="plt-acts">
         <button type="button" class="btn" id="pltFind" title="키워드 찾기 (Ctrl+F)">⌕ 키워드 찾기</button>
         <label class="inl" title="목표 순위 도달·이탈, 미노출일 때 화면 알림과 윈도 알림"><input type="checkbox" id="pltNotify" ${t.notify ? 'checked' : ''}> 알림</label>
@@ -613,9 +613,9 @@
         if (!added.trackers) return toast('선택한 추적은 이미 켜져 있어요.', 'ok');
         if (p.protected) return toast('검색 보호로 쉬고 있어요. 대기가 끝나거나 [검색 재개]로 확인한 뒤 시작해 주세요.', 'warn');
         const n = combined.pc + combined.mo, extra = added.pc + added.mo;
-        const one = dur(n * gapMs), more = dur((combined.pc + combined.mo * 4) * gapMs);
+        const one = dur(n * gapMs);
         const warning = combined.perMinute > 60000 / gapMs ? '\n\n이대로 동시에 돌리면 설정 간격을 지키기 어려워요. 확인 간격을 늘리거나 지금 시작할 추적을 줄이는 게 좋아요.' : '';
-        const span = n ? `\n한 바퀴 약 ${one}${combined.mo ? ' (모바일에서 4페이지씩 읽는 경우 ' + more + ')' : ''}. 응답 지연과 재시도는 제외한 값이에요.` : '';
+        const span = n ? `\n한 바퀴 약 ${one} (첫 페이지 기준).${combined.mo ? ' 모바일은 다음 목록도 확인하므로 더 오래 걸릴 수 있어요.' : ''} 응답 지연과 재시도는 제외한 값이에요.` : '';
         if (!(await uiConfirm(
           `추적 ${added.trackers}개를 시작할까요?\n이미 켜진 추적 ${active.trackers}개 + 새로 시작 ${added.trackers}개(${n0(extra)}개 행)\n추적 시간이 겹칠 때 PC ${n0(combined.pc)}개 · 모바일 ${n0(combined.mo)}개 = 총 ${n0(n)}개 행${span}${warning}\n\n이 안내는 네이버가 공개한 허용량이 아니에요.`,
           { ok: '일괄 시작', danger: false, focusCancel: true }
@@ -939,7 +939,7 @@
       const keys=new Set(entries().map(keyOf).filter(k=>k&&!existing.has(k)));
       const pairs=active+keys.size*t.devices.length, load=roundEstimate(pairs,t.interval,t.sched);
       estimate.hidden=!keys.size;
-      estimate.innerHTML=keys.size+'개 '+(start?'추적':'추가')+' / 한 바퀴 '+pairs.toLocaleString('ko-KR')+'번 검색 (약 '+dur(load.ms)+')'+warningHTML(load.warnings);
+      estimate.innerHTML=keys.size+'개 '+(start?'추적':'추가')+' / 한 바퀴 '+pairs.toLocaleString('ko-KR')+'개 확인 (첫 페이지 기준 약 '+dur(load.ms)+')'+warningHTML(load.warnings);
       syncPicker();
     });
     if(picker){
@@ -1365,7 +1365,7 @@
     if (problem) { el.innerHTML = warningHTML([problem]); return; }
     const { ms, volume, warnings } = roundEstimate(pairs, f.interval, f.sched);
     const bn = $('#pfBidN', S.root); if (bn) { const c = kws.filter((x) => x.bid0 != null).length; bn.textContent = c ? `기존 입찰가 ${c.toLocaleString('ko-KR')}개 읽음` : ''; }
-    el.innerHTML = group ? '<span class="muted">소재 ID와 RAW를 넣고 그룹만 저장하세요. 추적은 시작하지 않아요.</span>' : pairs ? `키워드 ${kws.length.toLocaleString('ko-KR')}개 · 한 바퀴 <b>${pairs.toLocaleString('ko-KR')}번</b> 검색 · 약 ${dur(ms)} · ${f.sched.mode === 'for' ? '설정 시간 동안' : '하루'} 약 ${volume.toLocaleString('ko-KR')}번
+    el.innerHTML = group ? '<span class="muted">소재 ID와 RAW를 넣고 그룹만 저장하세요. 추적은 시작하지 않아요.</span>' : pairs ? `키워드 ${kws.length.toLocaleString('ko-KR')}개 · 한 바퀴 <b>${pairs.toLocaleString('ko-KR')}개</b> 확인 / 첫 페이지 기준 약 ${dur(ms)} / ${f.sched.mode === 'for' ? '설정 시간 동안' : '하루'} 약 ${volume.toLocaleString('ko-KR')}번
       ${warningHTML(warnings)}` : kws.length ? '확인할 기기 행이 없어요. 기기 또는 키워드별 추적 상태를 확인해 주세요.' : '<span class="muted">키워드를 넣으면 한 바퀴 걸리는 시간을 계산해 드려요</span>';
   }
   function bindForm() {
