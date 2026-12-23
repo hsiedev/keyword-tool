@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import R from '../public/pl-creative-rules.js';
 import {cleanTracker} from '../powerlink-track.mjs';
-import {bidReport, existingBid, buildBidText, buildBidXlsx} from '../track-report.mjs';
+import {existingBid} from '../powerlink-track.mjs';
 
 const id=(s,n)=>`${s}-a001-01-${String(n).padStart(15,'0')}`;
 const kw='검증키워드', K=id('nkw',1), M=id('nkw',2), G=id('grp',1), GM=id('grp',2), A=id('nad',1), AM=id('nad',2), A2=id('nad',3);
@@ -78,14 +78,10 @@ test('새 검증에서 비선택 기기의 예전 매핑·입찰가 유지, 다�
   assert.equal(existingBid(restored.items[0],'mo'),2000);
 });
 
-test('수동 입찰 기록의 당시 기기별 기준값을 사용해 RAW 교체 전후 보고서와 엑셀·TXT 금액을 맞춤',()=>{
+test('RAW 교체 전후의 기기별 기준값을 보존한다',()=>{
   const t0=cleanTracker(prepare({pc:list(K,1200),mo:list(M,880)}));
   const date=new Date(2026,11,8,12).getTime();
   const t=cleanTracker(prepare({pc:list(K,1550)},['pc']),t0,date);
-  t.bids=[{key:kw,dev:'pc',at:date-1000,bid:1500},{key:kw,dev:'mo',at:date+1000,bid:950},{key:kw,dev:'pc',at:date+2000,bid:1800}];
-  const rep=bidReport(t,[],{from:date-2000,to:date+3000});
-  assert.deepEqual(rep.rows.map(r=>[r.dev,r.bid0,r.bid1]),[['pc',1200,1500],['pc',1500,1800],['mo',880,950]]);
-  const s={...rep,name:'검증',title:'검증',updated:date};
-  assert.match(buildBidText([s]),/PC\t1200\t1500/);
-  assert.ok(buildBidXlsx([s]).length>512);
+  const item=t.items[0];
+  assert.deepEqual([existingBid(item,'pc',date-1), existingBid(item,'pc',date), existingBid(item,'mo')], [1200,1550,880]);
 });

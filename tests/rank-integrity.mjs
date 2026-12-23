@@ -5,7 +5,6 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createTracker } from '../powerlink-track.mjs';
-import { bidReport, ymd } from '../track-report.mjs';
 import Creative from '../public/pl-creative-rules.js';
 
 const key = '보험검증', d0 = new Date(2026, 11, 8, 9).getTime();
@@ -37,7 +36,8 @@ async function fixture(fn, opts={}) {
     fs.rmSync(root,{recursive:true,force:true});
   }
 }
-const logAt = (root,id,ms=d0) => path.join(root,'track',id,'p-'+ymd(ms,'')+'.jsonl');
+const dayFile = ms => { const d = new Date(ms); return [d.getFullYear(), d.getMonth()+1, d.getDate()].map(n=>String(n).padStart(2,'0')).join(''); };
+const logAt = (root,id,ms=d0) => path.join(root,'track',id,'p-'+dayFile(ms)+'.jsonl');
 const cfg = {name:'검증 추적', urls:[url], devices:['pc'], items:[{kw:key,targetPc:3,bid0:800}], notify:false, interval:1};
 const must = async (req, route, body) => {
   const r = await req(route,body); assert.equal(r.status,200,JSON.stringify(r.data)); return r.data;
@@ -76,10 +76,11 @@ test('소재 변경 후 해당 기기의 그래프·입찰 순위를 분리하�
     advance(); await must(loaded,'/start',{id}); await resumed._tick(); await must(loaded,'/stop',{id});
     assert.deepEqual((await points(loaded,id)).pts,[[Date.now(),7]]);
     const journal=fs.readFileSync(file,'utf8'); assert.ok(journal.startsWith(oldLog));
-    const rows=bidReport(resumed._T.get(id),journal.trim().split('\n').map(JSON.parse),{from:d0,to:Date.now(),device:'pc'}).rows;
-    assert.deepEqual(rows.map(r=>[r.bid1,r.r0,r.r1]),[[1200,2,undefined],[1350,undefined,7]]);
-    const rawText=await must(loaded,`/xlsx?id=${id}&format=txt`);
-    assert.ok(rawText.includes(A)); assert.ok(rawText.includes(C));
+    const identities = journal.trim().split('\n').map(JSON.parse).map(p=>p[5]?.adId);
+    assert.ok(identities.includes(A) && identities.includes(C));
+    const text=await must(loaded,`/report?id=${id}&format=txt&dev=pc`);
+    assert.match(text,/\t\d*\t7위/);
+    assert.ok(!text.includes(A) && !text.includes(C));
   },{rankOnce:async (_k,_u,dev,_stop,{creativeIds})=>dev==='mo'?found(3,B):creativeIds[0]===A?found(2,A):found(7,C)});
 });
 
@@ -108,14 +109,6 @@ test('양식에서 목표만 바꾸면 기존 관측은 보존하고 이전 목�
   });
 });
 
-test('입찰 리포트는 선택 종료일 밖 관측과 입찰 기록 전에 시작한 조회를 변경 후 순위로 쓰지 않는다', () => {
-  const bidAt=d0+100, end=new Date(2026,11,8,23,59,59,999).getTime();
-  const t={devices:['pc'],items:[{kw:key,key,bid0:700}],bids:[{at:bidAt,key,dev:'pc',bid:900}]};
-  const data=[[d0,key,'pc',4,6],[bidAt+30,key,'pc',2,6,{checkStartedAt:bidAt-15}],[end+500,key,'pc',1,6]];
-  const row=(to)=>bidReport(t,data,{from:d0,to,device:'pc'}).rows[0];
-  assert.equal(row(end).r0,4); assert.equal(row(end).r1,undefined);
-  assert.equal(row(end+1000).r1,1);
-});
 
 test('묶음 요청 실패 후 단일 응답의 누락·순서 변경을 실제 순위 번호로 대조한다', async () => {
   let enabled=false, calls=0;
@@ -180,14 +173,13 @@ test('순위 파일에 쓰지 못한 관측은 새 순위·횟수·그래프로 
   },{rankOnce:async()=>found(r)});
 });
 
-test('이력의 잘못된 줄은 원본은 보존하되 읽기·내보내기에서 정상 관측만 처리한다', async () => {
+test('이력의 잘못된 줄은 원본은 보존하되 그래프에서 정상 관측만 처리한다', async () => {
   await fixture(async({root,boot})=>{
     const req=call(boot()), {id}=await must(req,'/save',cfg);
     const good=[d0,key,'pc',4,6], file=logAt(root,id);
     const old=['{','null','{}',JSON.stringify([d0,key,'pc']),JSON.stringify([d0,key,'pc',null,0]),JSON.stringify(good),''].join('\n');
     fs.writeFileSync(file,old);
     assert.deepEqual((await points(req,id)).pts,[[d0,4]]);
-    const text=await must(req,`/xlsx?id=${id}&format=txt`);assert.match(text,/4위\t4\t6/);
     assert.equal(fs.readFileSync(file,'utf8'),old);
   });
 });

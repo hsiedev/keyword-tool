@@ -145,24 +145,14 @@ table.rel.plt tbody tr.sel td{background:color-mix(in oklab,var(--accent) 9%,tra
 @media(max-width:640px){.plt-url-library-grid{grid-template-columns:minmax(0,1fr)}.plt-url-library{padding:8px}}
 @media(max-width:560px){.plt-url-row{grid-template-columns:minmax(0,1fr);gap:4px}.plt-url-row>label{padding-top:0}}
 .plt-f{display:block;margin-bottom:12px;font-size:13px;font-weight:600}
-.plt-rp{display:flex;gap:10px;align-items:flex-start;padding:9px 12px;margin-top:8px;border:1px solid var(--border);border-radius:10px;font-size:13px;line-height:1.5;cursor:pointer}
-.plt-rp:has(input:checked){border-color:var(--accent);background:color-mix(in oklab,var(--accent) 6%,transparent)}
-.plt-rp input{margin-top:3px}
+.plt-download-note{font-size:12px;margin:12px 0 0;line-height:1.55}
 .plt-download-scope{font-size:12px;margin-top:3px}
 .plt-download-dialog{width:min(560px,94vw);max-height:min(86vh,740px);overflow:auto}
 .plt-download-dialog .cfm{width:100%;min-width:0;max-width:none;box-shadow:none;border:0;box-sizing:border-box}
-.plt-download-kind{min-width:0;border:0;margin:0;padding:0}
-.plt-download-kind legend{padding:0;font-size:12px;color:var(--muted-fg)}
 .plt-download-dialog #prWho{width:auto;max-width:100%;display:block}
-.plt-download-dialog .plt-rp-note{margin-bottom:0}
 .plt-download-status{font-size:12px;margin:12px 0 0;color:var(--muted-fg)}
 .plt-download-status.fail{color:var(--bad-fg)}
 
-.plt-rp-opts{margin-top:14px}
-.plt-rp-opts.off{opacity:.4;pointer-events:none}
-.plt-rp-d{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:4px;font-weight:400}
-.plt-rp-d .inp{width:auto;padding:5px 8px}
-.plt-rp-note{font-size:12px;margin-top:8px;line-height:1.55}
 .plt-f>.inp,.plt-f>textarea,.plt-f>select{margin-top:4px;font-weight:400}
 .plt-f>span{font-weight:400}
 .plt-f select.inp{padding:5px 8px}

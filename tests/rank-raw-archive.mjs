@@ -274,8 +274,10 @@ test('RAW 목록에서 선택한 키워드를 기존 추적에 추가하고, 두
   const last=await f.call('/remove-keywords',{...ver(one),keys:[added]});
   assert.deepEqual(last.json,{removed:1,total:0,on:false,stopped:true});
   const empty=await f.get(id);assert.equal(empty.groupOnly,undefined);assert.equal(empty.items.length,0);
-  const raw=await f.call('/xlsx?'+new URLSearchParams({id,range:'7d',format:'txt'}));
-  assert.equal(raw.status,200);assert.ok(String(raw.data).includes(kw));assert.ok(String(raw.data).includes('990'));
+  const report=await f.call('/report?'+new URLSearchParams({id,format:'txt'}));
+  assert.equal(report.status,200); assert.match(String(report.data),/키워드\t기존입찰가\t순위/);
+  assert.ok(!String(report.data).includes(kw) && !String(report.data).includes('990'));
+  assert.deepEqual(fs.readFileSync(hist),history); assert.equal(empty.bids[0].bid,990);
   const addBack=await f.call('/add-keywords',{...ver(empty),keywords:kw});
   assert.equal(addBack.status,200,addBack.json.error);assert.equal(addBack.json.on,false);assert.equal((await f.get(id)).items[0].kw,kw);
 });

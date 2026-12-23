@@ -19,9 +19,9 @@ function entries(zip) {
   return out;
 }
 
-test('downloads follow the selected device in both formats and keep legacy shared bids', async () => {
+test('downloads follow the selected device in both formats and preserve bid history', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'rank-device-download-'));
-  let now = new Date(2026, 11, 4, 12, 0, 0).getTime(), originalNow = Date.now;
+  let now = Date.UTC(2026, 11, 4, 14, 59, 58), originalNow = Date.now;
   Date.now = () => now;
   const tracker = createTracker({ root, rankOnce: async (kw, urls, dev) => ({ rank: dev === 'pc' ? 3 : null, total: 8, coverage: dev === 'pc' ? 'found' : 'complete' }) });
   const ask = async (route, body, status = 200) => {
@@ -45,37 +45,33 @@ test('downloads follow the selected device in both formats and keep legacy share
       assert.match(headers['Content-Disposition'], /\.txt$/);
       return data;
     };
-    const q = `/xlsx?id=${id}&range=today`;
+    const q = `/report?id=${id}`;
     const pcText = await askText(q + '&dev=pc'), moText = await askText(q + '&dev=mo');
-    assert.match(pcText, /\t필터검증\tPC\t3위\t3\t8/);
-    assert.match(pcText, /\t4444\tPC메모/); assert.match(pcText, /\tPC\t6600\t공통 메모/);
-    assert.match(pcText, /\tPC 목표/); assert.doesNotMatch(pcText, /모바일|5555|미노출/);
-    assert.match(moText, /\t필터검증\t모바일\t미노출\t\t8/);
-    assert.match(moText, /\t5555\t모바일메모/); assert.match(moText, /\t모바일\t6600\t공통 메모/);
-    assert.doesNotMatch(moText, /목표\tPC|PC 목표|4444|PC메모/);
-    const rawAll = entries((await ask(q)).data), rawPc = entries((await ask(q + '&dev=pc')).data);
-    assert.match(rawAll.get('xl/worksheets/sheet1.xml'), /모바일/);
-    assert.doesNotMatch([...rawPc.values()].join(''), /모바일|5555|미노출/);
-    assert.match(rawPc.get('xl/worksheets/sheet2.xml'), /4444/);
-    assert.match(rawPc.get('xl/worksheets/sheet3.xml'), /PC 목표/);
-
-    const r = '/report?id=all&all=0&from=2026-12-04&to=2026-12-04';
-    const repPc = await askText(r + '&dev=pc');
-    assert.match(repPc, /동시추적 테스트 · PC/);
-    assert.match(repPc, /2026-12-04\t필터검증\t200\t4444\t3\t-/);
-    assert.doesNotMatch(repPc, /모바일|5555/);
-    const repMo = await askText(r + '&dev=mo');
-    assert.match(repMo, /모바일전용 테스트 · 모바일/);
-    assert.match(repMo, /2026-12-04\t필터검증\t200\t5555\t미노출\t-/);
-    assert.doesNotMatch(repMo, /4444/);
-    const pcBook = entries((await ask(r + '&dev=pc')).data), allBook = entries((await ask(r)).data);
-    assert.ok(pcBook.has('xl/styles.xml'));
-    assert.ok(!pcBook.has('xl/worksheets/sheet2.xml'), 'PC skips trackers without a PC view');
-    assert.match(pcBook.get('xl/worksheets/sheet1.xml'), /autoFilter/);
-    assert.doesNotMatch([...pcBook.values()].join(''), /모바일|5555/);
-    assert.ok(allBook.has('xl/worksheets/sheet2.xml'), 'unfiltered output includes both trackers');
+    assert.deepEqual(pcText.trim().split(/\r?\n/), [
+      '[동시추적 테스트 · PC 키워드 입찰 조정 현황]',
+      '내려받은 시각: 2026-12-05 00:01:58 (KST)', '키워드\t기존입찰가\t순위', '필터검증\t200\t3위',
+    ]);
+    assert.equal(await askText(q + '&dev=pc&layout=keys&all=0&from=1999-01-01'), pcText);
+    assert.match(moText, /필터검증\t200\t미노출/);
+    assert.doesNotMatch(pcText + moText, /4444|5555|6600|메모|변경 입찰가|확인 회차/);
+    const pcBook = entries((await ask(q + '&dev=pc')).data), allBook = entries((await ask(q)).data);
+    const sh1 = 'xl/worksheets/sheet1.xml', sh2 = 'xl/worksheets/sheet2.xml';
+    assert.match(pcBook.get(sh1), /동시추적 테스트 · PC 키워드 입찰 조정 현황/);
+    assert.match(pcBook.get(sh1), /내려받은 시각: 2026-12-05 00:01:58 \(KST\)/);
+    assert.match(pcBook.get(sh1), /autoFilter ref="B4:D5"/);
+    assert.deepEqual([...pcBook.get(sh1).matchAll(/<c r="([A-Z]+)4"[^>]*><is><t[^>]*>([^<]*)/g)].map(m=>m.slice(1)), [['B','키워드'],['C','기존입찰가'],['D','순위']]);
+    assert.match(pcBook.get(sh1), /<c r="C5" s="5"><v>200<\/v>/);
+    assert.doesNotMatch([...pcBook.values()].join(''), /모바일|5555|미노출/);
+    assert.match(allBook.get(sh1), /3위/); assert.match(allBook.get(sh2), /미노출/);
+    assert.match(allBook.get('xl/workbook.xml'), /동시추적 테스트 \(PC\).*동시추적 테스트 \(모바일\)/);
+    assert.doesNotMatch(await askText('/report?id=all&dev=pc'), /모바일전용/);
+    assert.match(await askText('/report?id=all&dev=mo'), /모바일전용어\t\t아직/);
+    assert.match((await ask(q)).headers['Content-Disposition'], /20261205\.xlsx$/);
     await ask(q + '&dev=other', undefined, 400);
+    await ask(q + '&format=pdf', undefined, 400);
     await ask(`/report?id=${mo}&dev=pc`, undefined, 400);
+    await ask(`/xlsx?id=${id}`, undefined, 404);
+    assert.deepEqual(tracker._T.get(id).bids.map(b=>b.bid), [4444,5555,6600]);
   } finally {
     for (const id of tracker._T.keys()) await ask('/delete', { id });
     Date.now = originalNow;

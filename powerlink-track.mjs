@@ -12,11 +12,17 @@ import { createHash, randomUUID } from 'node:crypto';
 import WorkTitle from './public/work-title.js';
 import Creative from './public/pl-creative-rules.js';
 import path from 'node:path';
-import { buildXlsx } from './rank-xlsx.mjs';
 import { BID_DRAFT_LIMIT, optionalBidGroup, rawBidDraftRows, rawBidDraftNames, planBidDraft, bidDraftFile } from './track-bid-csv.mjs';
 import { searchHeld } from './powerlink-search-guard.mjs';
 import { createRawArchive, rawMultipart, readRawSave, rawScopes, rawVersion } from './powerlink-track-raw.mjs';
-import { bidReport, bidKeywordRows, uniqueBidKeywords, buildBidText, buildBidXlsx, buildTextTables, existingBid, parseDay, dayStart, nextDay, ymd } from './track-report.mjs';
+import { buildTrackText, buildTrackXlsx, downloadTime } from './track-report.mjs';
+
+// 구버전은 bid0 하나를 썼어요. 전용 금액 null은 미확인이므로 공통값으로 바꾸지 않아요.
+export function existingBid(it, dev, at = Infinity) {
+  const entry = it?.bid0ByDevice?.[dev], prior = entry?.before?.find(([until]) => at < until);
+  if (prior) return prior[1];
+  return entry && Object.hasOwn(entry, 'value') ? entry.value : it?.bid0 ?? null;
+}
 
 const MAXN = { pc: 10, mo: 5 };
 const DEVN = { pc: 'PC', mo: '모바일' };
@@ -854,37 +860,26 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
     if (r === 'today') { const d = new Date(now); d.setHours(0, 0, 0, 0); return [d.getTime(), now]; }
     return [now - (RANGE[r] || RANGE['7d']), now];
   }
-  function rawSheets(t, range, device, withRounds = false) {
-    const [a, z] = rangeOf(range);
-    const kwOf = new Map([...(t.retiredKeywords||[]),...t.items].map((i) => [i.key, i.kw]));
-    const pts = readPoints(t.id, a, z, device ? p => p[2] === device : undefined);
-    const withCreative = isCreative(t) || pts.some(p=>p[5]?.matchMode==='creative');
-    const fmt = (ms) => { const d = new Date(ms); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`; };
-    const rows = [['확인 시각', '키워드', '기기', '순위', '순위(숫자)', '광고 수', ...(withRounds ? ['확인 회차', '바퀴 시작'] : []), ...(withCreative ? ['매칭 기준','확인한 소재 ID'] : [])]];
-    for (const p of pts) {
-      const o = p[5], numbered = o?.kind === 'round' && Number.isSafeInteger(o.number) && o.number > 0 && Number.isFinite(o.start);
-      const detail = numbered ? [o.number + '회차', fmt(o.start)] : [o?.kind === 'focus' ? '집중 확인' : o?.kind === 'once' ? '추가 확인' : '미기록', ''];
-      rows.push([fmt(p[0]), kwOf.get(p[1]) || p[1], DEVN[p[2]] || p[2], rankText(p[3], p[2]), p[3] ?? '', p[4] ?? '', ...(withRounds ? detail : []), ...(withCreative ? (o?.matchMode==='creative' ? ['소재 ID',o.adId||''] : ['URL','']) : [])]);
-    }
-    const bids = [['기록 시각', '키워드', '기기', '입찰가(원)', '메모']];
-    for (const b of t.bids || []) {
-      if (b.at < a || b.at > z || (device && b.dev !== device && b.dev !== 'both')) continue;
-      bids.push([fmt(b.at), kwOf.get(b.key) || b.key, DEVN[device || b.dev] || 'PC·모바일', b.bid ?? '', b.note || '']);
-    }
+  function exportRank(r) {
+    // 화면과 같은 우선순위. 마지막 정상 순위를 최신 실패나 미확인 결과처럼 내보내지 않는다.
+    if (r.reviewExcluded) return '검수 제외';
+    if (!r.on) return '꺼짐';
+    if (r.failure) return '최근 조회 실패';
+    if (r.ambiguous) return '매칭 미확인';
+    if (r.blank) return '확인 불가';
+    if (r.partial || r.legacyMiss) return '확인 범위에서 못 찾음';
+    return r.at ? rankText(r.r, r.dev) : '아직';
+  }
+  function reportSheets(t, device, now) {
     const devs = device ? [device] : t.devices;
-    const sourceText = { 'group-display': 'RAW · 그룹 기본', raw: 'RAW · 키워드 입찰가' };
-    const kws = [['키워드', ...devs.flatMap(d => [DEVN[d] + ' 기존 입찰가(원)', DEVN[d] + ' 입찰가 출처', DEVN[d] + ' 목표'])]];
-    for (const i of t.items) kws.push([i.kw, ...devs.flatMap(d => {
-      const base = i.bid0ByDevice?.[d], value = existingBid(i, d);
-      return [value ?? '', sourceText[base?.kind] || Creative.bidIssues[base?.issue] || (value == null ? '' : '키워드 공통 입력'), i.target?.[d] ?? ''];
-    })]);
-    return [{ name: '순위 기록', rows, widths: [20, 28, 8, 12, 10, 8, ...(withRounds ? [12, 22] : []), ...(withCreative ? [14,32] : [])] }, { name: '입찰가 기록', rows: bids, widths: [20, 28, 10, 12, 30] }, { name: '키워드', rows: kws, widths: [28, ...devs.flatMap(() => [24, 24, 10])] }];
+    const rows = view(t, false, now).rows;
+    return devs.map(dev => ({
+      name: devs.length > 1 ? `${t.name} (${DEVN[dev]})` : t.name,
+      title: `${t.name}${device || devs.length > 1 ? ' · ' + DEVN[dev] : ''} 키워드 입찰 조정 현황`,
+      rows: rows.filter(r => r.dev === dev).map(r => [r.kw, r.bid0 ?? '', exportRank(r)]),
+    }));
   }
-  function exportOptions(params) {
-    const device = params.get('dev') || '';
-    if (device && device !== 'pc' && device !== 'mo') throw new Error('내려받을 기기를 다시 선택해 주세요');
-    return { device, text: params.get('format') === 'txt', suffix: device ? '_' + DEVN[device] : '' };
-  }
+
   function downloadReport(res, buf, filename, text) {
     const safe = filename.replace(/[\\/:*?"<>|]/g, '_');
     res.writeHead(200, { 'Content-Type': text ? 'text/plain; charset=utf-8' : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(safe + (text ? '.txt' : '.xlsx'))}`, 'Cache-Control': 'no-store' });
@@ -1106,42 +1101,20 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
         return send(res, 200, { from: a, to: z, pts, previousCount: all.length - pts.length,
           bids: (t.bids || []).filter(b => b.key === key && (b.dev === dev || b.dev === 'both') && bidScope(b, dev) === scope && b.at >= a && b.at <= z) });
       }
-      if (p === '/api/pl/track/xlsx') {
-        const t = get(u.searchParams.get('id')), opt = exportOptions(u.searchParams);
-        if (opt.device && !t.devices.includes(opt.device)) throw new Error('이 추적에서 사용 중인 기기를 골라 주세요');
-        const sheets = rawSheets(t, u.searchParams.get('range') || '7d', opt.device, u.searchParams.get('layout') === 'rounds');
-        return downloadReport(res, opt.text ? buildTextTables(sheets) : buildXlsx(sheets), '순위추적_' + t.name + opt.suffix, opt.text);
-      }
-      if (p === '/api/pl/track/report') {
-        const idq = u.searchParams.get('id') || '', now = Date.now(), opt = exportOptions(u.searchParams);
-        const layout = u.searchParams.get('layout') || 'legacy';
-        if (!['keys', 'cycles', 'legacy'].includes(layout)) throw new Error('내려받을 형식을 다시 선택해 주세요');
+      if (p === '/api/pl/track/report' && req.method === 'GET') {
+        const idq = u.searchParams.get('id') || '', device = u.searchParams.get('dev') || '';
+        const format = u.searchParams.get('format') || 'xlsx';
+        if (device && !DEVICES.includes(device)) throw new Error('내려받을 기기를 다시 선택해 주세요');
+        if (!['xlsx', 'txt'].includes(format)) throw new Error('엑셀 또는 TXT로 내려받아 주세요');
         const list = idq === 'all' ? [...T.values()].sort((a, b) => b.createdAt - a.createdAt) : [get(idq)];
-        const matching = opt.device ? list.filter(t => t.devices.includes(opt.device)) : list;
-        if (opt.device && !matching.length) throw new Error('선택한 기기의 추적이 없어요');
-        const a = u.searchParams.get('from'), z = u.searchParams.get('to'), f0 = parseDay(a), t0 = parseDay(z);
-        if ((a && f0 == null) || (z && t0 == null)) throw new Error('내려받을 날짜를 다시 선택해 주세요');
-        if (f0 != null && t0 != null && f0 > t0) throw new Error('기간 시작이 끝보다 늦어요');
-        const to = t0 == null ? now : Math.min(now, nextDay(t0) - 1), all = u.searchParams.get('all') !== '0';
-        const fromOf = t => f0 ?? dayStart((t.bids || []).reduce((m, b) => Number.isFinite(b.at) ? Math.min(m, b.at) : m, t.createdAt || now));
-        const wanted = opt.device ? p => p[2] === opt.device : undefined;
-        const nm = idq === 'all' ? '전체' : list[0].name;
-        const dates = layout !== 'legacy' && f0 != null && t0 != null ? (f0 === t0 ? ymd(f0, '') : ymd(f0, '') + '-' + ymd(t0, '')) : ymd(now, '');
-        const suffix = nm + opt.suffix + '_' + dates;
-        if (layout === 'keys') {
-          const words = uniqueBidKeywords(matching.map(t => {
-            const from = fromOf(t), pts = all && from <= to ? readPoints(t.id, from, to, wanted) : [];
-            return bidKeywordRows(t, pts, { from, to, all, device: opt.device });
-          }));
-          const value = opt.text ? (words.length ? words.join('\r\n') + '\r\n' : '') : buildXlsx([{ name: '키워드 목록', rows: [['키워드'], ...words.map(kw => [kw])], widths: [32] }]);
-          return downloadReport(res, value, '입찰조정_키워드_' + suffix, opt.text);
-        }
-        const sheets = matching.map(t => {
-          const from = fromOf(t), pts = from <= to ? readPoints(t.id, from - 86400000, to, wanted) : [];
-          return { name: t.name, title: `${t.name}${opt.device ? ' · ' + DEVN[opt.device] : ''} 키워드 입찰 조정 현황`, ...bidReport(t, pts, { from, to, all, device: opt.device, cycles: layout === 'cycles' }) };
-        });
-        return downloadReport(res, opt.text ? buildBidText(sheets) : buildBidXlsx(sheets, { updated: now }), '입찰조정현황_' + suffix, opt.text);
+        const matching = device ? list.filter(t => t.devices.includes(device)) : list;
+        if (!matching.length) throw new Error('내려받을 추적이 없어요');
+        const now = Date.now(), { subtitle, date } = downloadTime(now), text = format === 'txt';
+        const sheets = matching.flatMap(t => reportSheets(t, device, now));
+        const suffix = [idq === 'all' ? '전체' : list[0].name, ...(device ? [DEVN[device]] : []), date].join('_');
+        return downloadReport(res, text ? buildTrackText(sheets, subtitle) : buildTrackXlsx(sheets, subtitle), '입찰조정현황_' + suffix, text);
       }
+      if (p === '/api/pl/track/xlsx') return send(res, 404, { error: '순위 추적의 내려받기 버튼을 이용해 주세요' });
       if (req.method !== 'POST') return send(res, 405, { error: 'POST로 보내주세요' });
       const saveRoute = p === '/api/pl/track/save' || p === '/api/pl/track/save-reviewed';
       const {body:b,files} = saveRoute && rawMultipart(req) ? await readRawSave(req) : {body:await readBody(req),files:new Map()};

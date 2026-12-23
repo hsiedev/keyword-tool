@@ -909,7 +909,6 @@
     catch (e) { toast(e.message, 'warn'); S.ver++; }
     refresh(true);
   }
-  // 엑셀 내려받기: 입찰 조정 현황(사용자 양식) / 확인 기록 전체
   function quickTrackDialog(t) { keywordDialog(t,true); }
   function addKeywordsDialog(t) { keywordDialog(t,false); }
   function keywordDialog(t,start) {
@@ -998,88 +997,46 @@
   }
 
   function xlsxDialog(t) {
-    let O = {}; try { O = JSON.parse(localStorage.getItem('pltRep') || '{}') || {}; } catch {}
-    const kind0 = ['keys', 'cycles', 'raw'].includes(O.kind) ? O.kind : 'keys';
-    const ymdL = ms => { const d = new Date(ms); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
-    const today = ymdL(Date.now()), many = S.list.length > 1;
-    const device = deviceView(t), scope = device === 'all' ? t.devices.map(d => DEVN[d]).join('·') : DEVN[device] + '만 (현재 보기)';
-    const firstOf = who => ymdL(Math.min(...(who === 'all' ? S.list : [t]).map(x => x.createdAt || Date.now())));
-    const rangeName = (RANGES.find(r => r[0] === S.range) || [0, '오늘'])[1];
+    const many = S.list.length > 1, device = deviceView(t);
+    const scope = device === 'all' ? t.devices.map(d => DEVN[d]).join(' / ') : DEVN[device] + '만 (현재 보기)';
     const dlg = document.createElement('dialog');
     dlg.className = 'pl-modal plt-download-dialog';
     dlg.setAttribute('aria-labelledby', 'pltDownloadTitle');
-    const choices = [
-      ['keys', '키워드만', '선택 기간 전체에서 중복 제거 · 한 줄에 키워드 하나'],
-      ['cycles', '입찰 조정 현황 · 회차별 상세', '날짜·조정 회차, 입찰가와 순위 · 엑셀은 회차 시작에 색상 표시'],
-      ['raw', '확인 기록', `확인할 때마다 한 줄 · ${e2(rangeName)} 범위 · 새 순위 기록에는 확인 회차 표시`],
-    ];
     dlg.innerHTML = `<div class="cfm">
       <div class="cfm-msg"><b id="pltDownloadTitle">추적 기록 내려받기</b><div class="muted plt-download-scope">기기: ${e2(scope)}</div></div>
-      <fieldset class="plt-download-kind"><legend>내려받을 내용</legend>${choices.map(([value, name, desc]) => `<label class="plt-rp"><input type="radio" name="prKind" value="${value}" ${kind0 === value ? 'checked autofocus' : ''}><span><b>${name}</b><br><span class="muted">${desc}</span></span></label>`).join('')}</fieldset>
-      <div id="prOpts" class="plt-rp-opts">
-        ${many ? `<label class="plt-f">추적 <select class="inp" id="prWho"><option value="one">이 추적만 (${e2(t.name)})</option><option value="all" ${O.who === 'all' ? 'selected' : ''}>모든 추적${device === 'all' ? ' ' + S.list.length + '개' : '에서 ' + DEVN[device] + '만'}</option></select></label>` : ''}
-        <div class="plt-f">기간 <div class="plt-rp-d"><input type="date" class="inp" id="prFrom" aria-label="시작일" max="${today}"> ~ <input type="date" class="inp" id="prTo" aria-label="종료일" value="${today}" max="${today}">
-          <button type="button" class="btn sm" data-q="today">오늘</button><button type="button" class="btn sm" data-q="7">최근 7일</button><button type="button" class="btn sm" data-q="all">처음부터</button></div></div>
-        <label class="inl"><input type="checkbox" id="prAll" ${O.all === false ? '' : 'checked'}> 바꾸지 않은 키워드도 넣기</label>
-        <p class="muted plt-rp-note" id="prNote"></p>
-      </div>
-      <p class="muted plt-rp-note" id="prRawNote" hidden>순위 기록이 남아 있는 기간만 받을 수 있어요 (최대 30일). 예전 기록의 확인 회차는 ‘미기록’으로 표시해요.</p>
+      ${many ? `<label class="plt-f">추적 <select class="inp" id="prWho"><option value="one">이 추적만 (${e2(t.name)})</option><option value="all">모든 추적${device === 'all' ? ' ' + S.list.length + '개' : '에서 ' + DEVN[device] + '만'}</option></select></label>` : ''}
+      <p class="muted plt-download-note">키워드, 기존입찰가, 현재 순위를 받아요.</p>
       <p class="plt-download-status" id="prStatus" role="status" hidden></p>
       <div class="cfm-btns"><button type="button" class="btn" data-cancel>취소</button><button type="button" class="btn" data-format="txt">TXT</button><button type="button" class="btn pri" data-format="xlsx">엑셀</button></div>
     </div>`;
     document.body.appendChild(dlg);
-    const who = () => $('#prWho', dlg)?.value || 'one';
-    const kind = () => $('input[name=prKind]:checked', dlg).value;
-    const from = $('#prFrom', dlg), to = $('#prTo', dlg), status = $('#prStatus', dlg);
-    from.value = firstOf(who());
-    const sync = () => {
-      const mode = kind();
-      $('.plt-download-scope', dlg).textContent = '기기: ' + (mode !== 'raw' && who() === 'all' && device === 'all' ? '전체 기기 (여러 추적)' : scope);
-      $('#prOpts', dlg).hidden = mode === 'raw'; $('#prRawNote', dlg).hidden = mode !== 'raw';
-      $('#prNote', dlg).textContent = mode === 'keys'
-        ? '입찰가 기록이 있는 키워드를 넣어요. 위 옵션을 켜면 같은 기간에 순위를 확인한 미조정 키워드도 넣어요. 여러 추적을 골라도 같은 키워드는 한 번만 나와요.'
-        : '날짜 회차는 기록이 있는 날의 순서, 조정 회차는 같은 입찰가 저장 작업의 순서예요. 예전 기록은 저장 시각이 같은 행을 묶고, 변경이 없는 행은 ‘확인만’으로 표시해요.';
+    const who = $('#prWho', dlg), status = $('#prStatus', dlg);
+    if (who) who.onchange = () => {
+      $('.plt-download-scope', dlg).textContent = '기기: ' + (who.value === 'all' && device === 'all' ? '전체 기기 (여러 추적)' : scope);
       status.hidden = true;
     };
-    $$('input[name=prKind]', dlg).forEach(r => r.onchange = sync); sync();
-    const w = $('#prWho', dlg); if (w) w.onchange = () => { from.value = firstOf(who()); sync(); };
-    $$('[data-q]', dlg).forEach(b => b.onclick = () => {
-      const q = b.dataset.q; to.value = today;
-      from.value = q === 'today' ? today : q === '7' ? ymdL(Date.now() - 6 * 86400000) : firstOf(who());
-    });
     let pending;
     dlg.addEventListener('close', () => { pending?.abort(); dlg.remove(); }, { once: true });
     $('[data-cancel]', dlg).onclick = () => dlg.close();
     const ok = async format => {
       if (pending) return;
-      const mode = kind(), all = $('#prAll', dlg).checked, prefs = { kind: mode, who: who(), all };
-      const q = new URLSearchParams({ id: t.id, layout: mode === 'raw' ? 'rounds' : mode });
+      const q = new URLSearchParams({ id: who?.value === 'all' ? 'all' : t.id, format });
       if (device !== 'all') q.set('dev', device);
-      if (format === 'txt') q.set('format', 'txt');
-      if (mode === 'raw') q.set('range', S.range);
-      else {
-        if (!from.checkValidity() || !to.checkValidity()) return toast('오늘 이전의 날짜를 선택해 주세요.', 'warn');
-        if (from.value && to.value && from.value > to.value) return toast('기간 시작이 끝보다 늦어요', 'warn');
-        q.set('id', who() === 'all' ? 'all' : t.id);
-        q.set('from', from.value); q.set('to', to.value); q.set('all', all ? '1' : '0');
-      }
       const controller = pending = new AbortController();
       const controls = $$('input,select,button:not([data-cancel])', dlg), lock = controls.map(c => c.disabled);
       controls.forEach(c => c.disabled = true);
       status.hidden = false; status.classList.remove('fail'); status.textContent = '파일을 만드는 중이에요…';
       try {
-        const r = await fetch(`/api/pl/track/${mode === 'raw' ? 'xlsx' : 'report'}?${q}`, { signal: controller.signal, cache: 'no-store' });
+        const r = await fetch(`/api/pl/track/report?${q}`, { signal: controller.signal, cache: 'no-store' });
         if (!r.ok) { const j = await r.json().catch(() => null); throw new Error(j?.error || '파일을 만들지 못했어요.'); }
         const file = await r.blob();
         if (controller.signal.aborted || !dlg.open) return;
-        if (mode === 'keys' && format === 'txt' && !file.size) throw new Error('선택한 범위에 내려받을 키워드가 없어요. 날짜나 포함 옵션을 확인해 주세요.');
         const a = document.createElement('a'), url = URL.createObjectURL(file);
         const named = /filename\*=UTF-8''([^;]+)/i.exec(r.headers.get('Content-Disposition') || '')?.[1];
         let name = `순위추적.${format}`;
         try { if (named) name = decodeURIComponent(named); } catch {}
         a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
         setTimeout(() => URL.revokeObjectURL(url), 30000);
-        localStorage.setItem('pltRep', JSON.stringify(prefs));
         dlg.close();
       } catch (e) {
         if (!controller.signal.aborted && dlg.open) { status.classList.add('fail'); status.textContent = e.message; }

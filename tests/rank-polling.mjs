@@ -109,7 +109,7 @@ test('bounded poll, revision, legacy API, and server rank/alert behavior', async
     const focused = await call(poll(a));
     assert.equal(focused.selected.rows[0].focus, true);
     assert.equal(focused.selected.bids[0].bid, 300);
-    for (const query of [`/report?id=${a}&all=0`, '/report?id=all&all=1', `/xlsx?id=${a}&range=7d`]) {
+    for (const query of [`/report?id=${a}`, '/report?id=all']) {
       const exportBody = await call(endpoint + query);
       assert.equal(exportBody.subarray(0, 2).toString(), 'PK');
     }
