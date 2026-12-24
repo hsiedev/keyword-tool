@@ -650,7 +650,7 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
     catch (e) { console.error('[순위 추적] 삭제 폴더 정리 실패: ' + e.message); }
   }
   function start(t) {
-    if (!t.items.length) throw new Error(groupOnly(t)?'저장한 그룹은 [선택 키워드만 새 탭에서 추적]에서 키워드를 넣어 시작해 주세요.':'[키워드 추가]에서 추적할 키워드를 먼저 넣어 주세요.');
+    if (!t.items.length) throw new Error(groupOnly(t)?'저장한 그룹은 [새 탭에서 추적]에서 키워드를 넣어 시작해 주세요.':'[키워드 추가]에서 추적할 키워드를 먼저 넣어 주세요.');
     pendingRounds.delete(t);
     t.on = true; t.startedAt = Date.now(); t.stoppedAt = null; t.endReason = ''; t.note = ''; t.nextAt = 0;
     t.endAt = t.sched?.mode === 'for' ? t.startedAt + t.sched.minutes * 60000 : null;
@@ -1193,7 +1193,7 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
       }
       if (p === '/api/pl/track/add-keywords') {
         const t=get(b.id), creative=isCreative(t);
-        if(groupOnly(t))throw Error('저장한 그룹은 [선택 키워드만 새 탭에서 추적]에서 새 추적을 시작해 주세요.');
+        if(groupOnly(t))throw Error('저장한 그룹은 [새 탭에서 추적]에서 새 추적을 시작해 주세요.');
         const c=creative?savedKeywordContext(t,b):null;
         const {items,skipped}=creative?quickInput(t,b.keywords):addedKeywords(t,b.keywords);
         if(!items.length)return send(res,200,{added:0,skipped,total:t.items.length,on:!!t.on});

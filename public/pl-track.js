@@ -179,7 +179,7 @@
     if (!S.list.length) { root.innerHTML = emptyHTML(); $('#pltNew', root).onclick = () => openForm(); return; }
     if (!t) { root.innerHTML = chipsHTML() + (S.err ? error() : loading); bindChips(); return; }
     if (t.groupOnly) {
-      root.innerHTML = `${chipsHTML()}<div class="card plt-card">${headHTML(t)}<p class="muted">그룹과 RAW만 저장된 상태예요. 모니터링할 키워드는 [선택 키워드만 새 탭에서 추적]에서 입력하세요.</p></div>`;
+      root.innerHTML = `${chipsHTML()}<div class="card plt-card">${headHTML(t)}<p class="muted">그룹과 RAW만 저장된 상태예요. 모니터링할 키워드는 [새 탭에서 추적]에서 입력하세요.</p></div>`;
       bindChips(); bindHead(); return;
     }
     const rows = tableRows(t), device = deviceView(t);
@@ -325,7 +325,7 @@
     if(t.groupOnly)return `<div id="pltHead" class="plt-head">
       <div class="plt-title"><b>${e2(t.name)}</b><span class="plt-tag">저장된 그룹</span></div>
       <div class="plt-meta muted">${t.devices.map(d=>DEVN[d]).join(' / ')} / ${t.interval}분 간격 / ${e2(schedText(t))}</div>
-      <div class="plt-acts"><button type="button" class="btn pri" id="pltQuick">선택 키워드만 새 탭에서 추적</button><button type="button" class="btn" id="pltBidDraft">입찰가 CSV 초안</button><button type="button" class="btn" id="pltEdit">설정</button><button type="button" class="btn" id="pltDel">삭제</button></div>
+      <div class="plt-acts"><button type="button" class="btn pri" id="pltQuick">새 탭에서 추적</button><button type="button" class="btn" id="pltBidDraft">입찰가 CSV 초안</button><button type="button" class="btn" id="pltEdit">설정</button><button type="button" class="btn" id="pltDel">삭제</button></div>
     </div>`;
     const active = t.rows.filter(r => r.on), kwN = new Set(active.map(r => r.key)).size, per = active.length;
     const load = roundEstimate(per, t.interval, t.sched);
@@ -337,7 +337,7 @@
         <label class="inl" title="목표 순위 도달·이탈, 미노출일 때 화면 알림과 윈도 알림"><input type="checkbox" id="pltNotify" ${t.notify ? 'checked' : ''}> 알림</label>
         <button class="btn" id="pltNow" ${t.on && !t.waiting && !searchPaused() && per ? '' : 'disabled'} title="보기와 상관없이 이 추적의 켜진 모든 기기 행을 지금 확인">지금 확인</button>
         <button type="button" class="btn" id="pltAdd" title="설정을 열지 않고 이 추적에 키워드 추가">+ 키워드 추가</button>
-        ${t.quickFrom ? '<button type="button" class="btn" id="pltQuickSource" title="RAW를 갱신하는 원래 그룹 탭 열기">그룹 원본 열기</button>' : t.matchMode==='creative' && t.creativeRawVersion ? '<button type="button" class="btn" id="pltQuick" title="이 탭에 저장한 광고그룹과 RAW를 써서 새 추적 시작">선택 키워드만 새 탭에서 추적</button>' : ''}
+        ${t.quickFrom ? '<button type="button" class="btn" id="pltQuickSource" title="RAW를 갱신하는 원래 그룹 탭 열기">그룹 원본 열기</button>' : t.matchMode==='creative' && t.creativeRawVersion ? '<button type="button" class="btn" id="pltQuick" title="이 탭에 저장한 광고그룹과 RAW를 써서 새 추적 시작">새 탭에서 추적</button>' : ''}
         <button class="btn" id="pltEdit">설정</button>
         <button class="btn" id="pltXlsx" title="키워드 목록·입찰 조정 현황·확인 기록을 엑셀·TXT로">내려받기</button>
         <button type="button" class="btn" id="pltBidDraft" title="변경 입찰가를 비워 내려받기">입찰가 CSV 초안</button>
@@ -600,7 +600,7 @@
     const allPicked = S.list.filter(t => S.tabPick.has(t.id));
     const picked = action==='start' ? allPicked.filter(t=>!t.groupOnly) : allPicked;
     if (S.tabBusy || !allPicked.length) return;
-    if (!picked.length) return toast('저장된 그룹은 [선택 키워드만 새 탭에서 추적]에서 키워드를 넣어 시작해 주세요.','warn');
+    if (!picked.length) return toast('저장된 그룹은 [새 탭에서 추적]에서 키워드를 넣어 시작해 주세요.','warn');
     S.tabBusy = true; paintTabPicks();
     try {
       if (action === 'delete' && !(await uiConfirm(
@@ -913,7 +913,7 @@
   function addKeywordsDialog(t) { keywordDialog(t,false); }
   function keywordDialog(t,start) {
     const picker=t.matchMode==='creative'&&!!t.creativeRawVersion;
-    const title=start?'선택 키워드만 새 탭에서 추적':'키워드 추가', action=start?'추적 시작':'추가';
+    const title=start?'새 탭에서 추적':'키워드 추가', action=start?'추적 시작':'추가';
     const dlg=document.createElement('dialog');
     dlg.className='pl-modal plt-add-dialog';
     dlg.setAttribute('aria-labelledby','pltKeyTitle');
