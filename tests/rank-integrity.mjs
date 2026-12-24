@@ -79,7 +79,7 @@ test('소재 변경 후 해당 기기의 그래프·입찰 순위를 분리하�
     const identities = journal.trim().split('\n').map(JSON.parse).map(p=>p[5]?.adId);
     assert.ok(identities.includes(A) && identities.includes(C));
     const text=await must(loaded,`/report?id=${id}&format=txt&dev=pc`);
-    assert.match(text,/\t\d*\t7위/);
+    assert.match(text,/\t\d*\t7\r?\n/);
     assert.ok(!text.includes(A) && !text.includes(C));
   },{rankOnce:async (_k,_u,dev,_stop,{creativeIds})=>dev==='mo'?found(3,B):creativeIds[0]===A?found(2,A):found(7,C)});
 });

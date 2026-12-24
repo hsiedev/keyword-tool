@@ -62,7 +62,7 @@ try {
   assert.match(await report(),/fixture\t[^\t]*\t미확인\r?\n/);
   answer=(await go(...across(99,76))).result;
   tr._T.get(id).nextAt=0;await tr._tick();view=await request();
-  assert.match(await report(),/fixture\t[^\t]*\t76위\(더보기\)\r?\n/);
+  assert.match(await report(),/fixture\t[^\t]*\t76\r?\n/);
   assert.equal(view.trackers[0].rows[0].r,76);assert.equal(view.trackers[0].rows[0].partial,null);assert.equal(view.trackers[0].checks,2);
 } finally {fs.rmSync(root,{recursive:true,force:true});}
 console.log('순위 추적: 6페이지 76위 발견과 7페이지 끝까지 확인, 미완료/미노출 구분, 기록·알림 보존 통과');

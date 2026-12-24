@@ -49,7 +49,7 @@ test('downloads follow the selected device in both formats and preserve bid hist
     const pcText = await askText(q + '&dev=pc'), moText = await askText(q + '&dev=mo');
     assert.deepEqual(pcText.trim().split(/\r?\n/), [
       '[동시추적 테스트 · PC 키워드 입찰 조정 현황]',
-      '내려받은 시각: 2026-12-05 00:01:58 (KST)', '키워드\t기존입찰가\t순위', '필터검증\t200\t3위',
+      '내려받은 시각: 2026-12-05 00:01:58 (KST)', '키워드\t기존입찰가\t순위', '필터검증\t200\t3',
     ]);
     assert.equal(await askText(q + '&dev=pc&layout=keys&all=0&from=1999-01-01'), pcText);
     assert.match(moText, /필터검증\t200\t미노출/);
@@ -62,7 +62,7 @@ test('downloads follow the selected device in both formats and preserve bid hist
     assert.deepEqual([...pcBook.get(sh1).matchAll(/<c r="([A-Z]+)4"[^>]*><is><t[^>]*>([^<]*)/g)].map(m=>m.slice(1)), [['B','키워드'],['C','기존입찰가'],['D','순위']]);
     assert.match(pcBook.get(sh1), /<c r="C5" s="5"><v>200<\/v>/);
     assert.doesNotMatch([...pcBook.values()].join(''), /모바일|5555|미노출/);
-    assert.match(allBook.get(sh1), /3위/); assert.match(allBook.get(sh2), /미노출/);
+    assert.match(allBook.get(sh1), /<c r="D5" s="6"><v>3<\/v><\/c>/); assert.match(allBook.get(sh2), /미노출/);
     assert.match(allBook.get('xl/workbook.xml'), /동시추적 테스트 \(PC\).*동시추적 테스트 \(모바일\)/);
     assert.doesNotMatch(await askText('/report?id=all&dev=pc'), /모바일전용/);
     assert.match(await askText('/report?id=all&dev=mo'), /모바일전용어\t\t아직/);

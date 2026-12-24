@@ -868,7 +868,7 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
     if (r.ambiguous) return '매칭 미확인';
     if (r.blank) return '확인 불가';
     if (r.partial || r.legacyMiss) return '미확인';
-    return r.at ? rankText(r.r, r.dev) : '아직';
+    return r.at ? (r.r ?? '미노출') : '아직';
   }
   function reportSheets(t, device, now) {
     const devs = device ? [device] : t.devices;
