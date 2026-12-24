@@ -579,8 +579,9 @@ await test('목업 브랜드검색: 옛 캠페인 템플릿 왕복 시 이미지
   eq(MK.bsValues('pc_premium',{brandColor:'#204060'}).colorMode, '사용');
 });
 await test('목업 브랜드검색: 7개 유형과 서브 콘텐츠 선택, 이미지/탭 전환, 제작형 자체 문구', () => {
-  eq(Object.keys(MK.TPL).length, 7);
-  for (const [tpl, t] of Object.entries(MK.TPL)) {
+  const bs = Object.entries(MK.TPL).filter(([key]) => key !== 'np_mobile');
+  eq(bs.length, 7);
+  for (const [tpl, t] of bs) {
     const v = MK.defaults(t.fields);
     for (const subtype of t.fields.find(f=>f.key === 'subType').options) {
       v.subType = subtype;
@@ -619,7 +620,7 @@ await test('목업 브랜드검색: 와이드 이미지 필수 크기와 2개 �
 await test('목업 브랜드검색: 말머리 선택에 따라 기기별 아이콘 5종 및 색·끔 표시', () => {
   const rows = [['새소식','notice','blue'],['기획전','exhibit','blue'],['이벤트','event','blue'],['할인','sale','red'],['핫딜','hot','red']];
   eq(CS.NEWS_PREFIX, rows.map(r=>r[0]));
-  for (const tpl of Object.keys(MK.TPL)) {
+  for (const tpl of Object.keys(MK.TPL).filter(key => key !== 'np_mobile')) {
     const icons = new Set();
     for (const [newsPrefix,key,tone] of rows) {
       const html = MK.bsBlock(tpl,{newsPrefix,newsText:'원래 브랜드소식'});
@@ -631,6 +632,18 @@ await test('목업 브랜드검색: 말머리 선택에 따라 기기별 아이�
   }
   const mini=MK.miniPreview('bs_news',{prefix:'핫딜',pc:'PC 문구',mo:'모바일 문구'});
   eq((mini.match(/data-news="hot"/g)||[]).length,2);
+});
+await test('신제품 목업: 모바일 3가지 소재 유형, 날짜/링크 검사, 전환 장면', () => {
+  const tpl='np_mobile', spec=MK.TPL[tpl];
+  eq(spec.dev,'mo');
+  const v={...MK.defaults(spec.fields),title:'새 제품',release:'2026-12-01',mainImg:im(228,228,'np1'),mainImg2:im(228,228,'np2'),mainImg3:im(228,228,'np3'),poster:im(480,270,'poster')};
+  ok(MK.bsBlock(tpl,v).includes('2026.12 출시') && MK.bsBlock(tpl,v).includes('base64,np1'));
+  ok(MK.checkBS({tpl,v}).every(x=>!x.msg.includes('전환 이미지')));
+  v.npMode='이미지 3개 (전환효과)';
+  ok(MK.bsBlock(tpl,v,{slide:2}).includes('base64,np3') && !MK.bsBlock(tpl,v,{slide:2}).includes('base64,np1'));
+  v.npMode='동영상형 (정지 화면)'; v.mainImgUrl='javascript:alert(1)';
+  ok(MK.bsBlock(tpl,v,{thumb:1}).includes('base64,poster') && MK.bsBlock(tpl,v).includes('np-play'));
+  ok(MK.checkBS({tpl,v}).some(x=>x.msg.includes('URL 형식')));
 });
 await test('목업 브랜드검색: 모바일 베이직만 415px 폭을 쓰고 한 줄 제목의 원문과 14자 규격을 유지', () => {
   const main = '테스트사 다이렉트 치아보험';

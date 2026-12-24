@@ -131,7 +131,7 @@ const BULK_INDEX = path.join(BULK_DIR, 'index.json');
 const COPY_STORE = createStore(path.join(__dirname, 'data', 'copy-projects'), copyMeta); // AI 카피 생성기 탭
 const GOOGLE = createGoogle({ dataDir: path.join(__dirname, 'data'), cached: (...a) => cached(...a), getConfig: () => config }); // 구글 모드 (무료 방식)
 const MOCK_IMAGES = createMockImages(path.join(__dirname, 'data', 'ad-mock', 'images'));
-const MOCK_STORE = createStore(path.join(__dirname, 'data', 'ad-mock'), mockMeta); // 광고 목업 캠페인
+const MOCK_STORE = createStore(path.join(__dirname, 'data', 'ad-mock'), mockMeta, mockMeta); // 광고 목업 캠페인
 let SETTINGS = DEFAULT_SETTINGS;
 try { SETTINGS = normalizeSettings(JSON.parse(fs.readFileSync(SETTINGS_PATH, 'utf8'))); } catch { SETTINGS = normalizeSettings({}); }
 const RA = () => SETTINGS.rules.analysis;

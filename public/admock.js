@@ -11,9 +11,9 @@ function safeUrl(u) { u = String(u || '').trim(); if (!/^(data:image\/|https?:\/
   if (!S || !R) return;
   const uid = (p) => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   const RC = () => window.SETTINGS?.rules?.copy || {};
-  const H = { list: [], cur: null, cache: new Map(), err: '', ready: null };
+  const H = { list: [], cur: null, cache: new Map(), err: '', ready: null, loading: false, nav: 0, busy: false };
   const M = { group: null, tab: 'ads', device: 'pc', rank: 1, comp: {}, combo: 0, edit: null, showComp: true, mark: true, compBusy: false, adId: null, sel: new Set(), below: false, belowMo: false, showCompMo: false, baseOnly: false, mobileInline: false };
-  const CH = { pl: '파워링크', bs: '브랜드검색' };
+  const CH = { pl: '파워링크', bs: '브랜드검색', np: '신제품검색광고' };
 
   // ---------------------------------------------------------------- 규격 (네이버 광고등록기준 · 2026-12)
   const EXT = R.EXT;
@@ -74,7 +74,27 @@ function safeUrl(u) { u = String(u || '').trim(); if (!/^(data:image\/|https?:\/
       T('desc1', '설명 1줄', dmax, { min: 0, spaceAtMax: true, when: overlay }), T('desc2', '설명 2줄 (선택)', dmax, { min: 0, spaceAtMax: true, when: overlay }), T('button', '메인 버튼', bmax, { when: overlay }),
     ], { lines3: true, note: '텍스트 입력형은 타이틀 1줄+설명 2줄 또는 타이틀 2줄+설명 1줄이에요.' }), ...COLORS(),
   ];
+  const NP_MODES = ['이미지 1개', '이미지 3개 (전환효과)', '동영상형 (정지 화면)'];
+  const NP_LABELS = ['신제품 소개', '신규 출시', '개정 출시', '신작 소개', '신규 모집'];
+  const NP_FIRST_LINK = ['상세보기', '신제품 리뷰'];
+  const npMode = (i) => is('npMode', NP_MODES[i]);
+  const urlField = (key, label, when) => ({key, label, t:'url', when});
+  const npImage = (key, label, when) => I(key, label, 228, 228, { ratio:true, maxBytes:10*1024*1024, when, note:'228×228px 이상 / 정사각형 / JPG 또는 PNG / 제품 이미지에 텍스트 삽입 불가' });
+  const NP_FIELDS = [
+    SEC('소재 설정'), SEL('npMode', '소재 유형', NP_MODES), SEL('intro', '상단 소개 문구', NP_LABELS, { note:'네이버에서 노출되는 문구는 상품 카테고리에 따라 달라요.' }),
+    {key:'release',t:'date',label:'출시일',note:'미리보기에는 출시 월만 나와요. 실제 집행은 네이버의 출시일 증빙과 180일 기준을 따릅니다.'},
+    SEC('메인 이미지'), npImage('mainImg','제품 이미지',null), urlField('mainImgUrl','제품 이미지 연결 URL'),
+    npImage('mainImg2','전환 이미지 2',npMode(1)), urlField('mainImgUrl2','전환 이미지 2 연결 URL',npMode(1)),
+    npImage('mainImg3','전환 이미지 3',npMode(1)), urlField('mainImgUrl3','전환 이미지 3 연결 URL',npMode(1)),
+    SEL('videoRatio','영상 비율',['16:9','21:9'],{when:npMode(2)}),
+    I('poster','영상 대표 이미지 (선택)',480,270,{opt:true,when:npMode(2),note:'목업은 동영상을 업로드하거나 재생하지 않고 펼친 장면을 정지 이미지로 봅니다.'}),
+    SEC('메인 문구'), T('sub','서브타이틀',14), T('title','타이틀',12,{title:true,note:'타이틀 또는 서브타이틀에 제품명을 넣어 주세요.'}), T('desc1','설명 1줄',14), T('desc2','설명 2줄',14), urlField('textUrl','메인 문구 연결 URL'),
+    SEC('서브링크'), SEL('firstLink','서브링크 1 이름',NP_FIRST_LINK), urlField('firstUrl','서브링크 1 연결 URL'),
+    T('secondLink','서브링크 2 이름',6), urlField('secondUrl','서브링크 2 연결 URL'),
+    T('thirdLink','서브링크 3 이름 (선택)',6,{min:0}), urlField('thirdUrl','서브링크 3 연결 URL',v=>!!v.thirdLink),
+  ];
   const TPL = {
+    np_mobile: { name: '모바일 신제품검색광고', dev: 'mo', fields: NP_FIELDS },
     pc_light: { name: 'PC 라이트형', dev: 'pc', src: [1649, 1650, 1651, 1652, 1653, 1654], fields: [...HOME('pc'), SEC('메인 콘텐츠 · 베이직'), I('mainImg', '메인이미지', 472, 472, { ratio: true, note: '472×472px 이상 · 테두리·분할 이미지 불가' }), T('imgText', '이미지 하단 텍스트 (선택)', 15, { min: 0 }), SEL('imgTextColor', '하단 텍스트 색', ['흰색', '검정'], { when: (v) => !!v.imgText }), T('title', '타이틀', 18, { title: true }), T('desc1', '설명 1줄', 23), T('desc2', '설명 2줄', 23), LIST('sublinks', '서브링크', 2, 4, [T('text', '이름', 21)]), LIST('thumbs', '섬네일 (3개 필수)', 3, 3, thumbSpec(232, 152, 8)), SEC('서브 콘텐츠 (선택)'), SEL('subType', '서브 콘텐츠', ['사용 안 함', '2구 섬네일', '5구 섬네일']), SUBT, SUB2, SUB5, ...LEGAL] },
     pc_premium: { name: 'PC 프리미엄 이미지', dev: 'pc', src: [1656, 1668], fields: [...HOME('pc'), SEC('메인 콘텐츠 · 이미지'), ...heroFields(1340, 600, 22, 8, 126), ...pcSubs(), ...LEGAL] },
     pc_video: { name: 'PC 프리미엄 동영상', dev: 'pc', video: true, src: [1659, 1660, 1661, 1668], fields: [...HOME('pc'), SEC('메인 콘텐츠 · 동영상 (정지 화면)'), ...COLORS(true), exactImage('videoBanner', '브랜딩 배너 (투명 PNG)', 1340, 200, { types: ['image/png'] }), T('videoButton', '배너 버튼', 8), exactImage('poster', '스틸이미지', 1264, 712), ...pcSubs(), ...LEGAL] },
@@ -108,7 +128,7 @@ function safeUrl(u) { u = String(u || '').trim(); if (!/^(data:image\/|https?:\/
   }
   const BS_SHARED = new Set(['homeType', 'logo', 'brandName', 'slogan', 'newsPrefix', 'newsText', 'legal']);
   function setBSTemplate(g, tpl) {
-    if (!TPL[tpl] || g.tpl === tpl) return;
+    if (!TPL[tpl] || tpl==='np_mobile' || g.tpl === tpl) return;
     const common = {}, own = {};
     for (const [key, val] of Object.entries(g.v || {})) (BS_SHARED.has(key) ? common : own)[key] = val;
     const drafts = { ...g.tplDrafts, [g.tpl]: own };
@@ -121,7 +141,7 @@ function safeUrl(u) { u = String(u || '').trim(); if (!/^(data:image\/|https?:\/
   // ---------------------------------------------------------------- 데이터
   const newAd = (site = '') => ({ id: uid('a'), on: true, type: 'single', site, dispUrl: '', titles: [''], descs: [''], tags: ['', '', ''], favicon: null });
   const newExt = (kind) => ({ id: uid('x'), on: true, kind, text: '', prefix: '선택 안 함', position: 'all', schedule: R.emptySchedule(), links: EXT[kind].links ? Array.from({ length: EXT[kind].links[0] }, () => ({ name: '', url: '', img: null })) : [], img: null });
-  const newGroup = (type, name, tpl = 'pc_light') => (type === 'pl' ? { id: uid('g'), name, on: true, keyword: '', ads: [], ext: [] } : { id: uid('g'), name, on: true, keyword: '', tpl, v: defaults(TPL[tpl].fields) });
+  const newGroup = (type, name, tpl = type === 'np' ? 'np_mobile' : 'pc_light') => (type === 'pl' ? { id: uid('g'), name, on: true, keyword: '', ads: [], ext: [] } : { id: uid('g'), name, on: true, keyword: '', tpl, v: defaults(TPL[tpl].fields) });
   const newCampaign = (type, name) => ({ id: uid('m'), name, type, on: true, custom: true, pinned: false, createdAt: Date.now(), updatedAt: Date.now(), groups: [newGroup(type, '광고그룹 1')] });
   const D = () => H.cur;
   const G = () => D()?.groups.find((g) => g.id === M.group) || null;
@@ -133,6 +153,7 @@ function safeUrl(u) { u = String(u || '').trim(); if (!/^(data:image\/|https?:\/
     return j;
   }
   const saveQueue = new Map();
+  function setMockSaveError(message) { const el=$('#mkSaveStatus');if(el){el.textContent=message;el.hidden=!message;} }
   function save(now, doc = D()) {
     if (!doc) return;
     doc.updatedAt = Date.now();
@@ -145,9 +166,9 @@ function safeUrl(u) { u = String(u || '').trim(); if (!/^(data:image\/|https?:\/
         try {
           const { meta } = await api({ doc });
           H.list = [meta, ...H.list.filter(m => m.id !== doc.id)];
-          H.cache.set(doc.id, doc); H.err = ''; return true;
-        } catch (e) { H.err = '저장하지 못했어요: ' + e.message; return false; }
-        finally { drawSide(); }
+          H.cache.set(doc.id, doc); setMockSaveError(''); return true;
+        } catch (e) { setMockSaveError('저장하지 못했어요: '+e.message); return false; }
+        finally { paintHomeList(); }
       });
       q.pending = current;
       current.finally(() => { if (!q.timer && q.pending === current) saveQueue.delete(doc.id); });
@@ -157,31 +178,29 @@ function safeUrl(u) { u = String(u || '').trim(); if (!/^(data:image\/|https?:\/
     q.timer = setTimeout(run, 700);
   }
   async function loadList() {
-    try { const j = await (await fetch('/api/ad-mock')).json(); if (j.error) throw new Error(j.error); H.list = j.list || []; H.err = ''; }
-    catch { H.err = '목록을 읽지 못했어요 (서버를 다시 시작하면 생겨요)'; }
-    drawSide();
+    if(H.loading)return;
+    H.loading=true;paintHomeList();
+    try { const r=await fetch('/api/ad-mock?overview=1');const j=await r.json();if(!r.ok||j.error)throw new Error(j.error);H.list=j.list||[];H.err=''; }
+    catch {H.err='캠페인 목록을 읽지 못했어요.';}
+    finally {H.loading=false;paintHomeList();}
     return !H.err;
   }
   function restoreList() {
-    if (H.ready) return H.ready;
-    H.ready = loadList().then(async ok => {
-      if (!ok) { H.ready = null; return; }
-      const last = localStorage.getItem('mockCur');
-      const unchanged = () => !H.cur && localStorage.getItem('mockCur') === last;
-      if (last && unchanged() && H.list.some(m => m.id === last)) await openDoc(last, null, unchanged);
-    });
+    if(!H.ready) H.ready=loadList().then(ok=>{if(!ok)H.ready=null;});
     return H.ready;
   }
-  async function openDoc(id, groupId = null, canApply = () => true) {
-    let d = H.cache.get(id);
-    if (!d) {
-      try { const j = await (await fetch('/api/ad-mock?id=' + encodeURIComponent(id))).json(); if (j.error) throw new Error(j.error); d = j.doc; H.cache.set(id, d); }
-      catch (e) { return toast('불러오지 못했어요: ' + e.message, 'err'); }
-    }
-    if (!canApply()) return;
-    H.cur = d; M.group = groupId; M.edit = null; M.sel = new Set(); M.tab = d.type === 'pl' ? 'ads' : 'bs';
-    localStorage.setItem('mockCur', id);
-    draw();
+  async function getDoc(id, fresh = false) {
+    if(!fresh && H.cache.has(id))return H.cache.get(id);
+    const r=await fetch('/api/ad-mock?id='+encodeURIComponent(id));const j=await r.json();
+    if(!r.ok||!j.doc)throw new Error(j.error||'캠페인을 읽지 못했어요.');
+    H.cache.set(id,j.doc);return j.doc;
+  }
+  async function openDoc(id, groupId = null) {
+    const nav=++H.nav;let d;
+    try{d=await getDoc(id);}catch(e){if(nav===H.nav)toast(e.message,'err');return false;}
+    if(nav!==H.nav)return false;
+    H.cur=d; M.group=groupId; M.edit=null; M.sel=new Set(); M.tab=d.type==='pl'?'ads':'bs';
+    draw(); window.scrollTo(0,0);return true;
   }
 
   // ---------------------------------------------------------------- 검사
@@ -263,6 +282,7 @@ function safeUrl(u) { u = String(u || '').trim(); if (!/^(data:image\/|https?:\/
     else if (f.exact ? w !== f.w || h !== f.h : w < f.w || h < f.h) issue('err', `${w}×${h}px (${f.exact ? '필수' : '최소'} ${f.w}×${f.h}px)`);
     else if ((f.maxW && w > f.maxW) || (f.maxH && h > f.maxH)) issue('err', `${w}×${h}px (최대 ${f.maxW}×${f.maxH}px)`);
     else if (f.ratio && Math.abs(w / h / (f.w / f.h) - 1) > .025) issue('warn', `${w}×${h}px (${f.w}:${f.h} 비율과 달라 일부가 잘려 보여요)`);
+    if (f.maxBytes && Number(im.bytes)>f.maxBytes) issue('warn', '원본이 네이버 광고 등록용 10MB를 넘어요');
     if (im.mime && f.types && !f.types.includes(im.mime)) issue('err', `파일 형식 확인 (${f.types.map(t => t.split('/')[1].toUpperCase()).join(' / ')})`);
   }
   function hsbB(hex) { const m = /^#?([0-9a-f]{6})$/i.exec(hex || ''); if (!m) return 0; const n = parseInt(m[1], 16); return (Math.max(n >> 16, (n >> 8) & 255, n & 255) / 255) * 100; }
@@ -277,6 +297,12 @@ function safeUrl(u) { u = String(u || '').trim(); if (!/^(data:image\/|https?:\/
           out.push(...noInfo(S.checkText(obj[f.key], { ...f, max, label: prefix + f.label }, ctx)));
         }
         if (f.t === 'img') checkImage(obj[f.key], f, prefix + f.label, out);
+        if (f.t === 'date' && !obj[f.key]) out.push({level:'warn',msg:'출시일을 입력해 주세요'});
+        if (f.t === 'url') {
+          const u=String(obj[f.key]||'').trim();
+          if(!u) out.push({level:'warn',msg:f.label+': 주소를 입력해 주세요'});
+          else if(!/^(?:https?:\/\/[^\s/]+|tel:[^\s]+|market:\/\/[^\s/]+)[^\s]*$/i.test(u)) out.push({level:'err',msg:f.label+': URL 형식을 확인해 주세요'});
+        }
         if (f.t === 'color' && hsbB(obj[f.key]) > 90) out.push({ level: 'err', msg: `브랜드컬러 밝기 ${Math.round(hsbB(obj[f.key])*10)/10}% (90% 이하)` });
         if (f.t === 'list') {
           const arr = obj[f.key] || [];
@@ -301,7 +327,7 @@ function safeUrl(u) { u = String(u || '').trim(); if (!/^(data:image\/|https?:\/
     return out;
   }
   function groupIssues(g) {
-    if (D().type === 'bs') return checkBS(g);
+    if (D().type !== 'pl') return checkBS(g);
     const ads=g.ads.filter(a=>a.on);
     return [...(ads.length ? ads.flatMap(a=>checkAd(a,g)) : [{level:'warn',msg:'미리볼 켜진 소재가 없어요'}]), ...g.ext.filter(x=>x.on).flatMap(x=>checkExt(x,g))];
   }
@@ -504,6 +530,24 @@ function safeUrl(u) { u = String(u || '').trim(); if (!/^(data:image\/|https?:\/
 .nvm .bs-auto-still{position:absolute;right:4%;top:23%;width:48%;overflow:hidden;border-radius:12px}
 .nvm .bs-auto-still .bs-still{border-radius:0}
 .nvm .bs-auto-label{text-align:center;padding:5px;font-size:12px}
+.nvm .np-ad{padding:15px 16px 18px;background:#fff;margin:0 0 10px}
+.nvm .np-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:3px 0 19px;font-size:16px}
+.nvm .np-head span{color:#737373;font-size:13px;white-space:nowrap}
+.nvm .np-head i{font-style:normal;font-size:11px;border:1px solid #dfe1e5;border-radius:30px;padding:1px 5px;color:#67696d}
+.nvm .np-main{display:grid;grid-template-columns:min(33.3%,114px) minmax(0,1fr);gap:13px;align-items:start;position:relative}
+.nvm .np-image,.nvm .np-poster{aspect-ratio:1;background-color:#eceeef;background-position:center;background-size:cover;border-radius:12px;overflow:hidden;font-size:12px}
+.nvm .np-text{min-width:0;padding-top:3px;line-height:1.4}
+.nvm .np-text>*{overflow-wrap:anywhere}
+.nvm .np-sub{color:#e75a54;font-size:13px;font-weight:600}
+.nvm .np-title{font-size:17px;font-weight:750;color:#151515;margin:4px 0 5px}
+.nvm .np-desc{color:#4d5053;font-size:14px}
+.nvm .np-links{display:flex;overflow:hidden;border:1px solid #dddfe3;border-radius:8px;margin-top:15px}
+.nvm .np-links>span{flex:1;min-width:0;padding:9px 3px;text-align:center;color:#286ea4;font-weight:650;font-size:13px;overflow-wrap:anywhere}
+.nvm .np-links>span+span{border-left:1px solid #e9eaec}
+.nvm .np-play{position:absolute;left:min(16%,43px);top:36px;border-radius:50%;height:28px;width:28px;display:grid;place-items:center;color:white;background:#18181bbf;font-size:13px}
+.nvm .np-expanded{position:relative;margin-bottom:8px}
+.nvm .np-expanded>span{position:absolute;bottom:7px;right:7px;background:#202123da;color:#fff;border-radius:4px;font-size:10px;padding:3px 5px}
+.nvm .np-poster{aspect-ratio:16/9}.nvm .np-poster.is-wide{aspect-ratio:21/9}
 `;
   const st = document.createElement('style');
   st.id = 'mockCss';
@@ -684,8 +728,27 @@ function safeUrl(u) { u = String(u || '').trim(); if (!/^(data:image\/|https?:\/
     if (!listingIcons[label]) label = '상세';
     return `<span class="mo-ic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">${listingIcons[label]}</svg>${label}</span>`;
   }
+  function npBlock(v, view) {
+    const triple=v.npMode===NP_MODES[1], video=v.npMode===NP_MODES[2];
+    const im=triple?[v.mainImg,v.mainImg2,v.mainImg3][view.slide||0]:v.mainImg;
+    const release=/^\d{4}-\d{2}-\d{2}$/.test(v.release||'')?v.release.slice(0,7).replace('-','.')+' 출시':'';
+    const intro=NP_LABELS.includes(v.intro)?v.intro:NP_LABELS[0];
+    const desc=`<div class="np-text"><div class="np-sub">${ph(v.sub,'서브타이틀')}</div><div class="np-title">${ph(v.title,'타이틀')}</div><div class="np-desc">${ph(v.desc1,'설명 1줄')}<br>${ph(v.desc2,'설명 2줄')}</div></div>`;
+    const cards=video&&view.thumb
+      ? `<div class="np-expanded">${thumb(v.poster||v.mainImg,'np-poster'+(v.videoRatio==='21:9'?' is-wide':''),'영상 대표 이미지')}<span>동영상 정지 화면</span></div>${desc}`
+      : `<div class="np-main">${thumb(im,'np-image','228×228')}${desc}${video?'<span class="np-play" aria-hidden="true">&#9654;</span>':''}</div>`;
+    const first=NP_FIRST_LINK.includes(v.firstLink)?v.firstLink:NP_FIRST_LINK[0];
+    return `<section class="np-ad" aria-label="신제품검색광고"><div class="np-head"><b>${e2(intro)}</b><span>${e2(release)} <i>광고</i></span></div>${cards}<div class="np-links"><span>${e2(first)}</span><span>${ph(v.secondLink,'서브링크 2')}</span>${v.thirdLink?`<span>${e2(v.thirdLink)}</span>`:''}</div></section>`;
+  }
+  function npControls(g) {
+    const v=g.v, view=bsView(g);
+    if(v.npMode===NP_MODES[1])return `<div class="mk-tools" role="group" aria-label="전환 이미지 미리보기">${[0,1,2].map(i=>`<button class="btn sm" type="button" data-bs-nav="slide" data-index="${i}" aria-pressed="${(view.slide||0)===i}">이미지 ${i+1}</button>`).join('')}</div>`;
+    if(v.npMode===NP_MODES[2])return `<button class="btn sm" type="button" data-bs-nav="thumb" data-index="${view.thumb?0:1}">${view.thumb?'기본 화면 보기':'영상 펼친 화면 보기'}</button>`;
+    return '';
+  }
   function bsBlock(tplKey, saved, view = {}) {
     const tpl = TPL[tplKey], dev = tpl.dev, v = bsValues(tplKey, saved);
+    if (tplKey === 'np_mobile') return npBlock(v,view);
     if (tplKey === 'pc_light') {
       return `<div class="bs">${bsHome(v)}<div class="bs-main"><div class="th bs-mi"${bg(v.mainImg)}>${v.mainImg?.src ? '' : '472×472'}${v.imgText ? `<div class="it ${v.imgTextColor === '검정' ? 'k' : 'w'}">${e2(v.imgText)}</div>` : ''}</div>
         <div class="bs-r"><div class="bs-t">${ph(v.title, '타이틀 (18자)')}</div><div class="bs-d">${ph(v.desc1, '설명 1줄 (23자)')}<br>${ph(v.desc2, '설명 2줄 (23자)')}</div>
@@ -704,6 +767,7 @@ function safeUrl(u) { u = String(u || '').trim(); if (!/^(data:image\/|https?:\/
     return `<div class="bs">${bsHome(v)}${main}<div class="bs-prem${color ? ' colored' : ''}"${color ? ` style="--bs-bc:${color};--bs-ink:${ink}"` : ''}>${sub}</div>${legal(v)}</div>`;
   }
   function thumbToggle(g) {
+    if(g.tpl==='np_mobile')return npControls(g);
     const v = g.v;
     const items = v.subType === '2구 섬네일' ? v.sub2 : v.subType === '5구 섬네일' ? v.sub5 : v.subType === '3구 섬네일' ? v.thumbs3 : null;
     if (!items?.length || !(v.subType === '3구 섬네일' ? items.every(x => x.imgAlt?.src) : items.some(x => x.imgAlt?.src))) return '';
@@ -851,46 +915,102 @@ function safeUrl(u) { u = String(u || '').trim(); if (!/^(data:image\/|https?:\/
 
   // ---------------------------------------------------------------- 화면 틀
   function mount() {
-    const v = document.createElement('div');
-    v.id = 'mockView';
-    v.className = 'hidden';
-    v.innerHTML = `<div class="ai-wrap"><aside class="side" id="mSide"></aside><main class="ai-main" style="max-width:1400px"><div id="mBody"></div></main></div><div class="ctx hidden" id="mCtx"></div>`;
+    const v=document.createElement('div'); v.id='mockView';v.className='hidden';
+    v.innerHTML='<div class="ai-wrap"><main class="ai-main" style="max-width:1400px"><p class="mk-home-error" id="mkSaveStatus" role="status" hidden></p><div id="mBody"></div></main></div>';
     $('#main').after(v);
-    document.addEventListener('click', (e) => { if (!e.target.closest('#mCtx')) $('#mCtx')?.classList.add('hidden'); });
   }
-  function menu(e, items) {
-    e?.stopPropagation?.(); // 이 클릭이 문서 전체 클릭(메뉴 닫기)으로 번지지 않게
-    const box = $('#mCtx');
-    box.innerHTML = items.map(([k, label, cls]) => `<button data-a="${k}" class="${cls || ''}">${e2(label)}</button>`).join('');
-    box.classList.remove('hidden');
-    box.style.left = Math.min(e.clientX, innerWidth - 230) + 'px';
-    box.style.top = Math.min(e.clientY, innerHeight - box.offsetHeight - 10) + 'px';
-    return new Promise((res) => $$('button', box).forEach((b) => (b.onclick = (ev) => { ev.stopPropagation(); box.classList.add('hidden'); res(b.dataset.a); })));
+  function goHome() {
+    H.nav++; H.cur = null; M.group = null; M.edit = null; M.sel = new Set();
+    draw(); window.scrollTo(0, 0);
+    if(!saveQueue.size)void loadList();
   }
-  function drawSide() {
-    const side = $('#mSide');
-    if (!side) return;
-    const cur = D();
-    const fmtD = (t) => { const d = new Date(t); return new Date().toDateString() === d.toDateString() ? d.toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' }) : `${d.getMonth() + 1}.${d.getDate()}`; };
-    const list = H.list.map((m) => (cur && m.id === cur.id ? { ...m, name: cur.name, type: cur.type, groups: cur.groups.length } : m));
-    if (cur && !list.some((m) => m.id === cur.id)) list.unshift({ id: cur.id, name: cur.name, type: cur.type, groups: cur.groups.length, updatedAt: cur.updatedAt });
-    side.innerHTML = `<button class="btn pri newbtn" id="mNew">+ 새 캠페인</button>
-      ${H.err ? `<div style="font-size:11px;color:#b45309;padding:4px 6px;line-height:1.5">${e2(H.err)}</div>` : ''}
-      ${list.sort((a, b) => b.updatedAt - a.updatedAt).map((m) => `<div class="sit ${cur?.id === m.id ? 'on' : ''}" data-mid="${e2(m.id)}" title="${e2(m.name)} (우클릭: 이름 변경·삭제)"><div class="sn"><span class="mk-type ${m.type}">${m.type === 'bs' ? '브검' : 'PL'}</span><span>${e2(m.name)}</span></div><div class="sm">${CH[m.type] || ''} · 광고그룹 ${m.groups || 0} · ${fmtD(m.updatedAt)}</div></div>`).join('') || '<div class="muted" style="padding:6px 10px;font-size:12px">만든 캠페인이 여기 쌓여요</div>'}`;
-    $('#mNew').onclick = () => { H.cur = null; M.group = null; M.edit = null; localStorage.removeItem('mockCur'); draw(); $('#mkTitle')?.focus(); };
-    $$('.sit', side).forEach((el) => {
-      el.onclick = () => openDoc(el.dataset.mid);
-      el.oncontextmenu = async (e) => { e.preventDefault(); const a = await menu(e, [['rename', '이름 변경'], ['del', '삭제', 'danger']]); if (a) campAction(a, el.dataset.mid); };
+  const homeLink = '<button class="btn sm" type="button" data-mock-home>광고 목업 홈</button>';
+  const mockType = type => CH[type] || '파워링크';
+  function paintHomeList() {
+    const box = $('#mkHomeList');
+    if (!box) return;
+    const field = $('#mkHomeSearch');
+    const q = field.value.trim().toLocaleLowerCase('ko');
+    const contains = value => String(value ?? '').toLocaleLowerCase('ko').includes(q);
+    const count = $('#mkHomeCount');
+    count.textContent = `${H.list.length}개 캠페인 / 광고그룹 ${H.list.reduce((n,c)=>n+(c.groups||0),0)}개`;
+    const entries = H.list.map(c => ({c, rows:!q || contains(c.name) || contains(mockType(c.type)) ? c.groupRows || [] : (c.groupRows || []).filter(g => contains(g.name) || contains(g.keyword))})).filter(({c,rows})=>!q || rows.length || contains(c.name) || contains(mockType(c.type)));
+    box.innerHTML = `${H.err ? `<p class="mk-home-error" role="status">${e2(H.err)} <button class="btn sm" data-mock-retry>다시 읽기</button></p>` : ''}${entries.length ? entries.map(({c,rows})=>`<section class="card mk-home-card" data-home-c="${e2(c.id)}"><div class="mk-home-c-head"><span class="mk-type ${e2(c.type)} lg">${e2(mockType(c.type))}</span><h3>${e2(c.name)}</h3><span class="muted">광고그룹 ${c.groups||0}개</span><span class="cp-sp"></span><button class="btn sm" data-home-c-open aria-label="${e2(c.name)} 캠페인 관리">캠페인 관리</button><button class="btn sm pri" data-home-add aria-label="${e2(c.name)} 그룹 추가">+ 그룹 추가</button></div>
+    ${rows.length?`<div class="tbl-wrap"><table class="mk-tbl"><thead><tr><th>광고그룹</th><th>미리보기 키워드</th><th>상태</th><th class="mk-ra">관리</th></tr></thead><tbody>${rows.map(g=>`<tr data-home-g="${e2(g.id)}"><td><button class="mk-home-group-name" data-home-open>${e2(g.name)}</button></td><td>${e2(g.keyword || '-')}</td><td class="muted">${g.on?'ON':'OFF'}</td><td class="mk-ra"><button class="btn sm" data-home-open aria-label="${e2(g.name)} 열기">열기</button><button class="btn sm mk-home-del" data-home-del aria-label="${e2(g.name)} 삭제">삭제</button></td></tr>`).join('')}</tbody></table></div>`:`<p class="muted mk-home-empty">${c.groups ? '광고그룹 목록을 읽을 수 없어요. 캠페인 관리에서 확인해 주세요.' : '아직 광고그룹이 없어요.'}</p>`}</section>`).join('') : `<p class="muted mk-home-empty">${H.loading?'캠페인 목록을 읽는 중이에요.':q?'일치하는 캠페인이나 광고그룹이 없어요.':'저장된 캠페인이 없어요. 아래에서 새 캠페인을 만들어 보세요.'}</p>`}`;
+    $('[data-mock-retry]',box)?.addEventListener('click',loadList);
+    $$('[data-home-c]',box).forEach(section=>{
+      const id=section.dataset.homeC;
+      $('[data-home-c-open]',section).onclick=()=>openDoc(id);
+      $('[data-home-add]',section).onclick=()=>homeGroupAction('add',id);
+      $$('[data-home-g]',section).forEach(tr=>{
+        $$('[data-home-open]',tr).forEach(btn=>btn.onclick=()=>openDoc(id,tr.dataset.homeG));
+        $('[data-home-del]',tr).onclick=()=>homeGroupAction('delete',id,tr.dataset.homeG);
+      });
     });
+    $$('button',box).forEach(b=>{if(H.busy)b.disabled=true;});
+  }
+  async function homeGroupAction(action, id, groupId) {
+    if (H.busy) return;
+    H.busy = true;
+    paintHomeList();
+    try {
+      // Flush the editor draft before reading the latest document. A failed draft stays in memory.
+      const queued = saveQueue.get(id);
+      if (queued && !await save(true, H.cache.get(id))) return;
+      const d = await getDoc(id, true);
+      const groups = d.groups;
+      let next, message;
+      if (action === 'add') {
+        let n = groups.length + 1;
+        while (groups.some(g => g.name === `광고그룹 ${n}`)) n++;
+        const name = await uiPrompt(`'${d.name}'에 추가할 광고그룹 이름`, {value: `광고그룹 ${n}`, max: 60, ok: '그룹 추가'});
+        if (!name?.trim()) return;
+        const g = newGroup(d.type, name.trim().slice(0, 60));
+        next = [...groups, g];
+        message = `'${g.name}' 광고그룹을 만들었어요.`;
+      } else {
+        const g = groups.find(g => g.id === groupId);
+        if (!g) throw new Error('광고그룹을 찾지 못했어요.');
+        if (!await uiConfirm(`'${d.name}' 캠페인의 '${g.name}' 광고그룹을 삭제할까요? 이 그룹의 소재와 이미지 연결이 지워져요.`, {ok: '광고그룹 삭제', danger: true})) return;
+        next = groups.filter(x => x.id !== groupId);
+        message = `'${g.name}' 광고그룹을 삭제했어요.`;
+      }
+      const doc = {...d, groups: next, updatedAt: Math.max(Date.now(), (Number(d.updatedAt) || 0) + 1)};
+      const {meta} = await api({doc, expectedUpdatedAt: d.updatedAt ?? null});
+      H.cache.set(id, doc);
+      H.list = [meta, ...H.list.filter(m => m.id !== id)];
+      setMockSaveError('');
+      toast(message, 'ok');
+    } catch (e) {
+      toast(e.message, 'err');
+      await loadList();
+    } finally {
+      H.busy = false;
+      paintHomeList();
+    }
+  }
+  function drawHome(body) {
+    body.innerHTML=`<div class="sec mk-home"><header class="mk-home-top"><div><h2>광고 목업 홈</h2><p class="muted">캠페인과 광고그룹을 한곳에서 보고 바로 관리해요.</p></div><a class="btn sm pri" href="#" id="mkNewCamp">+ 새 캠페인</a></header>
+      <div class="mk-home-filter"><label><span>캠페인 또는 광고그룹 검색</span><input type="search" class="inp" id="mkHomeSearch" placeholder="이름 또는 미리보기 키워드" value="${e2(H.query || '')}"></label><span class="muted" id="mkHomeCount"></span></div>
+      <div class="mk-home-list" id="mkHomeList"></div>
+      <section class="mk-home-new" id="mkNewCampBox"><h3>새 캠페인 만들기</h3>${window.WorkTitle.field('mkTitle')}<div class="mk-start"><button class="mk-big" data-new="pl"><b>파워링크 캠페인</b><span>기본 소재와 확장 소재를 PC 또는 모바일에서 확인해요.</span></button><button class="mk-big" data-new="bs"><b>브랜드검색 캠페인</b><span>PC와 모바일의 라이트형, 프리미엄형을 확인해요.</span></button><button class="mk-big" data-new="np"><b>신제품검색광고 캠페인</b><span>신제품 소개와 신규 출시 소재를 모바일에서 확인해요.</span></button></div></section></div>`;
+    $('#mkHomeSearch').oninput=e=>{H.query=e.target.value;paintHomeList();};
+    $('#mkNewCamp').onclick=e=>{e.preventDefault();$('#mkNewCampBox').scrollIntoView({block:'start'});$('#mkTitle').focus({preventScroll:true});};
+    $$('[data-new]',body).forEach(b=>b.onclick=async()=>{
+      if(H.busy)return;
+      H.busy=true; $$('[data-new]',body).forEach(btn=>btn.disabled=true);
+      try {await createCampaign(b.dataset.new,$('#mkTitle').value);}
+      finally {H.busy=false; $$('[data-new]',body).forEach(btn=>btn.disabled=false);paintHomeList();}
+    });
+    paintHomeList();
   }
   async function createCampaign(type, title) {
     const d = newCampaign(type, window.WorkTitle.resolve(title));
-    H.cur = d; M.group = d.groups[0].id; M.tab = type === 'pl' ? 'ads' : 'bs'; M.edit = null;
-    await save(true, d);
-    draw();
+    if(!await save(true,d))return;
+    await openDoc(d.id,d.groups[0].id);
   }
   async function campAction(a, id) {
-    if (D()?.id !== id) await openDoc(id);
+    if (D()?.id !== id && !await openDoc(id)) return;
     const d = D();
     if (!d) return;
     if (a === 'rename') { const v = await uiPrompt('캠페인 이름', { value: d.name, max: 60 }); if (v) { d.name = v; save(); draw(); } }
@@ -900,7 +1020,7 @@ function safeUrl(u) { u = String(u || '').trim(); if (!/^(data:image\/|https?:\/
       if (q) { clearTimeout(q.timer); q.timer = null; await q.pending; saveQueue.delete(d.id); }
       try { await api({ delete: d.id }); } catch (err) { toast('캠페인을 삭제하지 못했어요: ' + err.message, 'err'); return; }
       H.list = H.list.filter((m) => m.id !== d.id); H.cache.delete(d.id); H.cur = null; M.group = null;
-      draw();
+      goHome();
     }
     if (a === 'dup') {
       const c = JSON.parse(JSON.stringify(d)); c.id = uid('m'); c.name = d.name + ' 복사본'; c.createdAt = Date.now();
@@ -911,36 +1031,23 @@ function safeUrl(u) { u = String(u || '').trim(); if (!/^(data:image\/|https?:\/
 
   // ---------------------------------------------------------------- 그리기
   function draw() {
-    drawSide();
-    const body = $('#mBody');
-    if (!body) return;
-    const d = D();
-    if (!d) {
-      body.innerHTML = `<div class="sec"><h2>광고 목업 <span class="muted" style="font-size:13px;font-weight:500">네이버 광고주센터처럼 캠페인 › 광고그룹 › 소재를 만들고, 검색 결과 모양으로 미리 봐요</span></h2>
-${window.WorkTitle.field('mkTitle')}
-        <div class="mk-start"><button class="mk-big" data-new="pl"><b>파워링크 캠페인</b><span>제목·설명 소재, 확장 소재(추가제목·홍보문구·서브링크·이미지), 지금 노출 중인 경쟁 광고 사이에서 보기</span></button>
-        <button class="mk-big" data-new="bs"><b>브랜드검색 캠페인</b><span>PC·모바일 라이트형과 프리미엄형 · 이미지/동영상(정지 화면), 이미지 규격 검사</span></button></div>
-        <div class="muted" style="margin-top:12px">AI 카피 생성기의 카피를 [목업]으로 바로 넣을 수도 있어요. 모양은 실제 네이버 화면을 재서 맞춘 근사치예요.</div></div>`;
-      $$('[data-new]', body).forEach((b) => (b.onclick = () => {
-        $$('[data-new]', body).forEach(btn => { btn.disabled = true; });
-        createCampaign(b.dataset.new, $('#mkTitle').value);
-      }));
-      return;
-    }
-    if (!G()) return drawCampaign(body, d);
-    drawGroup(body, d, G());
+    const body=$('#mBody');if(!body)return;
+    const d=D();if(!d)return drawHome(body);
+    if(!G())return drawCampaign(body,d);
+    drawGroup(body,d,G());
   }
   function drawCampaign(body, d) {
-    body.innerHTML = `<div class="mk-crumb"><b>캠페인</b></div>
+    body.innerHTML = `<div class="mk-crumb">${homeLink} <b>캠페인</b></div>
       <div class="mk-head"><span class="mk-type ${d.type} lg">${CH[d.type]}</span><input class="mk-name" id="mkCName" value="${e2(d.name)}" maxlength="60"><label class="mk-tg"><input type="checkbox" id="mkCOn" ${d.on ? 'checked' : ''}><span>${d.on ? 'ON' : 'OFF'}</span></label><span class="cp-sp"></span><button class="btn sm" data-c="dup">캠페인 복제</button><button class="btn sm" data-c="del">삭제</button></div>
       <div class="card"><h3>광고그룹 <button class="btn sm pri" id="mkAddG">+ 새 광고그룹</button></h3>
-      <div class="tbl-wrap"><table class="mk-tbl"><thead><tr><th>ON</th><th>광고그룹</th><th>미리보기 키워드</th><th>${d.type === 'pl' ? '소재' : '템플릿'}</th><th>${d.type === 'pl' ? '확장 소재' : '서브 콘텐츠'}</th><th>${d.type === 'pl' ? '로컬 입력 검사' : '검수 예상'}</th><th></th></tr></thead><tbody>
+      <div class="tbl-wrap"><table class="mk-tbl"><thead><tr><th>ON</th><th>광고그룹</th><th>미리보기 키워드</th><th>${d.type === 'pl' ? '소재' : '템플릿'}</th><th>${d.type === 'pl' ? '확장 소재' : d.type === 'np' ? '소재 유형' : '서브 콘텐츠'}</th><th>${d.type === 'bs' ? '검수 예상' : '로컬 입력 검사'}</th><th></th></tr></thead><tbody>
       ${d.groups.map((g) => `<tr data-g="${g.id}"><td><input type="checkbox" data-gon ${g.on ? 'checked' : ''}></td><td><a href="#" class="mk-a" data-open>${e2(g.name)}</a></td><td>${e2(g.keyword || '-')}</td>
         <td>${d.type === 'pl' ? `${g.ads.length}개${g.ads.some((a) => a.type === 'resp') ? ' (반응형 포함)' : ''}` : e2(TPL[g.tpl].name)}</td>
-        <td>${d.type === 'pl' ? (g.ext.length ? [...new Set(g.ext.map((x) => (EXT[x.kind]?.name || x.kind)))].map(e2).join(', ') : '-') : e2(g.v.subType || '-')}</td>
-        <td>${(d.type === 'pl' ? localBadge : badge)(groupIssues(g))}</td><td class="mk-ra"><button class="btn sm" data-open>열기</button><button class="btn sm" data-gdup>복제</button><button class="btn sm" data-gdel>삭제</button></td></tr>`).join('')}
+        <td>${d.type === 'pl' ? (g.ext.length ? [...new Set(g.ext.map((x) => (EXT[x.kind]?.name || x.kind)))].map(e2).join(', ') : '-') : e2((d.type === 'np' ? g.v.npMode : g.v.subType) || '-')}</td>
+        <td>${(d.type === 'bs' ? badge : localBadge)(groupIssues(g))}</td><td class="mk-ra"><button class="btn sm" data-open>열기</button><button class="btn sm" data-gdup>복제</button><button class="btn sm" data-gdel>삭제</button></td></tr>`).join('')}
       </tbody></table></div></div>`;
-    $('#mkCName').onchange = (e) => { d.name = e.target.value.trim() || d.name; d.custom = true; save(); drawSide(); };
+    $('[data-mock-home]',body).onclick=goHome;
+    $('#mkCName').onchange = (e) => { d.name = e.target.value.trim() || d.name; d.custom = true; save(); };
     $('#mkCOn').onchange = (e) => { d.on = e.target.checked; save(); draw(); };
     $$('[data-c]', body).forEach((b) => (b.onclick = () => campAction(b.dataset.c, d.id)));
     $('#mkAddG').onclick = () => { const g = newGroup(d.type, `광고그룹 ${d.groups.length + 1}`); d.groups.push(g); save(); M.group = g.id; M.tab = d.type === 'pl' ? 'ads' : 'bs'; M.edit = null; M.sel = new Set(); draw(); };
@@ -976,12 +1083,13 @@ ${window.WorkTitle.field('mkTitle')}
   function drawGroup(body, d, g) {
     const tabs = d.type === 'pl' ? [['ads', `소재 ${g.ads.length}`], ['ext', `확장 소재 ${g.ext.length}`], ['pv', '미리보기']] : [['bs', '소재'], ['pv', '미리보기']];
     if (!tabs.some(([k]) => k === M.tab)) M.tab = tabs[0][0];
-    body.innerHTML = `<div class="mk-crumb"><a href="#" id="mkBack">${e2(d.name)}</a> › <b>${e2(g.name)}</b></div>
+    body.innerHTML = `<div class="mk-crumb">${homeLink} <a href="#" id="mkBack">${e2(d.name)}</a> › <b>${e2(g.name)}</b></div>
       <div class="mk-head"><span class="mk-type ${d.type} lg">${CH[d.type]}</span><input class="mk-name" id="mkGName" value="${e2(g.name)}" maxlength="60"><label class="mk-tg"><input type="checkbox" id="mkGOn" ${g.on ? 'checked' : ''}><span>${g.on ? 'ON' : 'OFF'}</span></label>
-        <label class="mk-kw">미리보기 키워드 <input class="hsel" id="mkKw" value="${e2(g.keyword)}" placeholder="예: 운전자보험" maxlength="40"></label><span class="cp-sp"></span>${(d.type === 'pl' ? localBadge : badge)(groupIssues(g))}</div>
+        <label class="mk-kw">미리보기 키워드 <input class="hsel" id="mkKw" value="${e2(g.keyword)}" placeholder="예: 운전자보험" maxlength="40"></label><span class="cp-sp"></span>${(d.type === 'bs' ? badge : localBadge)(groupIssues(g))}</div>
        ${d.type === 'pl' ? channelForm(g) : ''}
       <div class="seg mk-tabs">${tabs.map(([k, t]) => `<button data-tab="${k}" class="${M.tab === k ? 'on' : ''}">${t}</button>`).join('')}</div>
       <div id="mkTab"></div>`;
+    $('[data-mock-home]',body).onclick=goHome;
     $('#mkBack').onclick = (e) => { e.preventDefault(); M.group = null; draw(); };
     $('#mkGName').onchange = (e) => { g.name = e.target.value.trim() || g.name; save(); };
     $('#mkGOn').onchange = (e) => { g.on = e.target.checked; save(); draw(); };
@@ -999,7 +1107,7 @@ ${window.WorkTitle.field('mkTitle')}
     if (M.tab === 'bs') return drawBS(box, g);
     return drawPreview(box, g);
   }
-  function refreshHeadBadge() { const g = G(); const b = $('.mk-head .mk-v'); if (b && g) b.outerHTML = (D()?.type==='pl' ? localBadge : badge)(groupIssues(g)); }
+  function refreshHeadBadge() { const g = G(); const b = $('.mk-head .mk-v'); if (b && g) b.outerHTML = (D()?.type==='bs' ? badge : localBadge)(groupIssues(g)); }
 
   // ---------------------------------------------------------------- 파워링크 소재
   async function commitPL(g, listKey, item) {
@@ -1101,7 +1209,11 @@ ${window.WorkTitle.field('mkTitle')}
   function drawBS(box, g) {
     g.v = bsValues(g.tpl, g.v);
     const tpl = TPL[g.tpl];
-    box.innerHTML = `<div class="mk-tools"><label>템플릿 <select class="hsel" id="mkTpl">${['pc','mo'].map(dev => `<optgroup label="${dev === 'pc' ? 'PC' : '모바일'}">${Object.entries(TPL).filter(([,t]) => t.dev === dev).map(([k,t]) => `<option value="${k}" ${g.tpl === k ? 'selected' : ''}>${e2(t.name)}${t.video ? ' (정지 화면)' : ''}</option>`).join('')}</optgroup>`).join('')}</select></label>
+    if(g.tpl==='np_mobile') {
+      box.innerHTML = `<div class="mk-tools"><a href="https://ads.naver.com/help/faq/1315" target="_blank" rel="noopener noreferrer">네이버 공식 소재 가이드</a><span class="muted">모바일 전용 / 목업은 실제 등록이나 검수 결과가 아니에요.</span></div><div class="mk-edit"><div class="mk-form card" id="mkBSForm">${formHTML(tpl.fields,g.v,'',g.v)}</div><div class="mk-live"><div class="mk-live-h">미리보기 <span class="muted">모바일</span></div><div id="mkLive"></div><div id="mkLiveIss"></div></div></div>`;
+      bindForm($('#mkBSForm'),g);liveBS(g);return;
+    }
+    box.innerHTML = `<div class="mk-tools"><label>템플릿 <select class="hsel" id="mkTpl">${['pc','mo'].map(dev => `<optgroup label="${dev === 'pc' ? 'PC' : '모바일'}">${Object.entries(TPL).filter(([k,t]) => k !== 'np_mobile' && t.dev === dev).map(([k,t]) => `<option value="${k}" ${g.tpl === k ? 'selected' : ''}>${e2(t.name)}${t.video ? ' (정지 화면)' : ''}</option>`).join('')}</optgroup>`).join('')}</select></label>
       <span class="muted">네이버 가이드 ${tpl.src.map(n => `<a href="https://ads.naver.com/adguide/${n}" target="_blank" rel="noopener noreferrer">${n}</a>`).join(' · ')}</span></div>
       <div class="muted mk-pv-note">템플릿을 바꿔도 이전 문구와 이미지는 이 광고그룹에 남아요. 홈링크·브랜드소식·법적고지는 공통이에요.${tpl.video ? ' 동영상 재생 없이 배너·스틸이미지로 미리 봐요.' : ''}</div>
       <div class="mk-edit"><div class="mk-form card" id="mkBSForm">${formHTML(tpl.fields, g.v, '', g.v)}</div>
@@ -1126,6 +1238,7 @@ ${window.WorkTitle.field('mkTitle')}
       if (f.t === 'sec') return `<div class="mk-sec">${e2(f.label)}</div>`;
       const note = f.note ? `<div class="muted mk-note">${e2(f.note)}</div>` : '';
       if (f.t === 'text') { const max = lc?.maxBy?.[lc.count] ?? f.max; return `<label class="mk-f"><span>${e2(f.label)}</span><input class="inp" data-p="${p}" data-max="${max}" data-min="${f.min ?? 1}" value="${e2(obj[f.key] || '')}" maxlength="${max + 20}">${cnt(obj[f.key] || '', max, f.min)}</label>${note}`; }
+      if (f.t === 'date' || f.t === 'url') return `<label class="mk-f"><span>${e2(f.label)}</span><input class="inp" type="${f.t}" data-p="${p}" value="${e2(obj[f.key]||'')}" ${f.t==='url'?'maxlength="2048"':''}></label>${note}`;
       if (f.t === 'area') return `<label class="mk-f col"><span>${e2(f.label)}</span><textarea class="inp" rows="3" data-p="${p}">${e2(obj[f.key] || '')}</textarea></label>${note}`;
       if (f.t === 'sel') return `<label class="mk-f"><span>${e2(f.label)}</span><select class="hsel" data-p="${p}" data-re="1">${f.options.map((o) => `<option ${o === obj[f.key] ? 'selected' : ''}>${e2(o)}</option>`).join('')}</select></label>${note}`;
       if (f.t === 'color') return `<label class="mk-f"><span>${e2(f.label)}</span><input type="color" data-p="${p}" value="${e2(obj[f.key] || '#0c43b7')}"><span class="muted">${e2(obj[f.key] || '')}</span></label>${note}`;
@@ -1153,7 +1266,7 @@ ${window.WorkTitle.field('mkTitle')}
         const before = getP(g.v, inp.dataset.p);
         setP(g.v, inp.dataset.p, inp.value);
         save();
-        if (inp.dataset.re || (inp.dataset.p === 'imgText' && !!before !== !!inp.value)) {
+        if (inp.dataset.re || (['imgText','thirdLink'].includes(inp.dataset.p) && !!before !== !!inp.value)) {
           const sy = scrollY, p = inp.dataset.p, start = inp.selectionStart, end = inp.selectionEnd;
           drawTab();
           const next = $$('[data-p]', $('#mkBSForm')).find(x => x.dataset.p === p);
@@ -1196,9 +1309,9 @@ ${window.WorkTitle.field('mkTitle')}
     root.querySelectorAll('[data-dev]').forEach(b => b.onclick = () => { M.device = b.dataset.dev; drawTab(); });
   }
   function drawPreview(box, g) {
-    const d = D(), kw = g.keyword, isPL = d.type === 'pl';
+    const d = D(), kw = g.keyword, isPL = d.type === 'pl', isNP = d.type === 'np';
     const dev = isPL ? M.device : TPL[g.tpl].dev, mobile = dev === 'mo', cap = plLimit(dev);
-    const showComp = isPL ? (mobile ? M.showCompMo : M.showComp) : (mobile ? M.belowMo : M.below);
+    const showComp = !isNP && (isPL ? (mobile ? M.showCompMo : M.showComp) : (mobile ? M.belowMo : M.below));
     const allAds = isPL ? g.ads.filter(a => a.on) : [], clean = isPL && M.cleanPreview;
     const ads = clean ? allAds.filter(a => verdict(checkAd(a,g))[0] === 'ok') : allAds;
     const ext = clean ? g.ext.filter(x => x.on && verdict(checkExt(x, g))[0] === 'ok') : g.ext;
@@ -1219,14 +1332,14 @@ ${window.WorkTitle.field('mkTitle')}
       ${isPL ? deviceBtns(dev) : `<span class="muted">${e2(TPL[g.tpl].name)}</span>${thumbToggle(g)}`}
       ${isPL && ads.length > 1 ? `<label>소재 <select class="hsel" id="mkAdSel">${ads.map((a, i) => `<option value="${e2(a.id)}" ${a === ad ? 'selected' : ''}>${i + 1} · ${e2((a.titles[0] || '').slice(0, 16))}</option>`).join('')}</select></label>` : ''}
       ${isPL ? `<label>내 광고 위치 <select class="hsel" id="mkRank" ${rankMax < 2 ? 'disabled' : ''}>${Array.from({ length: rankMax }, (_, i) => `<option ${i + 1 === rank ? 'selected' : ''}>${i + 1}</option>`).join('')}</select></label>` : ''}
-      <label class="cp-chk"><input type="checkbox" id="${isPL ? 'mkShowComp' : 'mkBelow'}" ${showComp ? 'checked' : ''}> ${isPL ? '경쟁 광고 함께' : '아래에 경쟁 파워링크'}${mobile ? ' (PC 자료)' : ''}</label>
+      ${isNP ? '' : `<label class="cp-chk"><input type="checkbox" id="${isPL ? 'mkShowComp' : 'mkBelow'}" ${showComp ? 'checked' : ''}> ${isPL ? '경쟁 광고 함께' : '아래에 경쟁 파워링크'}${mobile ? ' (PC 자료)' : ''}</label>`}
       ${isPL ? `<label class="cp-chk"><input type="checkbox" id="mkMark" ${M.mark ? 'checked' : ''}> 내 광고 표시</label><label class="cp-chk"><input type="checkbox" id="mkBaseOnly" ${M.baseOnly ? 'checked' : ''}> 기본 소재만</label>${mobile ? `<label class="cp-chk"><input type="checkbox" id="mkMoInline" ${M.mobileInline ? 'checked' : ''}> 사이트·URL 한 줄</label>` : ''}
         <button class="btn sm" id="mkCombo" ${ad ? '' : 'disabled'} title="등록한 반응형 문구·확장 소재의 다른 예시를 봐요">다른 조합</button>` : ''}
-      <button class="btn sm" id="mkReComp" ${kw && showComp ? '' : 'disabled'}>경쟁 광고 다시 읽기</button>
+      ${isNP ? '' : `<button class="btn sm" id="mkReComp" ${kw && showComp ? '' : 'disabled'}>경쟁 광고 다시 읽기</button>`}
       ${isPL ? `<label class="cp-chk"><input type="checkbox" id="mkClean" ${clean ? 'checked' : ''}> 검수 필요 소재 제외</label>` : ''}
       <span class="cp-sp"></span><button class="btn sm" id="mkPng" ${clean && !ad ? 'disabled' : ''}>PNG 저장</button><button class="btn sm" id="mkHtml" ${clean && !ad ? 'disabled' : ''}>HTML 저장</button>
       </div>
-      <div class="muted mk-pv-note">${!kw ? '미리보기 키워드를 넣으면 PC 검색 결과의 경쟁 문구를 불러올 수 있어요. ' : showComp && M.compBusy ? '경쟁 광고를 읽는 중… ' : showComp && comp.length ? `‘${e2(kw)}’ 경쟁 문구 ${comp.length}개 (PC 검색 결과 · 이미지 제외). ` : ''}${mobile && showComp ? '모바일 경쟁 순위가 아니라 PC 문구를 모바일 틀에 배치한 예시예요. ' : ''}통합검색 노출 예시예요. ${isPL ? '실제 확장 소재는 기기·순위·광고 성과에 따라 달라요.' : TPL[g.tpl].video ? '동영상 재생 없이 배너와 스틸이미지를 보여줘요.' : '이미지·탭 전환이 있는 경우 현재 선택한 화면을 저장해요.'}</div>
+      <div class="muted mk-pv-note">${!kw && !isNP ? '미리보기 키워드를 넣으면 PC 검색 결과의 경쟁 문구를 불러올 수 있어요. ' : showComp && M.compBusy ? '경쟁 광고를 읽는 중… ' : showComp && comp.length ? `‘${e2(kw)}’ 경쟁 문구 ${comp.length}개 (PC 검색 결과 · 이미지 제외). ` : ''}${mobile && showComp ? '모바일 경쟁 순위가 아니라 PC 문구를 모바일 틀에 배치한 예시예요. ' : ''}통합검색 노출 예시예요. ${isPL ? '실제 확장 소재는 기기·순위·광고 성과에 따라 달라요.' : TPL[g.tpl].video ? '동영상 재생 없이 배너와 스틸이미지를 보여줘요.' : '이미지·탭 전환이 있는 경우 현재 선택한 화면을 저장해요.'}</div>
       ${clean ? `<p class="muted" role="status">검수 필요 ${skipped}개 제외 · 원본 소재 그대로. ${ad ? '네이버 심사 결과는 아니에요.' : '남은 내 소재가 없어 저장할 수 없어요.'}</p>` : ''}
       <div class="mk-stage"><div class="${previewClass(dev, isPL ? null : g)}" id="mkFrame">${inner}</div></div>`;
     const name = `목업_${d.name}_${g.name}_${mobile ? '모바일' : 'PC'}`;
@@ -1239,7 +1352,7 @@ ${window.WorkTitle.field('mkTitle')}
       finally { btn.disabled = false; }
     };
     $('#mkHtml').onclick = async e => { const btn = e.currentTarget; btn.disabled = true; try { await toHtml($('#mkFrame'), name); } catch (err) { toast('HTML로 저장하지 못했어요: ' + err.message, 'err'); } finally { btn.disabled = false; } };
-    $('#mkReComp').onclick = () => loadComp(kw, true);
+    if (!isNP) $('#mkReComp').onclick = () => loadComp(kw, true);
     if (isPL) {
       bindPLDevices(box);
       $('#mkMark').onchange = e => { M.mark = e.target.checked; drawTab(); };
@@ -1250,7 +1363,7 @@ ${window.WorkTitle.field('mkTitle')}
       $('#mkCombo').onclick = () => { M.combo++; drawTab(); };
       $('#mkAdSel') && ($('#mkAdSel').onchange = e => { M.adId = e.target.value; drawTab(); });
     } else {
-      $('#mkBelow').onchange = e => { M[mobile ? 'belowMo' : 'below'] = e.target.checked; drawTab(); };
+      if (!isNP) $('#mkBelow').onchange = e => { M[mobile ? 'belowMo' : 'below'] = e.target.checked; drawTab(); };
       bindBSNav(box, g, drawTab);
     }
   }
@@ -1341,7 +1454,7 @@ ${window.WorkTitle.field('mkTitle')}
     const name = H.cur.name;
     H.cur = null; M.group = null; M.sel = new Set(); localStorage.removeItem('mockCur');
     draw(); scrollTo(0, 0);
-    return `'${name}' 캠페인은 저장된 채로 닫고 초기화했어요 (왼쪽 캠페인 목록에 있어요)`;
+    return `'${name}' 캠페인은 저장된 채로 닫았어요. 광고 목업 홈에서 다시 열 수 있어요.`;
   };
   function showMock(on) {
     if (on) { $('#aiView')?.classList.add('hidden'); window.__hideDup?.(); window.__hideBulk?.(); window.__hideCopy?.(); }

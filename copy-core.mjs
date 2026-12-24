@@ -212,7 +212,7 @@ export const cleanVerifyItems = (arr) => (Array.isArray(arr) ? arr : []).filter(
 
 // ---------------------------------------------------------------- 파일 저장소 (탭 · 캠페인)
 // GET ?id= → { doc } · GET → { list } · POST { doc } 저장 · POST { doc, metaOnly } 이름·고정만 · POST { delete: id }
-export function createStore(dir, metaOf) {
+export function createStore(dir, metaOf, overviewOf) {
   const INDEX = path.join(dir, 'index.json');
   const okId = (id) => typeof id === 'string' && /^[\w-]{1,60}$/.test(id);
   const readIndex = () => { try { return JSON.parse(fs.readFileSync(INDEX, 'utf8')).list || []; } catch { return []; } };
@@ -223,7 +223,16 @@ export function createStore(dir, metaOf) {
     async handle(req, u, readBody) {
       if (req.method === 'GET') {
         const id = u.searchParams.get('id');
-        if (!id) return [200, { list: readIndex(), dir }];
+        if (!id) {
+          const list=readIndex();
+          // Old index entries do not yet have group summaries. Read only on the explicit overview route.
+          const overview=overviewOf && u.searchParams.get('overview')==='1';
+          return [200,{list:overview?list.map(m=>{
+            if(Array.isArray(m.groupRows)||!okId(m.id))return m;
+            try {return {...m,...overviewOf(JSON.parse(fs.readFileSync(path.join(dir,m.id+'.json'),'utf8')))};}
+            catch {return m;}
+          }):list,dir}];
+        }
         if (!okId(id)) return [400, { error: '잘못된 id' }];
         try { return [200, { doc: JSON.parse(fs.readFileSync(path.join(dir, id + '.json'), 'utf8')) }]; }
         catch { return [404, { error: '파일을 찾지 못했어요' }]; }
@@ -240,6 +249,12 @@ export function createStore(dir, metaOf) {
       const d = b.doc;
       if (!d || !okId(d.id)) return [400, { error: 'doc(id)가 필요해요' }];
       const f = path.join(dir, d.id + '.json');
+      if (overviewOf && Object.hasOwn(b, 'expectedUpdatedAt')) {
+        let saved;
+        try { saved=JSON.parse(fs.readFileSync(f,'utf8')); }
+        catch { return [404,{error:'캠페인을 다시 읽지 못했어요.'}]; }
+        if ((saved.updatedAt ?? null) !== b.expectedUpdatedAt) return [409,{error:'다른 화면에서 캠페인이 바뀌었어요. 목록을 새로 읽은 뒤 다시 시도해 주세요.'}];
+      }
       let full = d;
       if (b.metaOnly) {
         try { full = { ...JSON.parse(fs.readFileSync(f, 'utf8')), name: d.name, custom: !!d.custom, pinned: !!d.pinned }; }
@@ -254,5 +269,8 @@ export function createStore(dir, metaOf) {
   };
 }
 export const copyMeta = (d) => ({ format: String(d.form?.format || ''), count: Array.isArray(d.items) ? d.items.length : 0, picked: Array.isArray(d.items) ? d.items.filter((x) => x && x.status === 'pick').length : 0 });
-export const mockMeta = (d) => ({ type: d.type === 'bs' ? 'bs' : 'pl', groups: Array.isArray(d.groups) ? d.groups.length : 0 });
+export function mockMeta(d) {
+  const groups=Array.isArray(d.groups)?d.groups:[];
+  return {type:['bs','np'].includes(d.type)?d.type:'pl',groups:groups.length,groupRows:groups.filter(g=>g&&typeof g.id==='string'&&/^[\w-]{1,60}$/.test(g.id)).map(g=>({id:g.id,name:String(g.name||'광고그룹').slice(0,60),keyword:String(g.keyword||'').slice(0,40),on:!!g.on}))};
+}
 export { len, joinText };

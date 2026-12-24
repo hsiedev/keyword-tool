@@ -274,7 +274,7 @@
   // 각 화면의 내역 목록(AI 생성기·대량 분석)을 사이드바 안으로
   function adopt() {
     const slot = document.getElementById('asSlot');
-    ['aiSide', 'bSide', 'cSide', 'mSide', 'ktSide'].forEach((id) => { const el = document.getElementById(id); if (el && el.parentElement !== slot) slot.appendChild(el); });
+    ['aiSide', 'bSide', 'cSide', 'ktSide'].forEach((id) => { const el = document.getElementById(id); if (el && el.parentElement !== slot) slot.appendChild(el); });
   }
 
   // 키워드 분석: 최근 검색
@@ -300,9 +300,9 @@
     side.querySelectorAll('[data-view]').forEach((b) => b.classList.toggle('on', b.dataset.view === v));
     document.getElementById('topTitle').textContent = isG() ? 'Google 키워드 분석' : NAME[v];
     const show = (id, on) => document.getElementById(id)?.classList.toggle('hidden', !on);
-    show('aiSide', v === 'ai'); show('bSide', v === 'bulk'); show('cSide', v === 'copy'); show('mSide', v === 'mock'); show('ktSide', v === 'kt'); show('asRecent', v === 'analyze'); show('asNone', v === 'dup');
-    document.getElementById('asLabel').textContent = v === 'analyze' ? '최근 검색' : v === 'mock' ? '캠페인' : '내역';
-    document.getElementById('asLabel').classList.toggle('hidden', v === 'plt' || v === 'bid' || v === 'ledger'); // 이 화면에는 사이드 내역이 없음
+    show('aiSide', v === 'ai'); show('bSide', v === 'bulk'); show('cSide', v === 'copy'); show('ktSide', v === 'kt'); show('asRecent', v === 'analyze'); show('asNone', v === 'dup');
+    document.getElementById('asLabel').textContent = v === 'analyze' ? '최근 검색' : '내역';
+    document.getElementById('asLabel').classList.toggle('hidden', ['plt', 'bid', 'ledger', 'mock'].includes(v)); // 이 화면에는 사이드 내역이 없음
     // 설정 › 화면 › 숨길 버튼 → 사이드바에도 적용
     const hide = new Set((window.SETTINGS?.ui?.hideButtons) || []);
     side.querySelectorAll('[data-view]').forEach((b) => { const k = b.dataset.view; b.style.display = k !== 'analyze' && hide.has(k) && k !== v ? 'none' : ''; });

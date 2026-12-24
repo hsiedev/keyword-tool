@@ -36,7 +36,7 @@ start.bat → server.mjs (127.0.0.1:8787)
 | 운영 원장 (2026-12-11) | `public/ledger.js` (`#ledgerView`), `ledger.mjs`, `/api/ledger/*` | 검색광고 API 조회(`bid-raw.mjs` 공용 조회 함수) 또는 광고다운로드 파일로 파워링크 캠페인·광고그룹·키워드 스냅샷을 만들고 키워드 ID별 원장에 반영한다. 그룹 기기 범위 지정, 검색·상태 필터·엑셀 받기·TSV 복사(`=`·`+`·`@`로 시작하는 값은 `'`를 붙임), 스냅샷 기록을 보여 준다. 기존 키워드 목록은 읽기만 한다. |
 | Google 모드 | `public/google.js`, `google-core.mjs`, `/api/google/*` | Google·YouTube 자동완성, 비공식 Google Trends, 키워드 플래너·트렌드 CSV 가져오기. Google Ads API 연동이 아니고, 비공식 조회 실패 시 가져온 데이터를 활용한다. |
 | AI 광고 카피 | `public/copy.js`, `copy-core.mjs`, `/api/copy/*`, `/api/copy-projects` | 경쟁 파워링크 문구를 참고해 카피 생성·다시 쓰기·재검증을 실행한다. 글자 수 등은 공용 `public/copy-spec.js`가 실제 계산한다. 프로젝트를 저장하고 목업으로 보낼 수 있다. |
-| 광고 목업 | `public/admock.js`, `copy-core.mjs`, `/api/ad-mock` | 광고 유형별 템플릿·확장소재를 조합해 PC·모바일 예시를 미리 보고 현재 화면을 PNG/HTML로 저장한다. 광고 집행 기능은 아니다. |
+| 광고 목업 | `public/admock.js`, `copy-core.mjs`, `/api/ad-mock` | 광고 유형별 템플릿과 확장소재를 조합해 PC/모바일 예시를 PNG/HTML로 저장한다. 신제품검색광고는 모바일 이미지 1/3장 및 동영상 정지 화면을 지원한다. 목업 홈의 `?overview=1`은 기존 캠페인의 그룹 요약만 읽고 소재와 이미지는 편집 시 로드한다. 광고 집행 기능은 아니다. |
 | 화면·설정·검증 | `layout.js`, `settings.js`, `settings-defaults.mjs`, `/api/settings`, `/api/config`, `/api/test` | 모드·상단 작업 헤더·최근 검색·테마, UI/산식 규칙, API 키 입력·연결 테스트, 서버 갱신 감지. 공통 컴포넌트는 `dialogs.js`, `filters.js`, `review.js`, `tablecols.js`, `focus.js`, `sectionorder.js`, `toggles.js`. 엑셀 공용 구현은 `xlsx-lite.js`. |
 
 ### AI 대화형 브리프 · 페르소나 발굴 계약
