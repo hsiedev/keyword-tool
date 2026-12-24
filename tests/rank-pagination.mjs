@@ -53,13 +53,16 @@ try {
   fs.writeFileSync(path.join(folder,'tracker.json'),JSON.stringify({id,name:'fixture',urls:urlList,devices:['mo'],items:[{key:'fixture',kw:'fixture',on:true}],last:{'fixture|mo':{r:7,at:now-60000,total:15,n:1,state:'show'}},interval:5,on:true,checks:1,rounds:0}));
   let answer={rank:null,total:15,listed:18,coverage:'partial',reason:'fixture page ended'};
   const tr=createTracker({root,rankOnce:async()=>answer,limiter:()=>({pauseUntil:0}),hasAd:()=>false});
+  const report=async()=>{let text;const route='/api/pl/track/report?id='+id+'&format=txt';await tr.handle({method:'GET'},{writeHead:s=>assert.equal(s,200),end:x=>{text=x;}},new URL('http://localhost'+route),()=>({}),()=>assert.fail('report failed'));return text;};
   const request=async(route='/api/pl/track')=>tr.handle({method:'GET'},{},new URL('http://localhost'+route),()=>({}),(_res,status,body)=>{assert.equal(status,200);return body;});
   await tr._tick();
   let view=await request();const firstRow=view.trackers[0].rows[0];
   assert.equal(view.trackers[0].checks,1); assert.equal(firstRow.r,7); assert.equal(firstRow.partial.checked,15);assert.equal(firstRow.partial.listed,18);
   assert.equal(view.events.some(e=>e.type==='gone'),false);assert.equal(fs.readdirSync(folder).filter(f=>f.endsWith('.jsonl')).length,0);
+  assert.match(await report(),/fixture\t[^\t]*\t미확인\r?\n/);
   answer=(await go(...across(99,76))).result;
   tr._T.get(id).nextAt=0;await tr._tick();view=await request();
+  assert.match(await report(),/fixture\t[^\t]*\t76위\(더보기\)\r?\n/);
   assert.equal(view.trackers[0].rows[0].r,76);assert.equal(view.trackers[0].rows[0].partial,null);assert.equal(view.trackers[0].checks,2);
 } finally {fs.rmSync(root,{recursive:true,force:true});}
 console.log('순위 추적: 6페이지 76위 발견과 7페이지 끝까지 확인, 미완료/미노출 구분, 기록·알림 보존 통과');

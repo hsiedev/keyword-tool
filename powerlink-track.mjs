@@ -36,7 +36,7 @@ const dayOf = (t) => { const d = new Date(t); return `${d.getFullYear()}${pad(d.
 export const trackKey = (kw) => String(kw || '').replace(/\s+/g, '').toUpperCase();
 const hm = (s) => { const m = /^(\d{1,2}):(\d{2})$/.exec(String(s || '').trim()); if (!m) return null; const v = +m[1] * 60 + +m[2]; return +m[2] < 60 && v >= 0 && v <= 1440 ? v : null; };
 const fmtMin = (m) => (m < 60 ? `${m}분` : m % 60 ? `${Math.floor(m / 60)}시간 ${m % 60}분` : `${m / 60}시간`);
-const rankText = (r, dev) => (r == null ? '미노출' : r > MAXN[dev] ? `더보기 ${r}위` : `${r}위`);
+const rankText = (r, dev) => (r == null ? '미노출' : r > MAXN[dev] ? `${r}위(더보기)` : `${r}위`);
 const clock = (t) => { const d = new Date(t); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const won = v => {
@@ -867,7 +867,7 @@ export function createTracker({ root, rankOnce, limiter, adRequest, hasAd }) {
     if (r.failure) return '최근 조회 실패';
     if (r.ambiguous) return '매칭 미확인';
     if (r.blank) return '확인 불가';
-    if (r.partial || r.legacyMiss) return '확인 범위에서 못 찾음';
+    if (r.partial || r.legacyMiss) return '미확인';
     return r.at ? rankText(r.r, r.dev) : '아직';
   }
   function reportSheets(t, device, now) {

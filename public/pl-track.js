@@ -18,7 +18,7 @@
     return `${Math.floor(m / 60)}시간${m % 60 ? ' ' + (m % 60) + '분' : ''}`;
   };
   const fmtMin = (m) => (m < 60 ? `${m}분` : m % 60 ? `${Math.floor(m / 60)}시간 ${m % 60}분` : `${m / 60}시간`);
-  const rankText = (r, dev) => (r == null ? '미노출' : r > MAXN[dev] ? `더보기 ${r}위` : `${r}위`);
+  const rankText = (r, dev) => (r == null ? '미노출' : r > MAXN[dev] ? `${r}위(더보기)` : `${r}위`);
   const gapS = () => (S.guard?.gapMs || 1350) / 1000;
   const INTERVALS = [1, 3, 5, 10, 15, 30, 60];
   const deviceEnabled = (it, dev) => !it?.creativeExcluded?.[dev] && (typeof it?.deviceOn?.[dev] === 'boolean' ? it.deviceOn[dev] : it?.on !== false);
@@ -452,7 +452,7 @@
       : r.failure ? withLast('최근 조회 실패', r.failure.reason)
       : r.ambiguous ? withLast('매칭 미확인', r.ambiguous.reason)
       : r.blank ? withLast('확인 불가', '광고가 하나도 안 읽혀 순위로 기록하지 않았어요.')
-      : r.partial || r.legacyMiss ? withLast('확인 범위에서 못 찾음', how)
+      : r.partial || r.legacyMiss ? withLast('미확인', how)
       : r.at ? `<span class="plt-rk ${r.r == null || r.r > MAXN[r.dev] ? 'dim' : hit ? 'ok' : ''}"${r.creativeId?` title="확인한 소재 ID: ${e2(r.creativeId)}"`:''}>${rankText(r.r, r.dev)}</span>`
       : '<span class="muted">아직</span>';
     const at = r.failure?.at || r.ambiguous?.at || r.partial?.at || r.at;
