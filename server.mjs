@@ -42,11 +42,18 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 8787);
 const CONFIG_PATH = path.join(__dirname, 'config.json');
 const CACHE_PATH = path.join(__dirname, 'cache.json');
-// 파일을 끝까지 쓴 뒤 바꿔 끼움 (쓰는 도중 꺼져도 예전 파일이 그대로 남음)
+// 파일을 끝까지 쓴 뒤 바꿔 끼움 (쓰는 도중 꺼져도 예전 파일이 그대로 남음, 고유 임시 파일명으로 동시 요청 충돌 방지)
+let tmpSeq = 0;
 function writeAtomic(file, text) {
-  const tmp = `${file}.${process.pid}-${Date.now()}.tmp`;
-  fs.writeFileSync(tmp, text);
-  try { fs.renameSync(tmp, file); } catch { try { fs.rmSync(tmp, { force: true }); } catch {} fs.writeFileSync(file, text); }
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.${process.pid}-${Date.now()}-${++tmpSeq}.tmp`;
+  try {
+    fs.writeFileSync(tmp, text);
+    fs.renameSync(tmp, file);
+  } catch (e) {
+    try { fs.rmSync(tmp, { force: true }); } catch {}
+    throw e;
+  }
 }
 // 서버 기록: data\server.log (켜진 시각 · 예상 못 한 오류). 2MB가 넘으면 server.log.1로 넘김
 const LOG_PATH = path.join(__dirname, 'data', 'server.log');
@@ -121,9 +128,7 @@ function urlBookOp(b) {
   } else if (op === 'use') {
     find(b.id).usedAt = Date.now();
   } else fail(400, '알 수 없는 요청이에요');
-  fs.mkdirSync(path.dirname(URLBOOK_PATH), { recursive: true });
-  fs.writeFileSync(URLBOOK_PATH + '.tmp', JSON.stringify({ updatedAt: new Date().toISOString(), items }));
-  fs.renameSync(URLBOOK_PATH + '.tmp', URLBOOK_PATH);
+  writeAtomic(URLBOOK_PATH, JSON.stringify({ updatedAt: new Date().toISOString(), items }));
   return { items, ...extra };
 }
 const BULK_DIR = path.join(__dirname, 'data', 'bulk-history'); // 대량 분석 내역 (탭 하나 = 파일 하나)
@@ -899,6 +904,25 @@ const GEMINI_DEFAULT = 'gemini-3.8-flash';
 
 // 선택한 모델이 바쁘거나(503) 한도 초과(429)면 아래 순서로 자동 대체
 const GEMINI_FALLBACKS = ['gemini-3.5-flash-lite', 'gemini-3-flash-preview', 'gemini-2.5-flash', 'gemini-3.1-flash-lite', 'gemini-2.5-flash-lite'];
+// 화면·서버 공용 AI 모델 목록 메타데이터 (/api/settings-boot.js · /api/config 로 전달)
+const MODEL_META = {
+  gemini: {
+    defaults: [GEMINI_DEFAULT, 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-3-flash-preview', 'gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-3.1-pro-preview', 'gemini-2.5-pro'],
+    notes: { [GEMINI_DEFAULT]: '기본 · 추천', 'gemini-3.5-flash-lite': '빠름 · 저렴', 'gemini-3.1-flash-lite': '빠름 · 저렴', 'gemini-2.5-flash': '이전 세대' },
+  },
+  agy: {
+    defaults: ['gemini-3.8-flash-low', 'gemini-3.8-flash-medium', 'gemini-3.8-flash-high', ''],
+    notes: { '': 'CLI 기본 모델 · 느림 (50개 약 3분)', 'gemini-3.8-flash-low': '빠름 · 추천 (50개 약 20초)', 'gemini-3.8-flash-medium': '보통 (50개 약 1분 30초)', 'gemini-3.8-flash-high': '꼼꼼 · 느림' },
+  },
+  claude: {
+    defaults: ['', 'sonnet', 'opus', 'haiku'],
+    notes: { '': '기본 (계정 설정)', sonnet: '추천', opus: '고성능 · 한도가 빨리 참', haiku: '빠름' },
+  },
+  codex: {
+    defaults: ['', 'gpt-6.1-terra:low', 'gpt-6-luna:low', 'gpt-6.1-sol', 'gpt-6-astra'],
+    notes: { '': '기본 (지금 gpt-6.1-sol · 50개 약 30초)', 'gpt-6.1-terra:low': '빠름 · 글쓰기에 강함 (약 27초)', 'gpt-6-luna:low': '가장 가벼움 (약 26초)', 'gpt-6.1-sol': '꼼꼼 · 추천', 'gpt-6-astra': '최고 성능 · 느림 · 한도가 빨리 참' },
+  },
+};
 
 // 재시도 정책
 // - 기본(자동 전환): 바쁘면(503) 같은 모델로 2초·4초 뒤 재시도 후 다른 모델로 넘어감
@@ -1471,8 +1495,7 @@ function embLoad() {
 function embSave() {
   if (!embDirty) return; embDirty = false;
   const v = {}; for (const [t, f] of EMB) v[t] = Buffer.from(f.buffer, f.byteOffset, f.byteLength).toString('base64');
-  const tmp = EMB_PATH + '.tmp';
-  fs.writeFileSync(tmp, JSON.stringify({ model: EMB_MODEL, dim: EMB_DIM, v })); fs.renameSync(tmp, EMB_PATH);
+  writeAtomic(EMB_PATH, JSON.stringify({ model: EMB_MODEL, dim: EMB_DIM, v }));
 }
 async function embedAll(texts, maxNew = 190) {
   embLoad();
@@ -1749,8 +1772,16 @@ async function volumes(keywords, signal) {
 // ---------------------------------------------------------------- HTTP 서버
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon' };
 
+const SEC_HEADERS = {
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'DENY',
+  'Referrer-Policy': 'no-referrer',
+};
+const CSP_HTML = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; font-src 'self' https://cdn.jsdelivr.net data:; img-src 'self' data: blob: https: http:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'";
+const safeJsJson = (v) => JSON.stringify(v).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
+
 function send(res, status, obj) {
-  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...SEC_HEADERS });
   res.end(JSON.stringify(obj));
 }
 const MAX_BODY = 25 * 1024 * 1024; // 25MB (기존 키워드 목록·대량 분석 내역도 넉넉히)
@@ -1777,7 +1808,8 @@ function guard(req, u) {
   if (host && !LOCAL_RE.test(host)) return '허용되지 않은 주소로 들어온 요청이에요';
   if (u.pathname.startsWith('/api/') && req.method !== 'GET' && req.method !== 'HEAD') {
     const origin = String(req.headers.origin || '');
-    if (origin && origin !== 'null') {
+    if (origin) {
+      if (origin === 'null') return '다른 사이트에서 온 요청이라 막았어요';
       let oh = '', op = ''; try { const o = new URL(origin); oh = o.host; op = o.protocol; } catch {}
       if (!/^https?:$/.test(op) || !LOCAL_RE.test(oh)) return '다른 사이트에서 온 요청이라 막았어요';
     }
@@ -1787,7 +1819,7 @@ function guard(req, u) {
 }
 
 // ---------------------------------------------------------------- 버전: 서버 코드가 바뀌었는지 (다시 시작 필요 여부)
-const SERVER_FILES = ['server.mjs', 'powerlink-rank.mjs', 'powerlink-search-guard.mjs', 'powerlink-track.mjs', 'powerlink-track-raw.mjs', 'track-bid-csv.mjs', 'public/bid-rules.js', 'public/pl-creative-rules.js', 'rank-xlsx.mjs', 'track-report.mjs', 'search-trend.mjs', 'search-trend-query.mjs', 'source-catalog.mjs', 'local-backup.mjs', 'ad-guard.mjs', 'public/kw-key.js', 'public/naver-export.js', 'bid-tracking.mjs', 'bid-diagnosis.mjs', 'bid-raw.mjs', 'bid-review.mjs', 'ledger.mjs', 'public/bid-track-rules.js', 'ai-cli.mjs', 'github-sync.mjs', 'sections.mjs', 'settings-defaults.mjs', 'copy-core.mjs', 'mock-images.mjs', 'public/copy-spec.js', 'google-core.mjs', 'powerlink-core.mjs', 'powerlink-compare.mjs', 'public/pl-columns.js', 'public/work-title.js', 'ai-persona.mjs', 'ai-data.mjs', 'public/ai-brief.js'];
+const SERVER_FILES = ['server.mjs', 'powerlink-rank.mjs', 'powerlink-search-guard.mjs', 'powerlink-track.mjs', 'powerlink-track-raw.mjs', 'track-bid-csv.mjs', 'public/bid-rules.js', 'public/pl-creative-rules.js', 'rank-xlsx.mjs', 'track-report.mjs', 'search-trend.mjs', 'search-trend-query.mjs', 'source-catalog.mjs', 'local-backup.mjs', 'ad-guard.mjs', 'public/kw-key.js', 'public/naver-export.js', 'bid-tracking.mjs', 'bid-diagnosis.mjs', 'bid-raw.mjs', 'bid-review.mjs', 'ledger.mjs', 'public/bid-track-rules.js', 'ai-cli.mjs', 'github-sync.mjs', 'sections.mjs', 'settings-defaults.mjs', 'copy-core.mjs', 'mock-images.mjs', 'public/copy-spec.js', 'google-core.mjs', 'public/pl-columns.js', 'public/work-title.js', 'ai-persona.mjs', 'ai-data.mjs', 'public/ai-brief.js'];
 const codeHash = () => {
   const h = crypto.createHash('sha1');
   for (const f of SERVER_FILES) { try { h.update(fs.readFileSync(path.join(__dirname, f))); } catch {} }
@@ -1867,6 +1899,7 @@ const server = http.createServer(async (req, res) => {
         hasCodex: PROVIDERS.codex.has(), codexModel: config.codexModel || '',
         cliPaths: { agy: cliPath('agy', config), claude: cliPath('claude', config), codex: cliPath('codex', config) },
         cliCustom: config.cliPaths || {},
+        modelMeta: MODEL_META,
       });
     }
     if (u.pathname === '/api/config' && req.method === 'POST') {
@@ -1905,22 +1938,25 @@ const server = http.createServer(async (req, res) => {
         return send(res, 200, GIT.status());
       }
     }
+    // 초기 설정 부트 스크립트 (동기 XHR 대신 일반 스크립트로 로드)
+    if (u.pathname === '/api/settings-boot.js' && req.method === 'GET') {
+      res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store', ...SEC_HEADERS });
+      return res.end(`window.SETTINGS=${safeJsJson(SETTINGS)};window.SETTINGS_DEFAULTS=${safeJsJson(DEFAULT_SETTINGS)};window.SETTINGS_FILE=${safeJsJson(SETTINGS_PATH)};window.MODEL_META=${safeJsJson(MODEL_META)};\n`);
+    }
     // 화면·규칙 설정: data\settings.json
     if (u.pathname === '/api/settings') {
       if (req.method === 'GET') return send(res, 200, { settings: SETTINGS, defaults: DEFAULT_SETTINGS, file: SETTINGS_PATH });
       if (req.method === 'POST') {
         const b = await readBody(req);
         SETTINGS = normalizeSettings(b.settings || {});
-        fs.mkdirSync(path.dirname(SETTINGS_PATH), { recursive: true });
-        fs.writeFileSync(SETTINGS_PATH + '.tmp', JSON.stringify(SETTINGS, null, 2));
-        fs.renameSync(SETTINGS_PATH + '.tmp', SETTINGS_PATH);
+        writeAtomic(SETTINGS_PATH, JSON.stringify(SETTINGS, null, 2));
         return send(res, 200, { ok: true, settings: SETTINGS });
       }
     }
     // 대량 분석 내역: data\bulk-history\<id>.json + index.json(목록)
     if (u.pathname === '/api/bulk-history') {
       const readIndex = () => { try { return JSON.parse(fs.readFileSync(BULK_INDEX, 'utf8')).list || []; } catch { return []; } };
-      const writeIndex = (list) => { fs.mkdirSync(BULK_DIR, { recursive: true }); fs.writeFileSync(BULK_INDEX + '.tmp', JSON.stringify({ list })); fs.renameSync(BULK_INDEX + '.tmp', BULK_INDEX); };
+      const writeIndex = (list) => writeAtomic(BULK_INDEX, JSON.stringify({ list }));
       const okId = (id) => typeof id === 'string' && /^[\w-]{1,60}$/.test(id);
       if (req.method === 'GET') {
         const id = u.searchParams.get('id');
@@ -1941,20 +1977,38 @@ const server = http.createServer(async (req, res) => {
         if (b.vcOnly) {
           const s0 = b.session || {};
           if (!okId(s0.id)) return send(res, 400, { error: '잘못된 id' });
-          try { const f = path.join(BULK_DIR, s0.id + '.json'); const full = JSON.parse(fs.readFileSync(f, 'utf8')); full.vc = s0.vc || full.vc; fs.writeFileSync(f + '.tmp', JSON.stringify(full)); fs.renameSync(f + '.tmp', f); } catch {}
-          return send(res, 200, { ok: true });
+          const f = path.join(BULK_DIR, s0.id + '.json');
+          try {
+            const full = JSON.parse(fs.readFileSync(f, 'utf8'));
+            full.vc = s0.vc || full.vc;
+            writeAtomic(f, JSON.stringify(full));
+            return send(res, 200, { ok: true });
+          } catch (e) {
+            if (e?.code === 'ENOENT') return send(res, 404, { error: '내역 파일을 찾지 못했어요' });
+            logErr('대량 분석 조건 저장 ' + s0.id, e);
+            return send(res, 500, { error: '재검증 조건을 저장하지 못했어요: ' + (e?.message || e) });
+          }
         }
         const s = b.session;
         if (!s || !okId(s.id) || !Array.isArray(s.rows)) return send(res, 400, { error: 'session(id, rows)이 필요해요' });
         const meta = { id: s.id, name: String(s.name || '대량 분석').slice(0, 60), custom: !!s.custom, pinned: !!s.pinned, createdAt: Number(s.createdAt) || Date.now(), updatedAt: Number(s.updatedAt) || Date.now(), count: s.rows.length, checked: s.rows.filter((r) => r && r.checks && r.checks.length).length };
         if (!b.metaOnly) {
-          fs.mkdirSync(BULK_DIR, { recursive: true });
-          const f = path.join(BULK_DIR, s.id + '.json');
-          fs.writeFileSync(f + '.tmp', JSON.stringify({ ...s, ...meta }));
-          fs.renameSync(f + '.tmp', f);
+          writeAtomic(path.join(BULK_DIR, s.id + '.json'), JSON.stringify({ ...s, ...meta }));
         } else if (!list.some((m) => m.id === s.id)) return send(res, 404, { error: '없는 내역' });
-        else { // 이름·고정만 바꿀 때: 파일 안의 값도 맞춰 둠
-          try { const f = path.join(BULK_DIR, s.id + '.json'); const full = JSON.parse(fs.readFileSync(f, 'utf8')); Object.assign(full, { name: meta.name, custom: meta.custom, pinned: meta.pinned }); fs.writeFileSync(f + '.tmp', JSON.stringify(full)); fs.renameSync(f + '.tmp', f); meta.count = full.rows.length; meta.checked = full.rows.filter((r) => r && r.checks && r.checks.length).length; meta.updatedAt = full.updatedAt || meta.updatedAt; } catch {}
+        else { // 이름·고정만 바꿀 때: 파일 안의 값도 맞춰 둠 (실패 시 index도 갱신하지 않음)
+          const f = path.join(BULK_DIR, s.id + '.json');
+          try {
+            const full = JSON.parse(fs.readFileSync(f, 'utf8'));
+            Object.assign(full, { name: meta.name, custom: meta.custom, pinned: meta.pinned });
+            writeAtomic(f, JSON.stringify(full));
+            meta.count = full.rows.length;
+            meta.checked = full.rows.filter((r) => r && r.checks && r.checks.length).length;
+            meta.updatedAt = full.updatedAt || meta.updatedAt;
+          } catch (e) {
+            if (e?.code === 'ENOENT') return send(res, 404, { error: '내역 파일을 찾지 못했어요' });
+            logErr('대량 분석 정보 저장 ' + s.id, e);
+            return send(res, 500, { error: '내역 정보를 저장하지 못했어요: ' + (e?.message || e) });
+          }
         }
         list = [meta, ...list.filter((m) => m.id !== s.id)];
         writeIndex(list);
@@ -2118,7 +2172,8 @@ const server = http.createServer(async (req, res) => {
     // 폴더나 없는 파일은 404 (폴더를 읽으려다 서버가 꺼지던 문제). 읽다가 실패해도 서버는 그대로
     let st = null; try { st = fs.statSync(fp); } catch {}
     if (!fp.startsWith(PUBLIC_DIR + path.sep) || !st?.isFile()) { res.writeHead(404); return res.end('Not found'); }
-    res.writeHead(200, { 'Content-Type': MIME[path.extname(fp)] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
+    const ext = path.extname(fp);
+    res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream', 'Cache-Control': 'no-cache', ...SEC_HEADERS, ...(ext === '.html' ? { 'Content-Security-Policy': CSP_HTML } : {}) });
     fs.createReadStream(fp).on('error', () => { try { res.destroy(); } catch {} }).pipe(res);
   } catch (e) {
     if (!e.status) logErr('요청 처리 ' + u.pathname, e);

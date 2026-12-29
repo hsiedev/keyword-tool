@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
-import { DEFAULT_SETTINGS, normalizeSettings } from './settings-defaults.mjs';
+import { ALL_VIEWS, DEFAULT_SETTINGS, HIDEABLE_BUTTONS, normalizeSettings } from './settings-defaults.mjs';
 
 export const BACKUP_ROUTE = '/api/local-backup';
 export const BACKUP_FORMAT = 'keyword-tool.local-backup';
@@ -49,7 +49,7 @@ function audit(value, secrets) {
   })(value, 0);
 }
 
-const UI_ENUM = { density: ['compact','normal','roomy'], startView: ['analyze','ai','dup','bulk'], numberStyle: ['short','full'] };
+const UI_ENUM = { density: ['compact','normal','roomy'], startView: ALL_VIEWS, numberStyle: ['short','full'] };
 // v1 백업에 남아 있는 폐지 설정은 검사만 하고 복원 대상에서는 제외한다.
 const BACKUP_SETTINGS_SHAPE = { ...DEFAULT_SETTINGS, rules: { ...DEFAULT_SETTINGS.rules, powerlink: { runs: 4, gapMs: 1200 } } };
 function settingsShape(value, shape = BACKUP_SETTINGS_SHAPE, at = 'settings') {
@@ -57,7 +57,7 @@ function settingsShape(value, shape = BACKUP_SETTINGS_SHAPE, at = 'settings') {
     exact(value, Object.keys(shape), at);
     for (const k of Object.keys(value)) settingsShape(value[k], shape[k], `${at}.${k}`);
   } else if (Array.isArray(shape)) {
-    if (at === 'settings.ui.hideButtons') check(arr(value, 4) && new Set(value).size === value.length && value.every(x => ['ai','dup','bulk','hist'].includes(x)), at);
+    if (at === 'settings.ui.hideButtons') check(arr(value, HIDEABLE_BUTTONS.length) && new Set(value).size === value.length && value.every(x => HIDEABLE_BUTTONS.includes(x)), at);
     else check(arr(value, shape.length) && value.length === shape.length && value.every(x => Number.isFinite(x) && x >= 0 && x <= 1e9), at);
   } else if (typeof shape === 'number') {
     check(Number.isFinite(value) && Math.abs(value) <= 1e9, at);

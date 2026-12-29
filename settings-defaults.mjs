@@ -1,15 +1,17 @@
 // 설정 기본값: 화면(ui)과 규칙(rules). 사용자가 바꾼 값은 data\settings.json에 저장되고 이 기본값 위에 덮어써져요.
+export const ALL_VIEWS = ['analyze', 'kt', 'ai', 'dup', 'bulk', 'plt', 'bid', 'terms', 'ledger', 'copy', 'mock'];
+export const HIDEABLE_BUTTONS = [...ALL_VIEWS.filter((v) => v !== 'analyze'), 'hist'];
 export const DEFAULT_SETTINGS = {
   ui: {
     brand: '키워드 분석기',
     accent: '#16a34a',
     zoom: 100, // 화면 배율(%)
     density: 'normal', // compact | normal | roomy
-    startView: 'analyze', // analyze | ai | dup | bulk
+    startView: 'analyze', // ALL_VIEWS 중 하나
     numberStyle: 'short', // short(12.5만) | full(125,000)
     relPage: 50, // 연관 키워드 표 한 페이지 행 수
     bulkPage: 100, // 대량 분석 표 한 페이지 행 수
-    hideButtons: [], // 숨길 상단 버튼: ai | dup | bulk | hist
+    hideButtons: [], // 숨길 메뉴·버튼: HIDEABLE_BUTTONS 중 선택
   },
   rules: {
     analysis: {
@@ -85,10 +87,11 @@ export function mergeSettings(def, val) {
   for (const k of Object.keys(def)) out[k] = mergeSettings(def[k], isObj(val) ? val[k] : undefined);
   return out;
 }
-// hideButtons처럼 길이가 정해지지 않은 배열은 따로 처리
+// hideButtons처럼 길이가 정해지지 않은 배열과 startView 허용값은 따로 처리
 export function normalizeSettings(val) {
   const s = mergeSettings(DEFAULT_SETTINGS, val || {});
+  if (!ALL_VIEWS.includes(s.ui.startView)) s.ui.startView = DEFAULT_SETTINGS.ui.startView;
   const hb = val?.ui?.hideButtons;
-  s.ui.hideButtons = Array.isArray(hb) ? hb.filter((x) => ['ai', 'dup', 'bulk', 'hist'].includes(x)) : [];
+  s.ui.hideButtons = Array.isArray(hb) ? [...new Set(hb.filter((x) => HIDEABLE_BUTTONS.includes(x)))] : [];
   return s;
 }
