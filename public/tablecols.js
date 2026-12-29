@@ -161,7 +161,7 @@
     else { const bar = document.createElement('div'); bar.className = 'fp-bar'; bar.append(b); w.before(bar); }
     w.__cwBtn = b;
   }
-  const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const esc = (s) => (window.Dom ? window.Dom.esc(s) : String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])));
   let ED = null;
   function openEditor(t) {
     if (ED) return;

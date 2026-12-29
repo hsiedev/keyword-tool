@@ -1,5 +1,3 @@
-// 그림 주소 안전하게: data:image · http(s) · 같은 사이트 경로만 허용
-function safeUrl(u) { u = String(u || '').trim(); if (!/^(data:image\/|https?:\/\/|\/(?!\/)|blob:)/i.test(u)) return ''; return u.replace(/["'<>\\()\s]/g, (c) => encodeURIComponent(c)); }
 // 광고 목업: 네이버 광고주센터처럼 캠페인 › 광고그룹 › 소재 · 확장 소재를 만들고, 네이버 검색 결과 모양으로 미리보기
 // - 파워링크: 단일형/반응형 소재, 확장 소재(추가제목·추가설명·홍보문구·서브링크·이미지형 서브링크·파워링크 이미지)
 // - 브랜드검색: PC·모바일 라이트형/프리미엄형 (동영상은 스틸이미지 미리보기)
@@ -7,6 +5,13 @@ function safeUrl(u) { u = String(u || '').trim(); if (!/^(data:image\/|https?:\/
 // - 저장: 캠페인 하나 = 파일 하나 (data\ad-mock\)
 // - 모양은 실제 네이버 화면을 재서 맞춘 근사치예요 (2026-12 PC/모바일 실검색 + 공식 제작가이드)
 (function () {
+  // 그림 주소 안전하게: 공용 Dom.safeImgUrl 사용 (전역 누수 방지)
+  const safeUrl = (u) => {
+    if (window.Dom?.safeImgUrl) return window.Dom.safeImgUrl(u);
+    u = String(u || '').trim();
+    if (!/^(data:image\/|https?:\/\/|\/(?!\/)|blob:)/i.test(u)) return '';
+    return u.replace(/["'<>\\()\s]/g, (c) => encodeURIComponent(c));
+  };
   const S = window.CopySpec, R = window.PLMockRegistration;
   if (!S || !R) return;
   const uid = (p) => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);

@@ -4,7 +4,7 @@
 // - uiPrompt(msg, { value, placeholder, max }): 한 줄 입력창. Promise<string|null>
 // - window.alert 는 toast 로 바꿔서 기존 코드도 그대로 동작
 (function () {
-  const esc2 = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const esc2 = (s) => (window.Dom ? window.Dom.esc(s) : String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])));
   const nl = (s) => esc2(s).replace(/\n/g, '<br>');
   let box = null;
   // 창 안 버튼에 포커스가 있으면 그 버튼 값, Tab은 창 안 버튼·입력칸 사이에서만 돌기

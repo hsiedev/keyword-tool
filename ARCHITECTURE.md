@@ -37,7 +37,7 @@ start.bat → server.mjs (127.0.0.1:8787)
 | Google 모드 | `public/google.js`, `google-core.mjs`, `/api/google/*` | Google·YouTube 자동완성, 비공식 Google Trends, 키워드 플래너·트렌드 CSV 가져오기. Google Ads API 연동이 아니고, 비공식 조회 실패 시 가져온 데이터를 활용한다. |
 | AI 광고 카피 | `public/copy.js`, `copy-core.mjs`, `/api/copy/*`, `/api/copy-projects` | 경쟁 파워링크 문구를 참고해 카피 생성·다시 쓰기·재검증을 실행한다. 글자 수 등은 공용 `public/copy-spec.js`가 실제 계산한다. 프로젝트를 저장하고 목업으로 보낼 수 있다. |
 | 광고 목업 | `public/admock.js`, `copy-core.mjs`, `/api/ad-mock` | 광고 유형별 템플릿과 확장소재를 조합해 PC/모바일 예시를 PNG/HTML로 저장한다. 신제품검색광고는 모바일 이미지 1/3장 및 동영상 정지 화면을 지원한다. 목업 홈의 `?overview=1`은 기존 캠페인의 그룹 요약만 읽고 소재와 이미지는 편집 시 로드한다. 광고 집행 기능은 아니다. |
-| 화면·설정·검증 | `layout.js`, `settings.js`, `settings-defaults.mjs`, `/api/settings`, `/api/config`, `/api/test` | 모드·상단 작업 헤더·최근 검색·테마, UI/산식 규칙, API 키 입력·연결 테스트, 서버 갱신 감지. 공통 컴포넌트는 `dialogs.js`, `filters.js`, `review.js`, `tablecols.js`, `focus.js`, `sectionorder.js`, `toggles.js`. 엑셀 공용 구현은 `xlsx-lite.js`. |
+| 화면·설정·검증 | `layout.js`, `settings.js`, `settings-defaults.mjs`, `/api/settings-boot.js`, `/api/settings`, `/api/config`, `/api/test` | 모드·상단 작업 헤더·최근 검색·테마·`pushState`/`popstate` 뒤로가기 이동, UI/산식 규칙(11개 전체 메뉴의 `startView`/`hideButtons`), API 키 입력·연결 테스트, 서버 갱신 감지. 공용 DOM 안전 유틸은 `dom.js`. 공통 컴포넌트는 `dialogs.js`, `filters.js`, `review.js`, `tablecols.js`, `focus.js`, `sectionorder.js`, `toggles.js`. 엑셀 공용 구현은 `xlsx-lite.js`. |
 
 ### AI 대화형 브리프 · 페르소나 발굴 계약
 
@@ -103,7 +103,7 @@ start.bat → server.mjs (127.0.0.1:8787)
 | 브라우저 localStorage | 테마·모드·최근 검색·AI 키워드 세션 등. 브라우저 프로필이 다르면 동일하지 않다. |
 | `github-sync.mjs`, `data/github*.json` | 파일 변경을 감시해 선택적 자동 백업. 소스·문서는 기본 대상, 기존 키워드·대량 내역은 선택 대상. 토큰·사용자 설정·기타 업무 데이터는 제외. 원격의 독립 변경과 원격에만 있는 파일을 보존한다. |
 
-로컬 주소에서만 실행하고 서버의 Host·Origin 검사로 다른 사이트의 요청을 막는다. `ad-guard.mjs`는 검색광고 조회·추정 호출만 허용한다. 소스·문서에 키나 사용자 데이터를 넣지 않는다.
+로컬 주소에서만 실행하고 서버의 Host·Origin(`Origin: null` 포함 차단) 검사로 다른 사이트의 요청을 막는다. 모든 응답에 `X-Content-Type-Options: nosniff`·`X-Frame-Options: DENY`·`Referrer-Policy: no-referrer`, HTML 응답에 `Content-Security-Policy`를 붙인다. 브라우저 공용 `public/dom.js`가 `esc`·`safeHref`·`safeImgUrl`을 제공하며, 외부 링크는 `http/https` 및 안전한 상대 경로만 허용한다. `server.mjs`의 파일 저장은 고유 임시 파일명을 쓰는 `writeAtomic`으로 통일하고, `/api/bulk-history`의 `vcOnly`·`metaOnly` 오류는 침묵하지 않고 404/500으로 반환한다. 초기 설정과 `MODEL_META`(AI 모델 기본·설명 단일 출처)는 동기 XHR 대신 `/api/settings-boot.js`로 전달한다. `ad-guard.mjs`는 검색광고 조회·추정 호출만 허용한다. 소스·문서에 키나 사용자 데이터를 넣지 않는다. `.gitignore`도 `data/settings.json`을 제외해 `github-sync.mjs` 정책과 일치한다.
 
 `local-backup.mjs`의 `/api/local-backup`은 설정·기존 키워드 목록·현재 브라우저의 AI 탭을 버전과 함께 JSON으로 내보내고 병합 복원을 지원한다. 미리보기 이후 원본이 바뀌면 적용하지 않는다. 기존 ID와 사용자 설정을 덮어쓰지 않고, 인증정보·기타 작업 폴더는 제외한다.
 
@@ -193,11 +193,11 @@ start.bat → server.mjs (127.0.0.1:8787)
 
 #### 입찰가 트래킹 저장소
 
-`bid-tracking.mjs`가 `/api/bid-tracking`에서 스냅샷 등록과 조회를 제공한다. UUID를 가진 기록을 프로젝트 `data/bid-tracking/`에 원자적으로 저장하며 브라우저 검토 내역과 GitHub 백업에서 분리된다. `public/bid-track-rules.js`는 보관된 데이터의 검증 및 비교 규칙을 유지한다. 이전 브라우저 화면 `public/bid-track.js`는 앱에서 불러오지 않고, 저장소에는 변화가 없다.
+`bid-tracking.mjs`가 `/api/bid-tracking`에서 스냅샷 등록과 조회를 제공한다. UUID를 가진 기록을 프로젝트 `data/bid-tracking/`에 원자적으로 저장하며 브라우저 검토 내역과 GitHub 백업에서 분리된다. `public/bid-track-rules.js`는 보관된 데이터의 검증 및 비교 규칙을 유지한다. 이전 브라우저 화면 `public/bid-track.js`는 2026-12-29에 제거했다(로컬 백업 보관).
 
 #### 시장·성과 진단
 
-`bid-diagnosis.mjs`가 `/api/bid-diagnosis`에서 정확히 일치하는 광고 키워드 도구 데이터와 기기별 데이터랩 상대 지수를 받는다. 경쟁 관측치는 `data/bid-market/`의 해시 기반 키워드·날짜별 파일로 저장한다(GitHub 제외). 비교 기간 종료 7일 이내의 관측값과 실제 CPC가 함께 올랐을 때만 경쟁 심화 후보를 허용한다. `/api/bid-diagnosis/explain`은 5분짜리 티켓으로 제한된 수치만 설정된 모델에 보내며, 화면의 문구는 서버가 생성하고 AI는 승인된 후보 코드만 순서대로 반환한다. 이전 트래킹용 진단 UI `public/bid-diagnosis.js`는 앱에서 불러오지 않으며 새 조정기의 매칭 및 CSV에는 사용되지 않는다.
+`bid-diagnosis.mjs`가 `/api/bid-diagnosis`에서 정확히 일치하는 광고 키워드 도구 데이터와 기기별 데이터랩 상대 지수를 받는다. 경쟁 관측치는 `data/bid-market/`의 해시 기반 키워드·날짜별 파일로 저장한다(GitHub 제외). 비교 기간 종료 7일 이내의 관측값과 실제 CPC가 함께 올랐을 때만 경쟁 심화 후보를 허용한다. `/api/bid-diagnosis/explain`은 5분짜리 티켓으로 제한된 수치만 설정된 모델에 보내며, 화면의 문구는 서버가 생성하고 AI는 승인된 후보 코드만 순서대로 반환한다. 이전 트래킹용 진단 UI `public/bid-diagnosis.js`는 2026-12-29에 제거했다(로컬 백업 보관).
 
 ### 광고 목업: 기기별 노출 예시와 템플릿 보관
 

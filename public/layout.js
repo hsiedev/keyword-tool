@@ -190,23 +190,26 @@
   };
   const ensureView = v => Object.hasOwn(LAZY_VIEWS, v) ? LAZY_VIEWS[v]() : undefined;
   let navTicket = 0;
+  let navFromHistory = false;
   function go(v) {
     document.body.classList.remove('side-open');
     const ticket = ++navTicket;
+    const fromHistory = navFromHistory; navFromHistory = false;
     const loading = ensureView(v);
-    if (!loading) return activate(v);
+    if (!loading) return activate(v, fromHistory);
     return loading.then(() => {
       if (ticket !== navTicket) return false;
-      return activate(v);
+      return activate(v, fromHistory);
     }).catch(() => {
       if (ticket === navTicket) toast('이 화면을 불러오지 못했어요. 다시 눌러 주세요.', 'err');
       return false;
     });
   }
-  function activate(v) {
+  function activate(v, fromHistory = false) {
     if (isG()) { if (v === 'analyze') return true; setMode('naver'); }
     if (v === current()) return true;
     savePos();
+    const prevUrl = location.pathname + location.search + location.hash;
     const fromBid = isOn('bidView') || isOn('termsView') || isOn('ledgerView');
     if (v !== 'terms') window.__TERMS?.hide();
     if (v !== 'ledger') window.__LEDGER?.hide();
@@ -236,6 +239,14 @@
     if (v === 'ai') window.showAI?.(true);
     if (v === 'dup') window.showDup?.(true);
     if (v === 'bulk') window.showBulk?.(true);
+    // 뒤로가기/앞으로가기 지원: 일반 이동은 이전 주소를 되살린 뒤 새 주소를 pushState
+    if (!fromHistory && !isG()) {
+      const nextUrl = location.pathname + location.search + (v === 'analyze' ? '' : '#' + v);
+      if (prevUrl !== nextUrl) {
+        history.replaceState(history.state, '', prevUrl);
+        history.pushState({ view: v }, '', nextUrl);
+      }
+    }
     sync();
     // 그 탭에서 보던 위치로 (내용이 늦게 그려져도 따라가서 맞춤)
     restoreY(POS[v] || 0);
@@ -268,7 +279,9 @@
     const label = '작업 ' + count;
     if (work.trigger.textContent !== label) work.trigger.textContent = label;
   }
-  setInterval(syncWork, 600);
+  setInterval(() => { if (!document.hidden) syncWork(); }, 1200);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) syncWork(); });
+  addEventListener('focus', syncWork);
   side.querySelectorAll('[data-view]').forEach((b) => (b.onclick = () => go(b.dataset.view)));
 
   // 각 화면의 내역 목록(AI 생성기·대량 분석)을 사이드바 안으로
@@ -282,7 +295,7 @@
     let h = [];
     try { h = JSON.parse(localStorage.getItem(isG() ? 'gHistory' : 'kwHistory') || '[]'); } catch {}
     const box = document.getElementById('asRecent');
-    const esc2 = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+    const esc2 = (s) => (window.Dom ? window.Dom.esc(s) : String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])));
     box.innerHTML = h.length
       ? h.slice(0, 30).map((x) => `<div class="rk" data-rk="${esc2(x.kw)}"><span>${esc2(x.kw)}</span><small>${new Date(x.at).toLocaleDateString('ko-KR', { month: 'numeric', day: 'numeric' })}</small></div>`).join('')
       : '<div class="as-empty">분석한 키워드가 여기 쌓여요.</div>';
@@ -457,14 +470,27 @@
   setInterval(checkServer, 30000);
   addEventListener('focus', checkServer);
 
+  const onHistoryNav = () => {
+    const h = location.hash.slice(1);
+    const target = Object.hasOwn(NAME, h) ? h : 'analyze';
+    if (target !== current()) { navFromHistory = true; void go(target); }
+  };
+  addEventListener('popstate', onHistoryNav);
+  addEventListener('hashchange', onHistoryNav);
+
   applyTheme();
   sync();
   applyMode();
-  if (location.hash === '#bid' && !isG()) go('bid');
-  if (location.hash === '#kt' && !isG()) go('kt');
   if ('scrollRestoration' in history) history.scrollRestoration = 'manual'; // 브라우저 기본 복원은 내용이 늦게 그려지면 실패해서 직접 함
+  const hasKeywordQuery = !!new URLSearchParams(location.search).get('keyword');
+  const startView = window.SETTINGS?.ui?.startView;
+  navFromHistory = true;
   const initialView = location.hash.slice(1);
   if (Object.hasOwn(LAZY_VIEWS, initialView)) void go(initialView);
+  else if (initialView === 'bid' && !isG()) go('bid');
+  else if (initialView === 'kt' && !isG()) go('kt');
   else if (initialView === 'plt' || (initialView === 'pl' && localStorage.getItem('plTrack') === '1')) go('plt');
-  else setTimeout(() => restoreY(POS[current()] || 0), 50);
+  else if (Object.hasOwn(NAME, initialView) && initialView !== 'analyze' && !isG()) go(initialView);
+  else if (!initialView && !hasKeywordQuery && !isG() && startView && startView !== 'analyze' && Object.hasOwn(NAME, startView)) void go(startView);
+  else { navFromHistory = false; setTimeout(() => restoreY(POS[current()] || 0), 50); }
 })();

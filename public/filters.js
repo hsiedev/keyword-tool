@@ -5,7 +5,7 @@ window.FilterBar = function (el, { ranges = [], main = [], onChange = () => {}, 
   const st = { q: '', ex: '', r: {} };
   const num = (s) => { const t = String(s ?? '').replace(/[,\s원%]/g, ''); return t === '' || isNaN(+t) ? null : +t; };
   const bad = (s) => String(s ?? '').trim() !== '' && num(s) == null;
-  const esc2 = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const esc2 = (s) => (window.Dom ? window.Dom.esc(s) : String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])));
   const rangeHTML = ([k, label, unit]) => `<span class="fr" data-k="${k}"><span class="fl">${esc2(label)}</span><input class="fmin" inputmode="decimal" autocomplete="off" placeholder="최소" data-k="${k}"><span class="muted">~</span><input class="fmax" inputmode="decimal" autocomplete="off" placeholder="최대" data-k="${k}">${unit ? `<span class="muted fu">${esc2(unit)}</span>` : ''}</span>`;
   const mainR = ranges.filter((r) => main.includes(r[0]));
   const more = ranges.filter((r) => !main.includes(r[0]));

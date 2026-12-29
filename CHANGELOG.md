@@ -2,6 +2,13 @@
 
 GitHub 커밋 기록(저장소 > Commits)에 파일 단위 변경이 모두 남아요. 여기는 기능 단위 요약이에요.
 
+## 2026-12-29
+- 보안·정책 정합성: `.gitignore`에서 `!data/settings.json` 예외 제거(`github-sync.mjs` 제외 정책과 통일), `guard()`에서 `Origin: null` 차단, 기본 보안 헤더(`CSP`, `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`) 추가.
+- 저장 안정성: `server.mjs`의 설정·URL 목록·임베딩·대량 분석 내역 저장을 고유 임시 파일명 기반 `writeAtomic`으로 통일, `/api/bulk-history` `vcOnly`·`metaOnly`의 침묵 실패 제거(404/500 반환).
+- 공용 DOM 안전 유틸: `public/dom.js`(`esc`·`safeHref`·`safeImgUrl`) 추가, `dialogs`·`filters`·`tablecols`·`layout`의 `'` 누락 이스케이프 통일, 외부 링크 스킴 검증 적용 및 `admock.js` `safeUrl` 전역 누수 제거.
+- 화면·설정 UX: 동기 XHR 제거(`/api/settings-boot.js`), `startView`·`hideButtons`를 전체 11개 메뉴로 확장(`local-backup.mjs` 검증 포함) 및 `layout.js` 적용, `pushState`/`popstate`/`hashchange` 뒤로가기 이동 지원, 설정 미저장 `beforeunload` 경고, `syncWork` 비활성 탭 절전, `pollEvents` 중복 요청 방지.
+- 정리·문서: AI 모델 기본·설명 목록을 서버 `MODEL_META` 단일 출처로 통합, 미사용 `public/bid-diagnosis.js`·`public/bid-track.js` 제거(로컬 백업 보관), `SERVER_FILES`·`#aiBtn` 등 죽은 참조 정리 및 `README.md` 구버전 안내 수정.
+
 ## 2026-12-24
 - 광고 목업: 홈에서 캠페인과 광고그룹을 모아 보고 그룹 추가 및 삭제. 모바일 신제품검색광고 목업 추가.
 

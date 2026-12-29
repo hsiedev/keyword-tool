@@ -175,7 +175,7 @@
     function renderSources(){
       for(const k of scopeKeys)sourceLists[k].innerHTML=sources.map((s,i)=>{
         if(s.scope!==k)return '';
-        const label=esc(scopeLabels[k]+' '+s.label), href=s.id&&existing?.rawFileUrl?.(s.id);
+        const label=esc(scopeLabels[k]+' '+s.label), rawHref=s.id&&existing?.rawFileUrl?.(s.id), href=rawHref&&(window.Dom?window.Dom.safeHref(rawHref):rawHref);
         return `<div class="plc-chip"><span class="plc-chip-label">${esc(s.label)}<small>${s.id?'저장됨 · ':''}${esc(summary(s.raw))}</small></span>${href?`<a class="btn sm" href="${esc(href)}" download aria-label="${label} 원본 받기">원본 받기</a>`:''}<button type="button" class="btn sm" data-remove="${i}" aria-label="${label} 빼기">빼기</button></div>`;
       }).join('')||'<span class="plc-muted">추가된 RAW 없음</span>';
       syncControls();

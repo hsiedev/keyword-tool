@@ -38,9 +38,9 @@
         ${row('표 간격', sel('ui.density', [['compact', '촘촘하게'], ['normal', '보통'], ['roomy', '넓게']]))}
         ${row('숫자 표기', sel('ui.numberStyle', [['short', '줄여서 (12.5만)'], ['full', '전체 (125,000)']]), '콘텐츠 발행량 등')}
       `)}
-      ${sec('', '시작 화면 · 상단 버튼', '', `
-        ${row('처음 열 때 보여줄 화면', sel('ui.startView', [['analyze', '키워드 분석'], ['ai', 'AI 키워드 생성기'], ['dup', '키워드 중복 검사'], ['bulk', '대량 분석']]), '주소에 #ai 같은 표시가 있으면 그 화면이 우선이에요')}
-        ${row('숨길 상단 버튼', [['ai', 'AI 키워드 생성기'], ['dup', '키워드 중복 검사'], ['bulk', '대량 분석'], ['hist', '검색 기록']].map(([k, l]) => `<label class="inl"><input type="checkbox" data-hide="${k}" ${hb.has(k) ? 'checked' : ''}> ${l}</label>`).join(' '))}
+      ${sec('', '시작 화면 · 사이드바/상단 메뉴', '', `
+        ${row('처음 열 때 보여줄 화면', sel('ui.startView', [['analyze', '키워드 분석'], ['kt', '키워드 도구'], ['ai', 'AI 키워드 생성기'], ['dup', '키워드 중복 검사'], ['bulk', '대량 분석'], ['plt', '순위 추적'], ['bid', '키워드 입찰가 조정'], ['terms', '검색어 검토함'], ['ledger', '운영 원장'], ['copy', 'AI 카피 생성기'], ['mock', '광고 목업']]), '주소에 #ai 같은 표시가 있으면 그 화면이 우선이에요')}
+        ${row('숨길 메뉴·버튼', [['kt', '키워드 도구'], ['ai', 'AI 키워드 생성기'], ['dup', '키워드 중복 검사'], ['bulk', '대량 분석'], ['plt', '순위 추적'], ['bid', '키워드 입찰가 조정'], ['terms', '검색어 검토함'], ['ledger', '운영 원장'], ['copy', 'AI 카피 생성기'], ['mock', '광고 목업'], ['hist', '검색 기록']].map(([k, l]) => `<label class="inl"><input type="checkbox" data-hide="${k}" ${hb.has(k) ? 'checked' : ''}> ${l}</label>`).join(' '))}
       `)}
       ${sec('', '표', '', `
         ${row('연관 키워드 한 페이지 행 수', sel('ui.relPage', [[30, '30'], [50, '50 (기본)'], [100, '100'], [200, '200']]))}
@@ -204,17 +204,22 @@
   // 닫기 버튼과 창 바깥 클릭은 같은 미저장 확인을 거쳐요.
   const backdrop = $('#modalBg');
   let closing = false, startedOutside = false, returnFocus;
+  const isAnyDirty = () => {
+    if (backdrop.classList.contains('hidden')) return false;
+    const apiDirty = CFG.some(k => $('#c_' + k).value !== SET_LOADED[k]) || $('#c_openProvider').value !== SET_LOADED_PROVIDER;
+    return dirty || apiDirty;
+  };
   async function requestClose() {
     if (closing || backdrop.classList.contains('hidden')) return;
     closing = true;
     try {
-      const apiDirty = CFG.some(k => $('#c_' + k).value !== SET_LOADED[k]) || $('#c_openProvider').value !== SET_LOADED_PROVIDER;
-      if ((dirty || apiDirty) && !await uiConfirm('저장하지 않은 설정 변경이 있어요. 저장하지 않고 닫을까요?', { danger: true, ok: '저장하지 않고 닫기' })) return;
+      if (isAnyDirty() && !await uiConfirm('저장하지 않은 설정 변경이 있어요. 저장하지 않고 닫을까요?', { danger: true, ok: '저장하지 않고 닫기' })) return;
       if (dirty) { DRAFT = null; dirty = false; applyUI(); }
       closeSettings();
       if (returnFocus?.isConnected) returnFocus.focus({preventScroll:true});
     } finally { closing = false; }
   }
+  addEventListener('beforeunload', (e) => { if (isAnyDirty()) { e.preventDefault(); e.returnValue = ''; } });
   $$('.act-close').forEach(b => b.onclick = requestClose);
   backdrop.addEventListener('pointerdown', e => { startedOutside = e.target === backdrop; });
   backdrop.addEventListener('click', e => {
@@ -228,6 +233,7 @@
 
   window.__SET = {
     render, get draft() { return DRAFT; },
+    isDirty: isAnyDirty,
     canApplyLocalBackup: () => !dirty,
     applyLocalBackup(settings) {
       if (dirty) return;
@@ -239,12 +245,6 @@
     },
   };
 
-  // ---------------------------------------------------------------- 시작
+  // ---------------------------------------------------------------- 시작 (startView 적용은 전체 화면 틀이 준비된 layout.js에서 처리)
   applyUI();
-  const sv = UI().startView;
-  if (!location.hash && !new URLSearchParams(location.search).get('keyword') && sv && sv !== 'analyze') {
-    if (sv === 'ai') window.showAI?.(true);
-    if (sv === 'dup') window.showDup?.(true);
-    if (sv === 'bulk') window.showBulk?.(true);
-  }
 })();

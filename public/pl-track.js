@@ -1454,7 +1454,10 @@
   }
   let since = +localStorage.getItem('pltSince') || Date.now();
   localStorage.setItem('pltSince', String(since));
+  let eventPolling = false;
   async function pollEvents() {
+    if (eventPolling) return;
+    eventPolling = true;
     try {
       const j = await api('/api/pl/track?lite=1&since=' + since);
       applyStatus(j);
@@ -1469,7 +1472,7 @@
       }
       localStorage.setItem('pltSince', String(since));
       if (j.events?.length && visible()) refresh(true);
-    } catch {}
+    } catch {} finally { eventPolling = false; }
   }
   setInterval(pollEvents, 15000);
   setTimeout(pollEvents, 3000);
