@@ -72,9 +72,9 @@
   register('#dupView .dfile',button('[data-rm]','불러온 파일 제거','이 파일을 현재 중복 검사에서 뺄까요? 원본 파일은 그대로예요.'));
   register('#aiFbLog .fb-turn',button('[data-fbx]','이 의견 삭제','이 의견을 이 작업에서 지울까요?'));
   register('#bidSide .bid-history',button('[data-case-del]','입찰 검토 내역 삭제'));
-  register('#mockView tr',el=>el.querySelector('[data-gdel]')?button('[data-gdel]','광고그룹 삭제')(el):button('[data-del]','광고 소재 삭제')(el));
+  register('#mockView tr',button('[data-home-del]','목업 삭제'));
   register('#mockView .mk-img-i',button('[data-imgdel]','이미지 제거','이 목업에서 이미지를 뺄까요? 원본 파일은 그대로예요.'));
-  register('#mockView .mk-f.row',el=>el.querySelector(':scope > [data-tdel]')?button(':scope > [data-tdel]','제목 삭제','이 제목을 지울까요?')(el):el.querySelector(':scope > [data-ddel]')?button(':scope > [data-ddel]','설명 삭제','이 설명을 지울까요?')(el):button(':scope > [data-ldel]','이 링크 삭제','이 링크를 지울까요?')(el));
+  register('#mockView .mk-f.row',el=>el.querySelector(':scope > [data-tdel]')?button(':scope > [data-tdel]','제목 삭제','이 제목을 지울까요?')(el):el.querySelector(':scope > [data-ddel]')?button(':scope > [data-ddel]','설명 삭제','이 설명을 지울까요?')(el):button(':scope > [data-xldel]','이 링크 삭제','이 링크를 지울까요?')(el));
   register('#mockView .mk-li',button(':scope > .mk-li-h > [data-ldel]','이 항목 삭제','이 항목을 지울까요?'));
   register('#mockView .mk-xrow',button(':scope > .mk-xh > [data-xdel]','확장소재 삭제','이 확장소재를 지울까요?'));
   register('#g-kp .g-kp-stat',button('[data-a="kp-clear"]','가져온 플래너 데이터 모두 지우기'));

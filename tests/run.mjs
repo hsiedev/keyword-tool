@@ -554,10 +554,14 @@ await test('파워링크 등록: 신규 소재/핀/키워드삽입 수량, 확�
   const x={id:'xs',kind:'sublink',links:[1,2,3].map(i=>({name:'링크'+i,url:'https://example.com/'+i})),on:true};
   eq(MK.checkExt(x,valid),[]);
   x.links[0].url='';
-  ok(MK.checkExt(x,valid).some(i=>i.msg.includes('연결 URL')));
+  eq(MK.checkExt(x,valid),[], 'URL 없어도 제한 없음');
+  x.links[0].name='가나다라마바사';
+  ok(MK.checkExt(x,valid).some(i=>i.msg.includes('최대 6자')), '글자 수 제한만 유지');
   const s={...RG.emptySchedule(),mode:'custom',period:'custom',days:{1:{on:true,start:'10:00',end:'09:00'}},start:'2026-12-09',end:'2026-12-08'};
   eq(RG.scheduleIssues(s).length,2);
-  ok(MK.checkExt({id:'c1',kind:'phone'},valid).some(i=>i.msg.includes('실제 계정 연동')));
+  eq(MK.checkExt({id:'c1',kind:'phone'},valid),[], '연동 제한 없음');
+  eq(MK.checkAd({...mkAd,site:'',dispUrl:'',titles:['최고 1위 제목★'],descs:['짧음']},valid),[], '글자 수 외 제한 없음');
+  ok(MK.checkAd({...mkAd,titles:['가나다라마바사아자차카타파하가나']},valid).some(i=>i.msg.includes('최대 15자')));
 });
 await test('파워링크 등록: JSON 저장 왕복에서 새 값과 이전 이미지·태그를 함께 보존', async () => {
   const doc={id:'test-mock-pl-register',type:'pl',name:'검증',groups:[{ id:'g',plChannel:{site:'테스트',pc:'https://example.com',mo:'https://m.example.com'}, ads:[{...mkAd,id:'a',tags:['보존'],favicon:im(80,80),landing:{mo:'https://m.example.com/e?x=1%202'},pins:{titles:[2]},review:{note:'로컬',requested:true},localDraft:true}],ext:[{id:'s',kind:'sublink',links:[{name:'링크',url:'https://example.com/p'}],schedule:{...RG.emptySchedule(),period:'custom',start:'2026-12-09',end:'2026-12-10'}}]}]};
@@ -603,13 +607,13 @@ await test('목업 브랜드검색: 7개 유형과 서브 콘텐츠 선택, 이�
   m.thumbs3.forEach((x,i)=>{x.img=im(240,240,'a'+i); x.imgAlt=im(240,240,'b'+i);});
   ok(MK.bsBlock('mo_story',m,{thumb:1}).includes('base64,b0'));
   m.thumbs3[0].imgAlt = null;
-  ok(MK.checkBS({tpl:'mo_story',v:m}).some(x=>x.msg.includes('전환 이미지는 모든')));
+  eq(MK.checkBS({tpl:'mo_story',v:m}),[], '전환 이미지 일부만 넣어도 제한 없음');
 });
-await test('목업 브랜드검색: 와이드 이미지 필수 크기와 2개 버튼·PC 탭 12자·홈링크 선택', () => {
+await test('목업 브랜드검색: 글자 수만 제한(이미지 크기·색·URL 제한 없음), PC 탭 12자·폼 분기', () => {
   const w = MK.defaults(MK.TPL.mo_wide.fields);
   w.wideImg = im(1464,549); w.heroButtons[0].text = '가나다라마바사아';
   const issues = MK.checkBS({tpl:'mo_wide',v:w});
-  ok(issues.some(x=>x.msg.includes('필수 1464×548px')) && issues.some(x=>x.msg.includes('최대 7자')));
+  ok(!issues.some(x=>x.msg.includes('px')) && issues.some(x=>x.msg.includes('최대 7자')));
   ok(!issues.some(x=>x.msg.includes('로고나 브랜드명')));
   const p = MK.defaults(MK.TPL.pc_premium.fields);
   p.subType = '탭'; p.pcTabs[0].name = '가나다라마바사아자차카타파';
@@ -633,17 +637,20 @@ await test('목업 브랜드검색: 말머리 선택에 따라 기기별 아이�
   const mini=MK.miniPreview('bs_news',{prefix:'핫딜',pc:'PC 문구',mo:'모바일 문구'});
   eq((mini.match(/data-news="hot"/g)||[]).length,2);
 });
-await test('신제품 목업: 모바일 3가지 소재 유형, 날짜/링크 검사, 전환 장면', () => {
+await test('신제품 목업: 모바일 3가지 소재 유형, URL 입력/검사 제거, 글자 수 확인, 전환 장면', () => {
   const tpl='np_mobile', spec=MK.TPL[tpl];
   eq(spec.dev,'mo');
+  ok(!spec.fields.some(f=>f.t==='url'), '신제품 목업 폼에 URL 필드 없음');
   const v={...MK.defaults(spec.fields),title:'새 제품',release:'2026-12-01',mainImg:im(228,228,'np1'),mainImg2:im(228,228,'np2'),mainImg3:im(228,228,'np3'),poster:im(480,270,'poster')};
   ok(MK.bsBlock(tpl,v).includes('2026.12 출시') && MK.bsBlock(tpl,v).includes('base64,np1'));
-  ok(MK.checkBS({tpl,v}).every(x=>!x.msg.includes('전환 이미지')));
+  eq(MK.checkBS({tpl,v}),[]);
   v.npMode='이미지 3개 (전환효과)';
   ok(MK.bsBlock(tpl,v,{slide:2}).includes('base64,np3') && !MK.bsBlock(tpl,v,{slide:2}).includes('base64,np1'));
   v.npMode='동영상형 (정지 화면)'; v.mainImgUrl='javascript:alert(1)';
   ok(MK.bsBlock(tpl,v,{thumb:1}).includes('base64,poster') && MK.bsBlock(tpl,v).includes('np-play'));
-  ok(MK.checkBS({tpl,v}).some(x=>x.msg.includes('URL 형식')));
+  eq(MK.checkBS({tpl,v}),[], 'URL 제한 없음');
+  v.title='가나다라마바사아자차카타파';
+  ok(MK.checkBS({tpl,v}).some(x=>x.msg.includes('최대 12자')), '글자 수 제한만 유지');
 });
 await test('목업 브랜드검색: 모바일 베이직만 415px 폭을 쓰고 한 줄 제목의 원문과 14자 규격을 유지', () => {
   const main = '테스트사 다이렉트 치아보험';

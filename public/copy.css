@@ -159,4 +159,17 @@
 .mk-home-group-name{border:0;background:none;color:var(--foreground);font:inherit;font-weight:650;cursor:pointer;text-align:left;padding:3px 0}.mk-home-group-name:hover{text-decoration:underline}
 .mk-home-del{color:var(--bad-fg)}.mk-home-empty{margin:0;padding:16px;font-size:13px}.mk-home-error{padding:8px;color:var(--bad-fg)}
 .mk-home-new{border-top:1px solid var(--border);margin-top:22px;padding-top:16px;scroll-margin-top:78px}.mk-home-new h3{margin:0 0 8px}
+/* 광고 목업: 평면 목록 + 좌 입력 / 우 실시간 네이버 미리보기 */
+.mk-shell{max-width:1560px}
+.mk-studio-top{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+.mk-studio{grid-template-columns:minmax(360px,1fr) minmax(0,auto)}
+@media(max-width:1180px){.mk-studio{grid-template-columns:1fr}}
+.mk-ad-chips{display:flex;gap:4px;flex-wrap:wrap;align-items:center}
+.mk-action-toggles{display:flex;gap:10px;flex-wrap:wrap;padding:6px 0;border-bottom:1px solid var(--border);margin-bottom:6px}
+.mk-home-saved{margin-top:26px;padding-top:18px;border-top:1px solid var(--border)}
+.mk-home-saved h3{margin:0}
+.mk-home-filter{align-items:center}
+.mk-home-filter label{width:min(100%,280px)}
+.mk-home-new .work-title{margin-bottom:12px}
+.mk-big .mk-type{align-self:flex-start}
 .mk-type.np{background:#9a3412}.mk-tools button[aria-pressed="true"]{border-color:var(--accent);color:var(--accent)}
